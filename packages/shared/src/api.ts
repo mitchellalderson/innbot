@@ -1,0 +1,247 @@
+// REST contract. Base path: /api. JSON in, JSON out. Errors: { error: { code, message } } with 4xx/5xx.
+// The web client and the server both import these schemas; the server validates bodies with them.
+import { z } from "zod";
+import {
+  ActivationPlan,
+  Agent,
+  AgentConfig,
+  AgentSummary,
+  Approval,
+  ApprovalScope,
+  Autonomy,
+  Channel,
+  ConnectorPackage,
+  ConnectorTestResult,
+  Initiative,
+  LedgerEntry,
+  Memory,
+  ModelProvider,
+  OutboxItem,
+  Post,
+  Routine,
+  Run,
+  SecretMeta,
+  SecretRequest,
+  Settings,
+  Starter,
+  SubagentBatch,
+  TaskItem,
+  ToolCall,
+  Trigger,
+  Wait,
+  WorkCard,
+} from "./domain";
+
+export const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
+
+// ---- Bootstrap: one call the app makes on open and after every reconnect (§14) ----
+export const BootstrapResponse = z.object({
+  serverVersion: z.string(),
+  settings: Settings,
+  agents: z.array(AgentSummary),
+  channels: z.array(Channel),
+  homeChannelId: z.string(),
+  waitingTotal: z.number().int(),
+  fleet: z.object({ needsYou: z.number().int(), working: z.number().int() }),
+  spendToday: z.object({ usd: z.number(), capUsd: z.number().nullable() }),
+  modelReady: z.boolean(), // false -> inline setup (§14)
+  connectorDriver: z.enum(["inngest-sandbox", "wasm"]),
+  features: z.array(z.string()), // hidden-if-absent (§6.10), e.g. "webhooks", "mcp", "gateways"
+});
+
+// ---- Agents ----
+export const CreateAgentBody = z.object({
+  name: z.string().min(1),
+  description: z.string().optional(),
+  starter: z.string().optional(),
+  model: z.string().optional(),
+  config: AgentConfig.partial().optional(),
+});
+export const UpdateAgentBody = z.object({
+  name: z.string().optional(),
+  description: z.string().nullable().optional(),
+  avatar: Agent.shape.avatar.optional(),
+  config: AgentConfig.partial().optional(),
+});
+export const AgentDeleteImpact = z.object({
+  blockers: z.array(z.string()), // running work, writes waiting
+  routines: z.array(z.object({ id: z.string(), name: z.string() })),
+});
+export const DeleteAgentBody = z.object({
+  routineActions: z.record(z.string(), z.union([z.object({ reassignTo: z.string() }), z.literal("delete")])),
+});
+
+// ---- Channels and messages ----
+export const CreateChannelBody = z.object({
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/),
+  title: z.string(),
+  instructions: z.string().nullable().optional(),
+  leadAgentId: z.string().optional(),
+  memberAgentIds: z.array(z.string()).optional(),
+});
+export const UpdateChannelBody = CreateChannelBody.partial().extend({
+  agentWakes: z.boolean().optional(),
+  letAgentsDecide: z.boolean().optional(),
+  archived: z.boolean().optional(),
+  workingFolder: z.string().nullable().optional(),
+});
+
+/** GET /channels/:id/timeline?before=<postId>&limit=50 */
+export const TimelineResponse = z.object({
+  posts: z.array(Post),
+  workCards: z.array(WorkCard), // for DMs/Home; topic channels show posts only (§8.3)
+  batches: z.array(SubagentBatch),
+  approvals: z.array(Approval),
+  secretRequests: z.array(SecretRequest),
+  outbox: z.array(OutboxItem),
+  waits: z.array(Wait),
+  activeRuns: z.array(Run),
+  hasMore: z.boolean(),
+});
+
+export const SendMessageBody = z.object({
+  text: z.string().min(1),
+  quotePostId: z.string().optional(),
+  clientId: z.string(), // idempotency for retry ("Not sent" → Retry)
+});
+export const SendMessageResponse = z.object({
+  post: Post,
+  queuedFor: z.array(z.string()), // agent ids that will read it at their next step
+  startedRuns: z.array(z.string()),
+});
+
+// ---- Runs ----
+export const RunDetail = z.object({ run: Run, toolCalls: z.array(ToolCall), children: z.array(Run) });
+
+// ---- Approvals, outbox, secrets ----
+export const AnswerApprovalBody = z.object({
+  decision: z.enum(["approve", "deny"]),
+  scope: ApprovalScope.optional(),
+  note: z.string().optional(),
+});
+export const AnswerOutboxBody = z.object({
+  decision: z.enum(["approve", "reject", "discard"]),
+  editedInput: z.unknown().optional(),
+  note: z.string().optional(),
+});
+export const AnswerSecretBody = z.object({ value: z.string().optional(), skip: z.boolean().optional() });
+export const SetSecretBody = z.object({ name: z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/), value: z.string().min(1) });
+
+// ---- Routines ----
+export const UpsertRoutineBody = z.object({
+  agentId: z.string(),
+  name: z.string(),
+  prompt: z.string(),
+  trigger: Trigger,
+  postToChannelId: z.string(),
+  alsoSendTo: z.array(z.string()).default([]),
+  initiative: Initiative.default("digest"),
+  quietHours: Routine.shape.quietHours.default(null),
+  urgent: z.boolean().default(false),
+  gate: z.string().nullable().default(null),
+  caps: Routine.shape.caps.default({ runsPerDay: null, usdPerDay: null, tokensPerRun: null }),
+  autonomy: Autonomy.nullable().default(null),
+});
+export const SchedulePreview = z.object({ text: z.string(), next: z.array(z.string()) });
+export const CreateRoutineResponse = z.object({
+  routine: Routine,
+  webhookSecret: z.string().nullable(), // shown once
+});
+
+// ---- Connectors ----
+export const ConnectorDraftBody = z.object({
+  manifest: z.unknown(), // validated server-side with ConnectorManifest
+  files: z.record(z.string(), z.string()),
+});
+export const ConnectorValidation = z.object({
+  ok: z.boolean(),
+  errors: z.array(z.object({ path: z.string(), message: z.string() })),
+  hash: z.string().nullable(),
+});
+export const ConnectorTestBody = z.object({ tool: z.string(), input: z.unknown(), account: z.string().optional() });
+
+// ---- Misc ----
+export const UsageResponse = z.object({
+  today: z.object({ usd: z.number(), inputTokens: z.number(), outputTokens: z.number(), cacheHitRate: z.number() }),
+  byRoutine: z.array(z.object({ routineId: z.string(), name: z.string(), usdToday: z.number(), capUsd: z.number().nullable() })),
+  byAgent: z.array(z.object({ agentId: z.string(), usdToday: z.number() })),
+});
+export const LedgerResponse = z.object({ intact: z.boolean(), count: z.number().int(), entries: z.array(LedgerEntry) });
+
+/**
+ * Route table. Paths are relative to /api. `:param` segments.
+ * Server implements every route; the web mock implements the same table.
+ */
+export const routes = {
+  bootstrap: { method: "GET", path: "/bootstrap", res: BootstrapResponse },
+
+  listStarters: { method: "GET", path: "/starters", res: z.array(Starter) },
+  listAgents: { method: "GET", path: "/agents", res: z.array(AgentSummary) },
+  getAgent: { method: "GET", path: "/agents/:id", res: Agent },
+  createAgent: { method: "POST", path: "/agents", body: CreateAgentBody, res: Agent },
+  updateAgent: { method: "PATCH", path: "/agents/:id", body: UpdateAgentBody, res: Agent },
+  reinferRole: { method: "POST", path: "/agents/:id/reinfer-role", res: Agent },
+  archiveAgent: { method: "POST", path: "/agents/:id/archive", res: Agent },
+  unarchiveAgent: { method: "POST", path: "/agents/:id/unarchive", res: Agent },
+  agentDeleteImpact: { method: "GET", path: "/agents/:id/delete-impact", res: AgentDeleteImpact },
+  deleteAgent: { method: "POST", path: "/agents/:id/delete", body: DeleteAgentBody, res: z.object({ ok: z.boolean() }) },
+  agentRecentWork: { method: "GET", path: "/agents/:id/recent-work", res: z.array(z.object({ kind: z.enum(["delegated", "routine"]), title: z.string(), channelId: z.string(), postId: z.string().nullable(), at: z.string() })) },
+  agentMemory: { method: "GET", path: "/agents/:id/memory", res: z.array(Memory) },
+  agentTools: { method: "GET", path: "/agents/:id/tools", res: z.array(z.object({ name: z.string(), source: z.string(), effect: z.string(), effectText: z.string() })) },
+
+  listChannels: { method: "GET", path: "/channels", res: z.array(Channel) },
+  createChannel: { method: "POST", path: "/channels", body: CreateChannelBody, res: Channel },
+  updateChannel: { method: "PATCH", path: "/channels/:id", body: UpdateChannelBody, res: Channel },
+  addMembers: { method: "POST", path: "/channels/:id/members", body: z.object({ agentIds: z.array(z.string()) }), res: Channel },
+  timeline: { method: "GET", path: "/channels/:id/timeline", res: TimelineResponse },
+  sendMessage: { method: "POST", path: "/channels/:id/messages", body: SendMessageBody, res: SendMessageResponse },
+  newTopic: { method: "POST", path: "/channels/:id/new-topic", res: z.object({ ok: z.boolean() }) },
+  markRead: { method: "POST", path: "/channels/:id/read", res: z.object({ ok: z.boolean() }) },
+  answerSuggestion: { method: "POST", path: "/channel-suggestions/:id", body: z.object({ accept: z.boolean(), move: z.array(z.string()).default([]) }), res: z.object({ channel: Channel.nullable() }) },
+  moveConversation: { method: "POST", path: "/conversations/:id/move", body: z.object({ toChannelId: z.string() }), res: z.object({ ok: z.boolean() }) },
+
+  getRun: { method: "GET", path: "/runs/:id", res: RunDetail },
+  stopRun: { method: "POST", path: "/runs/:id/stop", res: z.object({ ok: z.boolean() }) },
+  messageRun: { method: "POST", path: "/runs/:id/message", body: z.object({ text: z.string() }), res: z.object({ ok: z.boolean() }) },
+  answerChildQuestion: { method: "POST", path: "/runs/:id/answer", body: z.object({ text: z.string() }), res: z.object({ ok: z.boolean() }) },
+
+  answerApproval: { method: "POST", path: "/approvals/:id", body: AnswerApprovalBody, res: Approval },
+  answerOutbox: { method: "POST", path: "/outbox/:id", body: AnswerOutboxBody, res: OutboxItem },
+  answerSecret: { method: "POST", path: "/secret-requests/:id", body: AnswerSecretBody, res: SecretRequest },
+  listSecrets: { method: "GET", path: "/secrets", res: z.array(SecretMeta) },
+  setSecret: { method: "POST", path: "/secrets", body: SetSecretBody, res: SecretMeta },
+  deleteSecret: { method: "DELETE", path: "/secrets/:name", res: z.object({ ok: z.boolean() }) },
+
+  listRoutines: { method: "GET", path: "/routines", res: z.array(Routine) }, // ?agentId=&channelId=
+  createRoutine: { method: "POST", path: "/routines", body: UpsertRoutineBody, res: CreateRoutineResponse },
+  updateRoutine: { method: "PATCH", path: "/routines/:id", body: UpsertRoutineBody.partial(), res: Routine },
+  runRoutineNow: { method: "POST", path: "/routines/:id/run", res: z.object({ runId: z.string() }) },
+  pauseRoutine: { method: "POST", path: "/routines/:id/pause", res: Routine },
+  resumeRoutine: { method: "POST", path: "/routines/:id/resume", res: Routine },
+  deleteRoutine: { method: "DELETE", path: "/routines/:id", res: z.object({ ok: z.boolean() }) },
+  previewSchedule: { method: "POST", path: "/routines/preview", body: z.object({ trigger: Trigger }), res: SchedulePreview },
+  cancelWait: { method: "POST", path: "/waits/:id/cancel", res: Wait },
+
+  listConnectors: { method: "GET", path: "/connectors", res: z.array(ConnectorPackage) },
+  getConnector: { method: "GET", path: "/connectors/:id", res: ConnectorPackage },
+  saveConnectorDraft: { method: "POST", path: "/connectors/:id/draft", body: ConnectorDraftBody, res: ConnectorValidation },
+  testConnector: { method: "POST", path: "/connectors/:id/test", body: ConnectorTestBody, res: ConnectorTestResult },
+  activationPlan: { method: "GET", path: "/connectors/:id/activation", res: ActivationPlan },
+  activateConnector: { method: "POST", path: "/connectors/:id/activate", body: z.object({ hash: z.string() }), res: ConnectorPackage },
+  removeConnector: { method: "DELETE", path: "/connectors/:id", res: z.object({ ok: z.boolean() }) },
+
+  listMemory: { method: "GET", path: "/memory", res: z.array(Memory) },
+  updateMemory: { method: "PATCH", path: "/memory/:id", body: z.object({ text: z.string() }), res: Memory },
+  deleteMemory: { method: "DELETE", path: "/memory/:id", res: z.object({ ok: z.boolean() }) },
+
+  tasks: { method: "GET", path: "/tasks", res: z.array(TaskItem) },
+  usage: { method: "GET", path: "/usage", res: UsageResponse },
+  ledger: { method: "GET", path: "/ledger", res: LedgerResponse },
+  getSettings: { method: "GET", path: "/settings", res: Settings },
+  updateSettings: { method: "PATCH", path: "/settings", body: Settings.partial(), res: Settings },
+  listProviders: { method: "GET", path: "/providers", res: z.array(ModelProvider) },
+  saveProvider: { method: "POST", path: "/providers", body: z.object({ kind: ModelProvider.shape.kind, label: z.string(), baseUrl: z.string().nullable(), apiKey: z.string() }), res: z.object({ ok: z.boolean(), message: z.string(), provider: ModelProvider.nullable() }) },
+} as const;
+
+export type Routes = typeof routes;
+export type RouteName = keyof Routes;

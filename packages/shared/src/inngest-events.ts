@@ -1,0 +1,57 @@
+// Inngest event names and payloads used between the API, the agent functions and routines.
+// The server wraps these with eventType() from "inngest". Kept here so every package agrees.
+import { z } from "zod";
+
+export const EV = {
+  /** A message for an agent in a conversation. Triggers/joins the `worker` agent's thread (key = conversationId). */
+  message: "innbot/message.sent",
+  approvalAnswered: "innbot/approval.answered",
+  secretAnswered: "innbot/secret.answered",
+  routineFire: "innbot/routine.fire",
+  waitCreated: "innbot/wait.created",
+  waitCancelled: "innbot/wait.cancelled",
+  runStop: "innbot/run.stop",
+  outboxApproved: "innbot/outbox.approved",
+} as const;
+
+export const MessageEventData = z.object({
+  conversationId: z.string(),
+  agentId: z.string(),
+  configVersion: z.number().int(),
+  channelId: z.string(),
+  runId: z.string(), // our run row, created by the API before sending
+  text: z.string(),
+  postId: z.string().nullable(),
+  from: z.enum(["user", "agent", "routine", "system", "wait"]),
+  fromAgentId: z.string().nullable(),
+  tainted: z.boolean(),
+  hops: z.number().int(), // agent-to-agent hops from the user's message (max 2)
+  // Set when started as a sub-agent or delegate; reach only narrows (§1 rule 5).
+  parent: z
+    .object({
+      runId: z.string(),
+      agentId: z.string(),
+      autonomyCeiling: z.string(),
+      toolAllowlist: z.array(z.string()).nullable(),
+      readOnly: z.boolean(),
+      mayPost: z.boolean(),
+      stepLimit: z.number().int(),
+      tokenBudget: z.number().int(),
+    })
+    .nullable(),
+  routineId: z.string().nullable(),
+});
+export type MessageEventData = z.infer<typeof MessageEventData>;
+
+export const ApprovalAnsweredData = z.object({
+  approvalId: z.string(),
+  decision: z.enum(["approve", "deny"]),
+  scope: z.string().nullable(),
+  note: z.string().nullable(),
+});
+
+export const RoutineFireData = z.object({
+  routineId: z.string(),
+  slot: z.string(), // ISO minute; idempotency key routineId:slot
+  manual: z.boolean(),
+});

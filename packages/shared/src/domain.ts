@@ -1,0 +1,546 @@
+// Domain model shared by server and web. The server owns all state; the web renders these.
+// Spec references (§) point at inngest-rebuild-feature-spec.md.
+import { z } from "zod";
+
+export const Id = z.string().min(1);
+export type Id = z.infer<typeof Id>;
+export const IsoDate = z.string(); // ISO 8601
+
+// ---------- Effects, autonomy, taint (§3.4, §2.7) ----------
+
+export const Effect = z.enum(["read", "write", "destructive"]);
+export type Effect = z.infer<typeof Effect>;
+
+/** Lowest to highest. The level in force is the lowest of global, agent ceiling, routine. */
+export const Autonomy = z.enum(["read_only", "ask_first", "code", "mostly", "full"]);
+export type Autonomy = z.infer<typeof Autonomy>;
+export const AUTONOMY_ORDER: Autonomy[] = ["read_only", "ask_first", "code", "mostly", "full"];
+export const minAutonomy = (...levels: (Autonomy | null | undefined)[]): Autonomy => {
+  const present = levels.filter((l): l is Autonomy => !!l);
+  if (present.length === 0) return "mostly";
+  return present.reduce((a, b) => (AUTONOMY_ORDER.indexOf(a) <= AUTONOMY_ORDER.indexOf(b) ? a : b));
+};
+
+// ---------- Agents (§2.1) ----------
+
+export const MemoryMode = z.enum(["private", "shared"]);
+
+export const ToolScope = z.object({
+  /** Built-in tool names enabled. Default: every built-in except shell. */
+  builtins: z.array(z.string()),
+  /** Connector (tool package) ids the agent may use. New agents get none. */
+  packages: z.array(Id),
+  mcpServers: z.array(Id),
+  /** null = all skills */
+  skills: z.array(Id).nullable(),
+});
+export type ToolScope = z.infer<typeof ToolScope>;
+
+export const AgentConfig = z.object({
+  persona: z.string(), // may be empty; system rules are always appended (§2.1)
+  role: z.string().nullable(), // self-written role (§2.1)
+  roleLocked: z.boolean(),
+  model: z.string(), // "provider:model", e.g. "anthropic:claude-sonnet-5-5"
+  fallbacks: z.array(z.string()),
+  subAgentModel: z.string().nullable(),
+  toolScope: ToolScope,
+  memoryMode: MemoryMode,
+  autonomyCeiling: Autonomy.nullable(), // null = use global setting
+  canHandTo: z.array(Id), // agent ids
+  workingFolder: z.string().nullable(),
+  codeMode: z.boolean(),
+});
+export type AgentConfig = z.infer<typeof AgentConfig>;
+
+export const Agent = z.object({
+  id: Id,
+  slug: z.string(), // @slug
+  name: z.string(),
+  description: z.string().nullable(),
+  avatar: z.object({ seed: z.string(), color: z.string() }),
+  isDefault: z.boolean(),
+  starter: z.string().nullable(),
+  archived: z.boolean(),
+  deleted: z.boolean(),
+  config: AgentConfig,
+  configVersion: z.number().int(), // runs freeze the version they started with (rule 3)
+  dmChannelId: Id,
+  createdAt: IsoDate,
+  updatedAt: IsoDate,
+});
+export type Agent = z.infer<typeof Agent>;
+
+/** Fleet status, first match wins (§9). */
+export const FleetStatus = z.enum([
+  "offline",
+  "needs_you",
+  "working",
+  "over_budget",
+  "archived",
+  "done_recently",
+  "idle",
+]);
+export type FleetStatus = z.infer<typeof FleetStatus>;
+
+export const AgentSummary = Agent.pick({
+  id: true,
+  slug: true,
+  name: true,
+  avatar: true,
+  isDefault: true,
+  archived: true,
+  dmChannelId: true,
+}).extend({
+  status: FleetStatus,
+  waitingCount: z.number().int(),
+  unread: z.boolean(),
+});
+export type AgentSummary = z.infer<typeof AgentSummary>;
+
+export const Starter = z.object({
+  id: z.string(),
+  name: z.string(),
+  category: z.string(),
+  description: z.string(),
+  autonomyCeiling: Autonomy,
+});
+export type Starter = z.infer<typeof Starter>;
+
+// ---------- Channels and posts (§2.2) ----------
+
+export const ChannelKind = z.enum(["home", "dm", "topic"]);
+export type ChannelKind = z.infer<typeof ChannelKind>;
+
+export const Channel = z.object({
+  id: Id,
+  kind: ChannelKind,
+  slug: z.string().nullable(), // #slug for topic
+  title: z.string(),
+  instructions: z.string().nullable(),
+  agentId: Id.nullable(), // owner for home/dm
+  leadAgentId: Id.nullable(),
+  memberAgentIds: z.array(Id),
+  agentWakes: z.boolean(), // agent-to-agent wakes switch (§2.3), default false
+  letAgentsDecide: z.boolean(),
+  workingFolder: z.string().nullable(),
+  archived: z.boolean(),
+  unread: z.boolean(),
+  working: z.boolean(),
+  waitingCount: z.number().int(),
+  routineCount: z.number().int(),
+  createdAt: IsoDate,
+});
+export type Channel = z.infer<typeof Channel>;
+
+export const PostKind = z.enum([
+  "user", // the user's message
+  "agent", // an agent's answer
+  "routine", // a routine result
+  "subagent", // a sub-agent post (agent/label)
+  "system", // quiet note: joined, sent to, blocked wake, memory saved, summarised...
+  "needs_you", // needs-you item (approval, secret request, channel suggestion pointer)
+  "session_divider",
+  "moved_marker",
+]);
+export type PostKind = z.infer<typeof PostKind>;
+
+export const PostAttachment = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("approval"), approvalId: Id }),
+  z.object({ type: z.literal("secret_request"), secretRequestId: Id }),
+  z.object({ type: z.literal("routine_card"), routineId: Id }),
+  z.object({ type: z.literal("fanout"), batchId: Id }),
+  z.object({ type: z.literal("delegation_pointer"), batchId: Id }),
+  z.object({ type: z.literal("channel_suggestion"), suggestionId: Id }),
+  z.object({ type: z.literal("connector_card"), packageId: Id, versionHash: z.string() }),
+  z.object({ type: z.literal("pointer"), channelId: Id, postId: Id.optional(), label: z.string() }),
+]);
+export type PostAttachment = z.infer<typeof PostAttachment>;
+
+export const Post = z.object({
+  id: Id,
+  channelId: Id,
+  conversationId: Id.nullable(),
+  sessionId: Id.nullable(),
+  kind: PostKind,
+  authorAgentId: Id.nullable(), // null for user/system
+  authorLabel: z.string().nullable(), // "agent/label" for sub-agents
+  text: z.string(),
+  mentions: z.array(Id), // agent ids
+  quotePostId: Id.nullable(),
+  runId: Id.nullable(), // the work behind it (See work)
+  tainted: z.boolean(), // shield (§9)
+  needsYou: z.boolean(),
+  urgent: z.boolean(),
+  attachments: z.array(PostAttachment),
+  reasoningMs: z.number().int().nullable(), // "Thought for 12s"
+  createdAt: IsoDate,
+});
+export type Post = z.infer<typeof Post>;
+
+// ---------- Conversations, runs, work (§1, §5.1, §8.3) ----------
+
+export const Conversation = z.object({
+  id: Id, // also the Inngest thread key
+  channelId: Id,
+  agentId: Id,
+  kind: z.enum(["channel", "routine", "subagent", "delegate", "gateway"]),
+  parentRunId: Id.nullable(),
+  label: z.string().nullable(),
+  currentSessionId: Id.nullable(),
+  busy: z.boolean(),
+  createdAt: IsoDate,
+});
+export type Conversation = z.infer<typeof Conversation>;
+
+export const RunStatus = z.enum([
+  "queued",
+  "running",
+  "waiting_approval",
+  "waiting_children",
+  "completed",
+  "failed",
+  "stopped",
+  "interrupted",
+]);
+export type RunStatus = z.infer<typeof RunStatus>;
+
+export const RunPhase = z.enum(["thinking", "writing", "tool", "waiting_agents", "idle"]);
+export type RunPhase = z.infer<typeof RunPhase>;
+
+export const Run = z.object({
+  id: Id,
+  conversationId: Id,
+  agentId: Id,
+  configVersion: z.number().int(),
+  parentRunId: Id.nullable(),
+  routineId: Id.nullable(),
+  inngestRunId: z.string().nullable(),
+  status: RunStatus,
+  phase: RunPhase,
+  phaseDetail: z.string().nullable(), // "Running http_fetch", "Waiting on 3 agents · 1 done"
+  autonomy: Autonomy,
+  tainted: z.boolean(),
+  depth: z.number().int(),
+  startedAt: IsoDate,
+  endedAt: IsoDate.nullable(),
+  error: z.string().nullable(),
+  usage: z.object({
+    inputTokens: z.number(),
+    outputTokens: z.number(),
+    cacheRead: z.number(),
+    usd: z.number(),
+  }),
+  modelsUsed: z.array(z.object({ model: z.string(), turn: z.number(), reason: z.string().nullable() })),
+});
+export type Run = z.infer<typeof Run>;
+
+export const ToolCallStatus = z.enum(["running", "ok", "error", "denied", "queued", "interrupted"]);
+
+export const ToolCall = z.object({
+  id: Id,
+  runId: Id,
+  turn: z.number().int(),
+  name: z.string(),
+  summary: z.string(), // one line for the work card
+  effect: Effect,
+  input: z.unknown(),
+  output: z.string().nullable(), // truncated for display
+  status: ToolCallStatus,
+  untrusted: z.boolean(),
+  startedAt: IsoDate,
+  endedAt: IsoDate.nullable(),
+});
+export type ToolCall = z.infer<typeof ToolCall>;
+
+/** A work card: the tool calls between two messages (§8.3). */
+export const WorkCard = z.object({
+  id: Id,
+  runId: Id,
+  channelId: Id,
+  afterPostId: Id.nullable(),
+  calls: z.array(ToolCall),
+  startedAt: IsoDate,
+  endedAt: IsoDate.nullable(),
+});
+export type WorkCard = z.infer<typeof WorkCard>;
+
+// ---------- Sub-agents and delegation (§2.4, §2.5) ----------
+
+export const ChildStatus = z.enum(["queued", "running", "asking", "waiting_approval", "done", "failed", "stopped"]);
+
+export const ChildRun = z.object({
+  runId: Id,
+  conversationId: Id,
+  label: z.string(),
+  agentId: Id, // delegate's agent, or the parent's agent for generic sub-agents
+  status: ChildStatus,
+  question: z.string().nullable(),
+  report: z.string().nullable(), // capped at 8,000 chars
+});
+
+export const SubagentBatch = z.object({
+  id: Id,
+  parentRunId: Id,
+  kind: z.enum(["subagent", "delegate"]),
+  children: z.array(ChildRun),
+  createdAt: IsoDate,
+});
+export type SubagentBatch = z.infer<typeof SubagentBatch>;
+
+// ---------- Approvals, outbox, secrets (§2.6, §10) ----------
+
+export const ApprovalScope = z.enum(["once", "run", "conversation", "always"]);
+export type ApprovalScope = z.infer<typeof ApprovalScope>;
+
+export const Approval = z.object({
+  id: Id,
+  runId: Id,
+  conversationId: Id,
+  channelId: Id, // where the top-level work is
+  askingAgentId: Id,
+  askingLabel: z.string(), // "Research" or "Home/scan-reddit"
+  tool: z.string(),
+  effect: Effect,
+  summary: z.string(),
+  reason: z.string(), // why it is asking
+  input: z.unknown(),
+  account: z.string().nullable(),
+  host: z.string().nullable(),
+  allowedScopes: z.array(ApprovalScope), // tainted runs: ["once"]; destructive: no "always"
+  taintNote: z.string().nullable(),
+  status: z.enum(["pending", "approved", "denied", "queued", "expired"]),
+  answeredScope: ApprovalScope.nullable(),
+  createdAt: IsoDate,
+});
+export type Approval = z.infer<typeof Approval>;
+
+export const OutboxItem = z.object({
+  id: Id,
+  approvalId: Id,
+  conversationId: Id,
+  channelId: Id,
+  tool: z.string(),
+  summary: z.string(),
+  input: z.unknown(),
+  status: z.enum(["queued", "approved", "rejected", "stale", "expired", "done", "failed"]),
+  note: z.string().nullable(),
+  expiresAt: IsoDate,
+  createdAt: IsoDate,
+});
+export type OutboxItem = z.infer<typeof OutboxItem>;
+
+export const SecretRequest = z.object({
+  id: Id,
+  runId: Id,
+  channelId: Id,
+  agentId: Id,
+  name: z.string(),
+  reason: z.string(), // the agent's words
+  status: z.enum(["pending", "set", "skipped", "timed_out"]),
+  createdAt: IsoDate,
+});
+export type SecretRequest = z.infer<typeof SecretRequest>;
+
+/** Write-only: the value never comes back. */
+export const SecretMeta = z.object({ name: z.string(), createdAt: IsoDate, updatedAt: IsoDate });
+export type SecretMeta = z.infer<typeof SecretMeta>;
+
+// ---------- Routines and waits (§4) ----------
+
+export const Trigger = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("repeating"), cron: z.string(), timezone: z.string() }),
+  z.object({ type: z.literal("once"), at: IsoDate, timezone: z.string() }),
+  z.object({ type: z.literal("events"), packageId: Id, watch: z.string() }),
+  z.object({ type: z.literal("webhook") }),
+]);
+export type Trigger = z.infer<typeof Trigger>;
+
+export const Initiative = z.enum(["silent", "digest", "notify", "interrupt"]);
+export type Initiative = z.infer<typeof Initiative>;
+
+export const Routine = z.object({
+  id: Id,
+  agentId: Id, // owner (who runs it)
+  createdByAgentId: Id.nullable(),
+  name: z.string(),
+  prompt: z.string(),
+  trigger: Trigger,
+  postToChannelId: Id,
+  alsoSendTo: z.array(z.string()),
+  initiative: Initiative,
+  quietHours: z.object({ start: z.string(), end: z.string() }).nullable(), // null = global
+  urgent: z.boolean(),
+  gate: z.string().nullable(),
+  caps: z.object({
+    runsPerDay: z.number().int().nullable(),
+    usdPerDay: z.number().nullable(),
+    tokensPerRun: z.number().int().nullable(),
+  }),
+  autonomy: Autonomy.nullable(),
+  paused: z.boolean(),
+  pausedReason: z.string().nullable(), // "budget"
+  resumesAt: IsoDate.nullable(),
+  conversationId: Id, // its own private conversation
+  nextRunAt: IsoDate.nullable(),
+  lastRun: z
+    .object({ at: IsoDate, status: z.enum(["ok", "quiet", "failed"]), postId: Id.nullable() })
+    .nullable(),
+  webhook: z.object({ url: z.string() }).nullable(), // secret is shown once at creation
+  scheduleText: z.string(), // "Weekdays at 8:00 AM"
+  createdAt: IsoDate,
+});
+export type Routine = z.infer<typeof Routine>;
+
+export const Wait = z.object({
+  id: Id,
+  agentId: Id,
+  conversationId: Id,
+  description: z.string(), // "Waiting: …"
+  kind: z.enum(["tool", "url", "delay"]),
+  expiresAt: IsoDate,
+  status: z.enum(["waiting", "fired", "expired", "cancelled"]),
+  createdAt: IsoDate,
+});
+export type Wait = z.infer<typeof Wait>;
+
+// ---------- Connectors: Lua tool packages (§3) ----------
+
+export const CredentialAttach = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("header"), header: z.string(), prefix: z.string().optional() }),
+  z.object({ type: z.literal("bearer") }),
+  z.object({ type: z.literal("query"), param: z.string() }),
+  z.object({ type: z.literal("basic") }),
+  z.object({ type: z.literal("oauth"), scopes: z.array(z.string()), authorizeUrl: z.string(), tokenUrl: z.string() }),
+]);
+export type CredentialAttach = z.infer<typeof CredentialAttach>;
+
+export const ConnectorToolDecl = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9_]{0,47}$/),
+  description: z.string(),
+  effect: Effect,
+  untrusted: z.boolean(), // returns third-party text
+  idempotent: z.boolean(), // safe to repeat after an interruption
+  movesMoney: z.boolean(), // refused outright
+  input: z.record(z.string(), z.unknown()), // JSON Schema object
+});
+export type ConnectorToolDecl = z.infer<typeof ConnectorToolDecl>;
+
+export const ConnectorManifest = z.object({
+  name: z.string().regex(/^[a-z][a-z0-9-]{1,40}$/),
+  title: z.string(),
+  description: z.string(),
+  /** Exact hosts, optionally with a path prefix: "api.example.com" or "api.example.com/v2". No wildcards. */
+  hosts: z.array(z.string()).min(1),
+  credentials: z.array(z.object({ name: z.string(), attach: CredentialAttach, hosts: z.array(z.string()).optional() })),
+  rateLimit: z.object({ requests: z.number().int().positive(), perSeconds: z.number().int().positive() }),
+  limits: z.object({
+    timeoutMs: z.number().int().max(120_000),
+    memoryMb: z.number().int().max(512),
+    maxResponseBytes: z.number().int().max(5_000_000),
+  }),
+  tools: z.array(ConnectorToolDecl).min(1),
+  watches: z.array(z.object({ name: z.string(), description: z.string(), intervalSeconds: z.number().int() })).default([]),
+});
+export type ConnectorManifest = z.infer<typeof ConnectorManifest>;
+
+export const ConnectorPackage = z.object({
+  id: Id,
+  name: z.string(),
+  title: z.string(),
+  description: z.string(),
+  status: z.enum(["draft", "active", "needs_reapproval", "removed"]),
+  activeHash: z.string().nullable(), // content+reach hash the user approved
+  draftHash: z.string().nullable(),
+  manifest: ConnectorManifest,
+  files: z.record(z.string(), z.string()), // "tools/search.lua" -> source
+  accounts: z.array(z.object({ id: Id, label: z.string(), isDefault: z.boolean() })),
+  lastDriver: z.enum(["inngest-sandbox", "wasm"]).nullable(),
+  createdByAgentId: Id.nullable(),
+  createdAt: IsoDate,
+  updatedAt: IsoDate,
+});
+export type ConnectorPackage = z.infer<typeof ConnectorPackage>;
+
+export const ConnectorTestResult = z.object({
+  tool: z.string(),
+  ok: z.boolean(),
+  output: z.string(),
+  replayed: z.boolean(), // served from a recording, no network
+  driver: z.enum(["inngest-sandbox", "wasm"]),
+  durationMs: z.number(),
+});
+export type ConnectorTestResult = z.infer<typeof ConnectorTestResult>;
+
+/** What the activation card shows (§3.2 step 5). */
+export const ActivationPlan = z.object({
+  packageId: Id,
+  hash: z.string(),
+  hosts: z.array(z.string()),
+  credentials: z.array(z.string()),
+  rateLimit: z.string(),
+  tools: z.array(z.object({ name: z.string(), effect: Effect, untrusted: z.boolean(), movesMoney: z.boolean() })),
+  reachChanges: z.array(z.string()), // vs the active version
+});
+export type ActivationPlan = z.infer<typeof ActivationPlan>;
+
+// ---------- Memory (§5.2) ----------
+
+export const Memory = z.object({
+  id: Id,
+  scope: z.enum(["user_profile", "agent_profile", "agent_private", "shared"]),
+  agentId: Id.nullable(),
+  text: z.string(),
+  unverified: z.boolean(),
+  createdAt: IsoDate,
+  updatedAt: IsoDate,
+});
+export type Memory = z.infer<typeof Memory>;
+
+// ---------- Oversight (§5.5) ----------
+
+export const LedgerEntry = z.object({
+  id: Id,
+  seq: z.number().int(),
+  kind: z.enum(["approval", "effect", "grant", "activation", "connection", "memory_write", "secret", "routine", "agent"]),
+  summary: z.string(),
+  actor: z.string(), // "user" | agent slug
+  ref: z.object({ type: z.string(), id: Id }).nullable(),
+  data: z.unknown(),
+  prevHash: z.string(),
+  hash: z.string(),
+  createdAt: IsoDate,
+});
+export type LedgerEntry = z.infer<typeof LedgerEntry>;
+
+export const TaskItem = z.object({
+  id: Id,
+  group: z.enum(["needs_you", "running", "queued", "held", "scheduled", "waiting", "failed"]),
+  title: z.string(),
+  agentId: Id.nullable(),
+  channelId: Id.nullable(),
+  ref: z.object({ type: z.string(), id: Id }),
+  at: IsoDate,
+});
+export type TaskItem = z.infer<typeof TaskItem>;
+
+export const Settings = z.object({
+  globalAutonomy: Autonomy,
+  initiativeDial: z.number().int().min(-2).max(2), // quieter <-> louder
+  vacation: z.boolean(),
+  quietHours: z.object({ start: z.string(), end: z.string() }),
+  timezone: z.string(),
+  showReasoning: z.boolean(),
+  dailySpendCapUsd: z.number().nullable(),
+  defaultModel: z.string(),
+});
+export type Settings = z.infer<typeof Settings>;
+
+export const ModelProvider = z.object({
+  id: Id,
+  kind: z.enum(["anthropic", "openai", "openai_compatible"]),
+  label: z.string(),
+  baseUrl: z.string().nullable(),
+  keySet: z.boolean(),
+  models: z.array(z.object({ id: z.string(), label: z.string(), contextWindow: z.number().nullable() })),
+});
+export type ModelProvider = z.infer<typeof ModelProvider>;

@@ -1,0 +1,87 @@
+# innbot: build plan
+
+Rebuild of tern (see `inngest-rebuild-feature-spec.md`) on Inngest Agents (`inngest@agents`,
+`inngest/experimental/agents`) and Inngest Sandboxes. Showcase: a **marketing agent team** that
+scans social media and websites and runs routines that build positioning and audience insight.
+
+Vendored docs for every session: `docs/vendor/inngest/*.md`.
+
+## Changes from the spec
+
+1. **Inngest branding.** `design-system/` (tokens, Tailwind preset, DESIGN.md, preview) replaces
+   spec §15's palette. Spec principles (§6) stay.
+2. **Inngest Agents powers every feature.** Runs, threads, inboxes, the model loop, sub-agents,
+   routines and approvals are Inngest functions and steps. No hand-written agent loop.
+3. **Connectors are Lua, run in Inngest Sandboxes.** Spec §3 "agent-built tools" become Lua
+   tool packages executed in a sandbox. Credentials never enter the sandbox.
+4. **Marketing first.** Seeded starters, connectors and routine templates target the marketing use case.
+
+## Architecture
+
+```
+apps/server   Node + Hono. Serves Inngest (/api/inngest), REST API (/api/*), SSE (/api/stream).
+              Owns all state in Postgres (Drizzle; PGlite file DB locally, DATABASE_URL in prod).
+apps/web      React + Vite + Tailwind (design-system preset). Desktop-first 3-column layout.
+              Holds no state: everything comes from the API + SSE.
+packages/shared      Zod schemas + TS types for the API contract and SSE events.
+packages/connectors  Lua runtime: harness, http bridge, package validation, sandbox driver.
+design-system/       Tokens and component rules.
+```
+
+### Why the app keeps its own database
+Inngest threads hold the model history but **cannot be read from outside a run** (by design). The
+UI needs channels, posts, work cards, approvals, routines and the ledger, so the server records
+them as runs progress (from `onTurn` and tool wrappers) and pushes them over SSE.
+
+### Mapping product concepts to Inngest Agents
+
+| Product | Inngest |
+|---|---|
+| User-made agents (dynamic) | One `agents.agent({ id: "worker" })` definition. `model`, `system`, `tools`, `sandboxes` are **per-run functions** that load the agent's frozen config version from the DB (spec rule 3). |
+| Conversation | A thread. `thread: "event.data.conversationId"`. History, compaction and resume come from the thread. |
+| Send while working | Inbox: messages land in the next model call. |
+| Run | One agent run; the handler records turns via `onTurn` and posts the final answer. |
+| Sub-agents and hand-offs | Our `delegate` / `spawn_subagent` tools (`tool.group`) call `worker.start({...}, { thread }).result()`; parallel tool calls fan out. Limits, depth and ceilings are checked in the tool. Reach only narrows. |
+| Agent roster | A briefing built per run from the DB (capped at 12, ranked by fit). Built-in discovery stays on for static agents only. |
+| Approvals | Effect-aware tool wrapper: `step.waitForEvent("innbot/approval.answered", 2m)`; on timeout the write goes to the outbox and the run carries on. |
+| Taint | Untrusted tools (`untrusted: true`) mark the run; recorded on run and post rows. |
+| Routines | One `routine-scheduler` cron (every minute) sends `innbot/routine.fire` with idempotency `routineId:slot`. Each routine has its own private conversation (thread). Results post to a channel. Quiet hours hold delivery, not the run. |
+| Waits | `step.waitForEvent` / `step.sleep` in a `wait` function, then a message into the same thread. |
+| Web reading | `web_read` tool: a separate no-tools model call returns structured data (doesn't taint); free text on request (taints). |
+| Lua connectors | Tool `connector_call` (`tool.group`): `step.sandbox.create` (name per package hash), writes the Lua harness and package, runs `lua run.lua <tool> <json>` with a **shim** `innbot-http` whose handler runs on our host: it checks declared hosts, attaches credentials, rate-limits and redacts. |
+| Models | `anthropic()` plus an OpenAI-compatible `agentModel()` adapter; fallback chain wraps both. |
+
+### Lua connector sandbox
+- Image: Inngest base (Debian). `setup` installs `lua5.4` once; a snapshot is reused after that.
+- Harness (written by `setup`): `json.lua` (pure Lua), `innbot.lua` (`http.request` → `io.popen("innbot-http")` shim, `storage`, `log`), `run.lua` dispatcher.
+- A package is `manifest.json` (hosts, credentials and how they attach, rate limit, tools with effect, untrusted flag, idempotent flag, moves-money flag, inputs) plus `tools/*.lua`. Its content hash is what the user approves (spec §3.2).
+- Dev fallback: when sandboxes are unavailable (Dev Server, no Pro plan) the same harness runs in-process via `wasmoon` (Lua 5.4 in WASM) using the same http bridge. The UI shows which driver ran.
+
+### Marketing showcase (seeded)
+- Agents: **Home** (default), **Scout** (social listening), **Researcher** (websites and competitors),
+  **Strategist** (positioning), **Analyst** (audience and user data).
+- Lua connectors: Hacker News (Algolia, no auth), Reddit (public JSON), RSS/Atom, X (bearer; optional), plus a "build your own" flow.
+- Channel `#marketing` with Strategist as lead and agent-to-agent wakes on.
+- Routines: daily social listening digest (Scout), weekly competitor scan (Researcher, fans out per competitor), weekly positioning update (Strategist, `@mentions` Analyst).
+- Outputs kept as shared memories plus a "Positioning brief" and "Audience insights" doc per workspace.
+
+## MVP scope (first milestone)
+Must work end to end: agents CRUD (name-only creation, starters), Home/DMs/topic channels, mentions and the lead
+answering, streaming runs with work cards, send-while-working, sub-agents and hand-offs, approvals and outbox,
+taint, Lua connectors in sandboxes (create, test, activate), routines (repeating and once) posting to channels,
+memory, secrets (write-only), Tasks page, activity ledger (hash chain), and the marketing seed.
+Stubbed (UI and API present, minimal logic): webhooks, event-watch triggers, bundles, MCP servers,
+Telegram gateway, paired devices, code mode, skills auto-offer, security audit.
+
+## Work split (sessions)
+1. **This session**: design system (in progress), monorepo scaffold, `packages/shared` API/SSE contract, git init. Then integration, end-to-end testing and merge.
+2. **Backend session** (`apps/server`): DB schema, REST, SSE, Inngest worker agent, tools, approvals, routines, ledger, seed.
+3. **Frontend session** (`apps/web`): every Part 2 screen against the contract, with a mock API mode so it can run before the backend lands.
+4. **Connectors session** (`packages/connectors`): Lua harness, manifest validation, sandbox driver, wasmoon fallback, seeded marketing connectors, tests.
+
+Each works in its own worktree and branch. This session merges them.
+
+## Needed from you to run it for real
+- `ANTHROPIC_API_KEY` (or another provider key).
+- For real sandboxes: an Inngest Cloud environment on Pro or above with `INNGEST_SIGNING_KEY` and `INNGEST_EVENT_KEY`. Without them, connectors run on the local wasmoon driver.
+- Optional: a search API key (e.g. Brave or Exa) for `web_search`, and an X bearer token.

@@ -1,0 +1,61 @@
+// Server-sent events on GET /api/stream. One stream per client; the client filters by channel.
+// Each SSE message: `event: <type>` and `data: <json StreamEvent>`. `id:` is a monotonic sequence;
+// on reconnect the client sends Last-Event-ID and then always re-calls /bootstrap and re-checks
+// every busy state (§9 lesson: a lost "finished" signal must never leave a spinner).
+import { z } from "zod";
+import {
+  AgentSummary,
+  Approval,
+  Channel,
+  OutboxItem,
+  Post,
+  Routine,
+  Run,
+  RunPhase,
+  SecretRequest,
+  SubagentBatch,
+  TaskItem,
+  ToolCall,
+  Wait,
+} from "./domain";
+
+export const StreamEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("hello"), serverVersion: z.string(), seq: z.number() }),
+  z.object({ type: z.literal("post.created"), post: Post }),
+  z.object({ type: z.literal("post.updated"), post: Post }),
+  /** Streaming reply text for a run; replaced by the stored post on post.created. */
+  z.object({ type: z.literal("run.delta"), runId: z.string(), channelId: z.string(), text: z.string() }),
+  z.object({ type: z.literal("run.reasoning"), runId: z.string(), channelId: z.string(), text: z.string() }),
+  z.object({
+    type: z.literal("run.phase"),
+    runId: z.string(),
+    channelId: z.string(),
+    agentId: z.string(),
+    phase: RunPhase,
+    detail: z.string().nullable(),
+    startedAt: z.string(),
+  }),
+  z.object({ type: z.literal("run.updated"), run: Run, channelId: z.string() }),
+  z.object({ type: z.literal("toolcall.updated"), call: ToolCall, channelId: z.string(), workCardId: z.string() }),
+  z.object({ type: z.literal("batch.updated"), batch: SubagentBatch, channelId: z.string() }),
+  z.object({ type: z.literal("approval.updated"), approval: Approval }),
+  z.object({ type: z.literal("secret_request.updated"), request: SecretRequest }),
+  z.object({ type: z.literal("signin.requested"), id: z.string(), service: z.string(), url: z.string(), waiting: z.number() }),
+  z.object({ type: z.literal("outbox.updated"), item: OutboxItem }),
+  z.object({ type: z.literal("wait.updated"), wait: Wait }),
+  z.object({ type: z.literal("channel.updated"), channel: Channel }),
+  z.object({ type: z.literal("agent.updated"), agent: AgentSummary }),
+  z.object({ type: z.literal("routine.updated"), routine: Routine }),
+  z.object({ type: z.literal("tasks.changed"), items: z.array(TaskItem) }),
+  z.object({
+    type: z.literal("notify"),
+    kind: z.enum(["run_finished", "approval", "secret", "signin", "routine"]),
+    title: z.string(),
+    body: z.string(),
+    channelId: z.string().nullable(),
+    refId: z.string().nullable(),
+  }),
+  z.object({ type: z.literal("spend.updated"), usd: z.number(), capUsd: z.number().nullable() }),
+]);
+export type StreamEvent = z.infer<typeof StreamEvent>;
+export type StreamEventType = StreamEvent["type"];

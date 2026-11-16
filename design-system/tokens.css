@@ -1,0 +1,369 @@
+/*
+ * innbot design tokens
+ * --------------------
+ * Derived from Inngest's own CSS (www.inngest.com, Nov 2026):
+ *   - /_next/static/chunks/0z5b9i-km4cxo.css  -> Inngest product palette (carbon, stone, matcha,
+ *     breeze, ruby, honey, purplehaze) and the light/.dark semantic layers used by the dashboard.
+ *   - /_next/static/chunks/1291qhwz4.wcp.css  -> "v1" marketing palette (salmon / blue / green /
+ *     amber accents, border-active = breeze-500) and Whyte @font-face rules.
+ *   - https://fonts-cdn.inngest.com/fonts.css -> Circular XX faces (licensed to www.inngest.com only).
+ * Each value below notes its source swatch. Values marked "derived" are not in Inngest's CSS.
+ *
+ * Theming
+ *   Dark is the default. Light applies with [data-theme="light"], or with prefers-color-scheme: light
+ *   when no data-theme is set. [data-theme="dark"] forces dark.
+ */
+
+/* ------------------------------------------------------------------------------------------------
+ * Fonts
+ * Circular XX (Lineto) and ABC Whyte (Dinamo) are commercial faces. Inngest's licence covers
+ * www.inngest.com only, so innbot must NOT hotlink fonts-cdn.inngest.com in production. If innbot
+ * obtains its own licence, bundle the files and declare them as below (paths are placeholders):
+ *
+ * @font-face { font-family: "CircularXX"; font-weight: 400; font-display: swap;
+ *   src: url("./fonts/CircularXXWeb-Regular.woff2") format("woff2"); }
+ * @font-face { font-family: "CircularXX"; font-weight: 500; font-display: swap;
+ *   src: url("./fonts/CircularXXWeb-Medium.woff2") format("woff2"); }
+ * @font-face { font-family: "CircularXXMono"; font-weight: 400; font-display: swap;
+ *   src: url("./fonts/CircularXXMonoWeb-Regular.woff2") format("woff2"); }
+ * @font-face { font-family: "Whyte Inktrap"; font-weight: 400; font-display: swap;
+ *   src: url("./fonts/ABCWhyteInktrap-Regular.woff2") format("woff2"); }
+ *
+ * Without them the stacks fall through to Inter / JetBrains Mono (both OFL; self-host if wanted)
+ * and then to the platform UI fonts (SF Pro / SF Mono on macOS), which look right on their own.
+ * ---------------------------------------------------------------------------------------------- */
+
+:root {
+  /* ---- Raw palette (only the swatches innbot uses) ---------------------------------------- */
+  --stone-50: #fafaf9;   /* --color-stone-50  250 250 249 */
+  --stone-100: #f5f5f4;  /* --color-stone-100 */
+  --stone-200: #e7e5e4;  /* --color-stone-200 */
+  --stone-300: #d6d3d1;  /* --color-stone-300 */
+  --stone-400: #a8a29e;  /* --color-stone-400 */
+  --stone-500: #78716c;  /* --color-stone-500 */
+  --stone-600: #57534e;  /* --color-stone-600 */
+  --stone-700: #44403c;  /* --color-stone-700 */
+  --stone-800: #292524;  /* --color-stone-800 */
+  --stone-900: #1c1917;  /* --color-stone-900 */
+  --stone-950: #0c0a09;  /* --color-stone-950 (Inngest .dark canvas-base) */
+
+  --matcha-200: #c4efd4; /* --color-matcha-200 */
+  --matcha-300: #9adab3; /* --color-matcha-300 */
+  --matcha-400: #66bd8b; /* --color-matcha-400 (dark primary-intense) */
+  --matcha-500: #2c9b63; /* --color-matcha-500 */
+  --matcha-600: #027a48; /* --color-matcha-600 (btn-primary bg, both themes) */
+  --matcha-700: #016239; /* --color-matcha-700 (btn-primaryHover) */
+  --matcha-800: #015430; /* --color-matcha-800 */
+  --matcha-900: #004d2b; /* --color-matcha-900 (btn-primaryPressed) */
+
+  --breeze-300: #9cd2ff; /* --color-breeze-300 */
+  --breeze-400: #52b2fd; /* --color-breeze-400 */
+  --breeze-500: #2389f1; /* --color-breeze-500 = v1 --border-active */
+  --breeze-600: #1365d6; /* --color-breeze-600 (light link/info) */
+  --breeze-700: #1450b1; /* --color-breeze-700 */
+
+  --ruby-300: #fdbcb8;   /* --color-ruby-300 */
+  --ruby-400: #fa8d86;   /* --color-ruby-400 */
+  --ruby-500: #f54a3f;   /* --color-ruby-500 */
+  --ruby-600: #cb2a1d;   /* --color-ruby-600 */
+  --ruby-700: #a52015;   /* --color-ruby-700 (btn-danger bg) */
+  --ruby-800: #8b1e16;   /* --color-ruby-800 (btn-dangerHover) */
+
+  --honey-300: #fcc43f;  /* --color-honey-300 = v1 amber-200 */
+  --honey-400: #ec9923;  /* --color-honey-400 */
+  --honey-500: #d56b13;  /* --color-honey-500 */
+  --honey-600: #ba4210;  /* --color-honey-600 */
+
+  --purplehaze-400: #ad9ffc; /* --color-purplehaze-400 */
+  --purplehaze-600: #7147f1; /* --color-purplehaze-600 */
+
+  --lux: #cbb26a;        /* --color-inngest-lux (dark link + dark btn-primary text) */
+
+  /* Inngest v1 brand trio, used only for the stripe and the wordmark mark */
+  --brand-salmon: #f65c4f; /* --color-v1-salmon-200 */
+  --brand-blue: #013cf6;   /* --color-v1-blue-200 */
+  --brand-green: #0bdd48;  /* --color-v1-green-200 */
+
+  /* ---- Typography ---------------------------------------------------------------------------- */
+  --font-display: "Whyte Inktrap", "WhyteV1", "Whyte", "Inter Display", "Inter", -apple-system,
+    BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+  --font-sans: "CircularXX", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: "CircularXXMono", "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo,
+    Monaco, Consolas, "Liberation Mono", monospace;
+
+  /* Type scale: size / line-height. 14px base matches Inngest's text-v1-body-xs (14/20). */
+  --text-xs: 12px;     --leading-xs: 16px;
+  --text-sm: 13px;     --leading-sm: 18px;
+  --text-base: 14px;   --leading-base: 20px;   /* v1 body-xs 14/20 */
+  --text-md: 16px;     --leading-md: 24px;     /* v1 body-sm-loose 16/24 */
+  --text-lg: 20px;     --leading-lg: 28px;
+  --text-xl: 26px;     --leading-xl: 32px;     /* v1 heading-sm 26/31.2 */
+  --text-2xl: 32px;    --leading-2xl: 40px;    /* v1 heading-card 32/40 */
+  --text-display: 40px; --leading-display: 50px; /* v1 display-xs 40/50 */
+  --tracking-display: -0.01em;                  /* v1 display/heading letter-spacing */
+  --weight-regular: 400;
+  --weight-medium: 500;
+
+  /* ---- Spacing (4px base) -------------------------------------------------------------------- */
+  --space-0: 0;
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+
+  /* ---- Radii (Inngest uses rounded / -md / -lg / -full) ------------------------------------- */
+  --radius-sm: 4px;    /* rounded     .25rem  */
+  --radius-md: 6px;    /* rounded-md  .375rem: buttons, inputs, rows */
+  --radius-lg: 8px;    /* rounded-lg  .5rem:   cards */
+  --radius-xl: 12px;   /* rounded-xl  .75rem:  dialogs, sheets */
+  --radius-full: 9999px;
+
+  /* ---- Borders ---------------------------------------------------------------------------- */
+  --border-width: 1px;
+  --focus-width: 2px;
+  --focus-offset: 2px;
+
+  /* ---- Layout ----------------------------------------------------------------------------- */
+  --sidebar-width: 248px;
+  --panel-width: 320px;
+  --transcript-max: 720px;
+  --row-height: 32px;
+  --control-height: 32px;
+  --control-height-lg: 40px;
+
+  /* ---- Motion (v1 site uses .2s/.3s with cubic-bezier(.2,.8,.2,1)) ------------------------- */
+  --duration-instant: 80ms;
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 300ms;
+  --duration-pulse: 1600ms;
+  --duration-caret: 1000ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);    /* v1 .v1-cta-ink-ring */
+  --ease-in-out: cubic-bezier(0.7, 0, 0.15, 1);  /* v1 .v1-wipe-label */
+
+  /* ---- Layers ----------------------------------------------------------------------------- */
+  --z-dropdown: 20;
+  --z-sheet: 30;
+  --z-dialog: 40;
+  --z-toast: 50;
+  --z-tooltip: 60;
+}
+
+/* ================================================================================================
+ * Dark theme (default). Warm stone surfaces on Inngest's dark canvas (stone-950).
+ * ============================================================================================== */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: var(--stone-950);            /* Inngest .dark --color-background-canvas-base */
+  --surface-1: var(--stone-900);     /* tint: user message, sidebar, cards */
+  --surface-2: var(--stone-800);     /* hover, nested card, input fill */
+  --surface-3: var(--stone-700);     /* pressed, selected-in-menu, tooltip */
+  --overlay: rgb(12 10 9 / 0.72);    /* scrim behind dialogs/sheets (derived) */
+
+  --border-subtle: var(--stone-800); /* hairline dividers */
+  --border-strong: var(--stone-600); /* "you can click this" */
+  --border-strong-hover: var(--stone-500);
+
+  --text: var(--stone-100);
+  --text-muted: var(--stone-400);
+  --text-subtle: var(--stone-500);
+  --text-disabled: var(--stone-600);
+  --text-on-accent: #fefefe;         /* carbon-0 */
+  --text-on-danger: #fefefe;
+
+  --accent: var(--matcha-600);       /* primary fill, Send, selection bar */
+  --accent-hover: var(--matcha-700);
+  --accent-pressed: var(--matcha-900);
+  --accent-text: var(--matcha-400);  /* accent used as text/icon on --bg */
+  --accent-soft: rgb(102 189 139 / 0.12); /* selected row tint (matcha-400 @12%, derived) */
+
+  --focus: var(--breeze-500);        /* v1 --color-v1-border-active */
+  --link: var(--lux);                /* Inngest .dark --color-foreground-link */
+
+  --danger: var(--ruby-500);
+  --danger-fill: var(--ruby-700);
+  --danger-fill-hover: var(--ruby-800);
+  --danger-text: var(--ruby-400);
+
+  --waiting: var(--honey-300);       /* amber outline: needs you */
+  --waiting-text: var(--honey-300);
+  --success: var(--matcha-400);
+  --info: var(--breeze-400);
+
+  /* Status (dot colour; always paired with a word) */
+  --status-working: var(--breeze-400);
+  --status-waiting: var(--honey-300);
+  --status-done: var(--matcha-400);
+  --status-failed: var(--ruby-500);
+  --status-queued: var(--purplehaze-400);
+  --status-idle: var(--stone-500);
+  --status-offline: var(--stone-600);
+  --status-over-budget: var(--honey-500);
+
+  /* Code (from Inngest .dark --color-foreground-code-*) */
+  --code-bg: var(--surface-1);
+  --code-keyword: #8b74f9;  /* purplehaze-500 */
+  --code-string: var(--breeze-400);
+  --code-number: var(--honey-400);
+  --code-comment: #7c7c7c;  /* carbon-500 */
+  --code-function: var(--breeze-300);
+}
+
+/* ================================================================================================
+ * Light theme. Warm paper (stone-50), never pure white; ink is stone-900, never pure black.
+ * ============================================================================================== */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: var(--stone-50);
+  --surface-1: var(--stone-100);
+  --surface-2: var(--stone-200);
+  --surface-3: var(--stone-300);
+  --overlay: rgb(28 25 23 / 0.32);
+
+  --border-subtle: var(--stone-200);
+  --border-strong: var(--stone-400);
+  --border-strong-hover: var(--stone-500);
+
+  --text: var(--stone-900);
+  --text-muted: var(--stone-600);
+  --text-subtle: var(--stone-500);
+  --text-disabled: var(--stone-400);
+  --text-on-accent: #fefefe;
+  --text-on-danger: #fefefe;
+
+  --accent: var(--matcha-600);       /* Inngest light btn-primary bg */
+  --accent-hover: var(--matcha-700);
+  --accent-pressed: var(--matcha-900);
+  --accent-text: var(--matcha-600);  /* Inngest light primary-intense */
+  --accent-soft: rgb(2 122 72 / 0.09);
+
+  --focus: var(--breeze-600);
+  --link: var(--breeze-600);         /* Inngest light --color-foreground-link */
+
+  --danger: var(--ruby-600);
+  --danger-fill: var(--ruby-700);
+  --danger-fill-hover: var(--ruby-800);
+  --danger-text: var(--ruby-600);
+
+  --waiting: var(--honey-500);
+  --waiting-text: var(--honey-600);
+  --success: var(--matcha-600);
+  --info: var(--breeze-600);
+
+  --status-working: var(--breeze-600);
+  --status-waiting: var(--honey-500);
+  --status-done: var(--matcha-600);
+  --status-failed: var(--ruby-600);
+  --status-queued: var(--purplehaze-600);
+  --status-idle: var(--stone-400);
+  --status-offline: var(--stone-300);
+  --status-over-budget: var(--honey-600);
+
+  --code-bg: var(--surface-1);
+  --code-keyword: #8b74f9;
+  --code-string: var(--breeze-600);
+  --code-number: var(--honey-600);
+  --code-comment: #7c7c7c;
+  --code-function: #17439b; /* breeze-800 */
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+
+    --bg: var(--stone-50);
+    --surface-1: var(--stone-100);
+    --surface-2: var(--stone-200);
+    --surface-3: var(--stone-300);
+    --overlay: rgb(28 25 23 / 0.32);
+
+    --border-subtle: var(--stone-200);
+    --border-strong: var(--stone-400);
+    --border-strong-hover: var(--stone-500);
+
+    --text: var(--stone-900);
+    --text-muted: var(--stone-600);
+    --text-subtle: var(--stone-500);
+    --text-disabled: var(--stone-400);
+    --text-on-accent: #fefefe;
+    --text-on-danger: #fefefe;
+
+    --accent: var(--matcha-600);
+    --accent-hover: var(--matcha-700);
+    --accent-pressed: var(--matcha-900);
+    --accent-text: var(--matcha-600);
+    --accent-soft: rgb(2 122 72 / 0.09);
+
+    --focus: var(--breeze-600);
+    --link: var(--breeze-600);
+
+    --danger: var(--ruby-600);
+    --danger-fill: var(--ruby-700);
+    --danger-fill-hover: var(--ruby-800);
+    --danger-text: var(--ruby-600);
+
+    --waiting: var(--honey-500);
+    --waiting-text: var(--honey-600);
+    --success: var(--matcha-600);
+    --info: var(--breeze-600);
+
+    --status-working: var(--breeze-600);
+    --status-waiting: var(--honey-500);
+    --status-done: var(--matcha-600);
+    --status-failed: var(--ruby-600);
+    --status-queued: var(--purplehaze-600);
+    --status-idle: var(--stone-400);
+    --status-offline: var(--stone-300);
+    --status-over-budget: var(--honey-600);
+
+    --code-bg: var(--surface-1);
+    --code-keyword: #8b74f9;
+    --code-string: var(--breeze-600);
+    --code-number: var(--honey-600);
+    --code-comment: #7c7c7c;
+    --code-function: #17439b;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Reduced motion: collapse durations so expands snap and loops stop.
+ * ---------------------------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-instant: 0ms;
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-slow: 0ms;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Minimal base so any page that links tokens.css gets the right canvas and type.
+ * ---------------------------------------------------------------------------------------------- */
+html {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
