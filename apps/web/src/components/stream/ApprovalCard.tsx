@@ -5,6 +5,7 @@ import { api } from "../../lib/api";
 import { useApp } from "../../store/app";
 import { Avatar, Button, Disclosure, EffectTag, Menu, cx } from "../ui";
 import { toast } from "../Toasts";
+import { approvalKey } from "../../lib/rules";
 
 const SCOPE_WORD: Record<ApprovalScope, string> = {
   once: "Allow once",
@@ -88,13 +89,10 @@ export function ApprovalCard({ approval: a }: { approval: Approval }) {
       aria-label={`${a.askingLabel} wants to run ${a.tool}`}
       onKeyDown={(e) => {
         // ⌘⏎ approves once, Esc denies. A plain Enter never approves.
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault();
-          void go("approve", "once");
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          void go("deny");
-        }
+        const k = approvalKey(e);
+        if (!k) return;
+        e.preventDefault();
+        void (k === "approve" ? go("approve", "once") : go("deny"));
       }}
       className="flex flex-col gap-3 rounded-lg border-[1.5px] border-waiting bg-bg p-4 outline-none focus-visible:ring-2 focus-visible:ring-focus"
     >
@@ -186,8 +184,8 @@ export function BulkApprovals({ approvals }: { approvals: Approval[] }) {
     <div
       tabIndex={0}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void all("approve");
-        else if (e.key === "Escape") void all("deny");
+        const k = approvalKey(e);
+        if (k) void all(k);
       }}
       className="flex flex-col gap-3 rounded-lg border-[1.5px] border-waiting bg-bg p-4 outline-none focus-visible:ring-2 focus-visible:ring-focus"
     >

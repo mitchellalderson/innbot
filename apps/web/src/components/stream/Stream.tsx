@@ -7,6 +7,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDown } from "lucide-react";
 import { cx } from "../ui";
+import { scrollDecision } from "../../lib/rules";
 
 type Ctx = { keep: (el: HTMLElement | null) => void };
 const StreamCtx = createContext<Ctx>({ keep: () => undefined });
@@ -67,31 +68,33 @@ export function StreamScroller({
     const sc = scroller.current;
     const ct = content.current;
     if (!sc || !ct) return;
-    if (pinned.current) {
-      const target = sc.scrollHeight - sc.clientHeight;
-      const streaming = ct.querySelector<HTMLElement>("[data-streaming='true']");
-      if (streaming) {
-        // offsetTop relative to the content wrapper (position: relative)
-        let top = 0;
-        let n: HTMLElement | null = streaming;
-        while (n && n !== ct) {
-          top += n.offsetTop;
-          n = n.offsetParent as HTMLElement | null;
-        }
-        if (top - 16 < target) {
-          // The reply no longer fits: anchor its top and stop following.
-          pinned.current = false;
-          setAtBottom(false);
-          setScroll(Math.max(0, top - 16));
-          recordAnchor();
-          return;
-        }
+    let streamingTop: number | null = null;
+    const streaming = pinned.current ? ct.querySelector<HTMLElement>("[data-streaming='true']") : null;
+    if (streaming) {
+      // offsetTop relative to the content wrapper (position: relative)
+      streamingTop = 0;
+      let n: HTMLElement | null = streaming;
+      while (n && n !== ct) {
+        streamingTop += n.offsetTop;
+        n = n.offsetParent as HTMLElement | null;
       }
-      setScroll(target);
-      return;
     }
     const a = anchor.current;
-    if (a && a.el.isConnected) setScroll(a.el.offsetTop - a.delta);
+    const d = scrollDecision({
+      pinned: pinned.current,
+      bottom: sc.scrollHeight - sc.clientHeight,
+      streamingTop,
+      anchor: a && a.el.isConnected ? { top: a.el.offsetTop, delta: a.delta } : null,
+    });
+    if (pinned.current && !d.pinned) {
+      // The reply no longer fits: its top is anchored and following stops.
+      pinned.current = false;
+      setAtBottom(false);
+      if (d.scrollTop != null) setScroll(d.scrollTop);
+      recordAnchor();
+      return;
+    }
+    if (d.scrollTop != null) setScroll(d.scrollTop);
   }, [recordAnchor]);
 
   useLayoutEffect(() => {
