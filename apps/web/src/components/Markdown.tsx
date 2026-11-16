@@ -1,0 +1,118 @@
+// Tiny, safe markdown: paragraphs, lists, fenced code, headings, **bold**, *italic*, `code`,
+// [links](url) and @mentions. Builds React nodes; never injects HTML.
+import { Fragment, memo, type ReactNode } from "react";
+
+type Block =
+  | { t: "p"; text: string }
+  | { t: "h"; text: string }
+  | { t: "code"; lang: string; text: string }
+  | { t: "ul" | "ol"; items: string[] };
+
+export function parseBlocks(src: string): Block[] {
+  const lines = src.replace(/\r\n/g, "\n").split("\n");
+  const out: Block[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const fence = /^```(\w*)\s*$/.exec(line);
+    if (fence) {
+      const body: string[] = [];
+      i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i]!)) body.push(lines[i++]!);
+      i++; // closing fence (or end: an unclosed fence still renders as code, never as broken text)
+      out.push({ t: "code", lang: fence[1] ?? "", text: body.join("\n") });
+      continue;
+    }
+    if (/^\s*$/.test(line)) { i++; continue; }
+    if (/^#{1,6}\s/.test(line)) { out.push({ t: "h", text: line.replace(/^#+\s*/, "") }); i++; continue; }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i]!)) items.push(lines[i++]!.replace(/^\s*[-*]\s+/, ""));
+      out.push({ t: "ul", items });
+      continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i]!)) items.push(lines[i++]!.replace(/^\s*\d+[.)]\s+/, ""));
+      out.push({ t: "ol", items });
+      continue;
+    }
+    const para: string[] = [];
+    while (i < lines.length && !/^\s*$/.test(lines[i]!) && !/^```/.test(lines[i]!) && !/^\s*([-*]|\d+[.)])\s+/.test(lines[i]!) && !/^#{1,6}\s/.test(lines[i]!)) para.push(lines[i++]!);
+    out.push({ t: "p", text: para.join("\n") });
+  }
+  return out;
+}
+
+const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(@[a-z][a-z0-9-]*)/g;
+
+export function inline(text: string, key = ""): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let n = 0;
+  INLINE.lastIndex = 0;
+  while ((m = INLINE.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const k = `${key}-${n++}`;
+    const s = m[0];
+    if (m[1]) out.push(<code key={k}>{s.slice(1, -1)}</code>);
+    else if (m[2]) out.push(<strong key={k}>{inline(s.slice(2, -2), k)}</strong>);
+    else if (m[3]) out.push(<em key={k}>{s.slice(1, -1)}</em>);
+    else if (m[4]) {
+      const label = /^\[([^\]]+)\]/.exec(s)?.[1] ?? s;
+      out.push(
+        <a key={k} href={m[5]} target="_blank" rel="noreferrer noopener">
+          {label}
+        </a>,
+      );
+    } else if (m[6]) out.push(<span key={k} className="text-accent-text">{s}</span>);
+    last = m.index + s.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out.map((x, i) => (typeof x === "string" ? <Fragment key={`${key}t${i}`}>{withBreaks(x)}</Fragment> : x));
+}
+
+function withBreaks(s: string): ReactNode {
+  const parts = s.split("\n");
+  return parts.map((p, i) => (
+    <Fragment key={i}>
+      {p}
+      {i < parts.length - 1 && <br />}
+    </Fragment>
+  ));
+}
+
+export const Markdown = memo(function Markdown({ text, className, caret }: { text: string; className?: string; caret?: boolean }) {
+  const blocks = parseBlocks(text);
+  return (
+    <div className={`prose-msg ${className ?? ""}`}>
+      {blocks.map((b, i) => {
+        const last = caret && i === blocks.length - 1;
+        const cls = last ? "caret" : undefined;
+        switch (b.t) {
+          case "p":
+            return <p key={i} className={cls}>{inline(b.text, `b${i}`)}</p>;
+          case "h":
+            return <p key={i} className={cls}><strong>{inline(b.text, `b${i}`)}</strong></p>;
+          case "code":
+            return <pre key={i} className={cls}><code>{b.text}</code></pre>;
+          case "ul":
+          case "ol": {
+            const L = b.t;
+            return (
+              <L key={i}>
+                {b.items.map((it, j) => (
+                  <li key={j} className={last && j === b.items.length - 1 ? "caret" : undefined}>
+                    {inline(it, `b${i}-${j}`)}
+                  </li>
+                ))}
+              </L>
+            );
+          }
+        }
+      })}
+      {caret && blocks.length === 0 && <p className="caret" />}
+    </div>
+  );
+});
