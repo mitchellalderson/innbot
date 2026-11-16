@@ -1,0 +1,130 @@
+// Critical-path tests only: short, fast, no real network.
+import { describe, expect, it } from "vitest";
+import { LuaFactory } from "wasmoon";
+import {
+  BridgeError,
+  createHttpBridge,
+  createTokenBucketLimiter,
+  inngestSandboxDriver,
+  memoryRecorder,
+  seedPackages,
+  SHIM_NAME,
+  validatePackage,
+  wasmDriver,
+} from "../src/index";
+import { fakeFetch, manifest, ok } from "./helpers";
+
+const SECRET = "s3cr3t-value-123456";
+const noNetwork = (async () => { throw new Error("network used"); }) as unknown as typeof fetch;
+const hn = seedPackages().find((p) => p.manifest.name === "hackernews")!;
+const hnReplay = () =>
+  createHttpBridge({
+    manifest: hn.manifest,
+    getSecret: async () => null,
+    recorder: memoryRecorder("replay", hn.fixtures),
+    rateLimiter: createTokenBucketLimiter(),
+    fetchImpl: noNetwork,
+  });
+
+async function code(p: Promise<unknown>) {
+  const err = await p.then(() => null, (e) => e);
+  expect(err).toBeInstanceOf(BridgeError);
+  return (err as BridgeError).code;
+}
+
+describe("critical path", () => {
+  it("validation blocks wildcard hosts and secrets read from the environment", () => {
+    const r = validatePackage(manifest({ hosts: ["*.example.org"] }), {
+      "tools/fetch_thing.lua": 'local k = os.getenv("TOKEN")\nreturn function() return k end',
+    });
+    expect(r.ok).toBe(false);
+    expect(r.errors.map((e) => e.code)).toEqual(expect.arrayContaining(["host_invalid", "forbidden_api"]));
+  });
+
+  it("bridge refuses an undeclared host and a redirect to one", async () => {
+    const f = fakeFetch({
+      "https://api.example.org/out": () => new Response(null, { status: 302, headers: { location: "https://evil.example.net/x" } }),
+    });
+    const bridge = createHttpBridge({ manifest: manifest(), getSecret: async () => null, rateLimiter: createTokenBucketLimiter(), fetchImpl: f.impl });
+    expect(await code(bridge({ method: "GET", url: "https://evil.example.net/" }))).toBe("host_not_allowed");
+    expect(await code(bridge({ method: "GET", url: "https://api.example.org/out" }))).toBe("redirect_not_allowed");
+    expect(f.calls.map((c) => c.url)).toEqual(["https://api.example.org/out"]);
+  });
+
+  it("bridge attaches the credential and redacts it from the response", async () => {
+    const f = fakeFetch({ "https://api.example.org/me": (c) => ok({ echo: c.headers.authorization }, { "x-echo": c.headers.authorization! }) });
+    const bridge = createHttpBridge({
+      manifest: manifest({ credentials: [{ name: "TOKEN", attach: { type: "bearer" } }] }),
+      getSecret: async () => SECRET,
+      rateLimiter: createTokenBucketLimiter(),
+      fetchImpl: f.impl,
+    });
+    const res = await bridge({ method: "GET", url: "https://api.example.org/me", credential: "TOKEN" });
+    expect(f.calls[0]!.headers.authorization).toBe(`Bearer ${SECRET}`);
+    expect(JSON.stringify(res)).not.toContain(SECRET);
+    expect(res.body).toContain("[redacted]");
+  });
+
+  it("WASM driver runs a seed tool end to end from a recording", async () => {
+    const ex = hn.examples[0]!;
+    const res = await wasmDriver.run({ manifest: hn.manifest, files: hn.files, tool: ex.tool, input: ex.input, storage: {} }, hnReplay());
+    expect(res.error).toBeNull();
+    expect(res.replayed).toBe(true);
+    expect((res.output as any).stories.length).toBeGreaterThan(0);
+  });
+
+  it("sandbox driver sets up once and runs the tool through the innbot-http shim (mocked step)", async () => {
+    // Stand-in for step.sandbox: records steps and runs the real run.lua in one shared wasmoon
+    // factory, with io.popen routed to the real shim handler from inngest/experimental.
+    const factory = new LuaFactory();
+    const fs = new Map<string, string>();
+    const steps: { op: string; id: string; opts?: any }[] = [];
+    const sandbox = {
+      status: "RUNNING",
+      files: { write: async (id: string, f: { path: string; data: string }) => (steps.push({ op: "write", id }), fs.set(f.path, f.data)) },
+      commands: {
+        async run(id: string, cmd: string[], o: any = {}) {
+          steps.push({ op: "run", id, opts: o });
+          const script = cmd[2]!;
+          if (script.startsWith("test -f")) return { exitCode: 1, stdout: "", stderr: "" };
+          if (!script.includes("lua5.4 run.lua")) return { exitCode: 0, stdout: "", stderr: "" };
+          const [, tool, inPath, stPath] = /lua5\.4 run\.lua (\S+) (\S+) (\S+)/.exec(script)!;
+          const dir = /cd (\S+)/.exec(script)![1]!;
+          for (const [p, d] of fs) if (p.startsWith(dir + "/")) await factory.mountFile("/" + p.slice(dir.length + 1), d);
+          await factory.mountFile(inPath!, o.environment.INNBOT_INPUT);
+          await factory.mountFile(stPath!, o.environment.INNBOT_STORAGE);
+          const shim = o.shims.find((s: any) => s.name === SHIM_NAME);
+          const lua = await factory.createEngine();
+          let stdout = "";
+          lua.global.set("__out", (s: string) => { stdout += s; });
+          lua.global.set("__shim", async (stdin: string) => (await shim.handle({ stdin, reply: (exit: number, out: any) => ({ exit, ...out }) })).stdout);
+          lua.global.set("__arg", ["/run.lua", tool, inPath, stPath]);
+          await lua.doString(`
+            arg = { [0] = __arg[1], __arg[2], __arg[3], __arg[4] }
+            io.stdout = { write = function(_, ...) for _, s in ipairs({...}) do __out(tostring(s)) end end, flush = function() end }
+            io.popen = function(c)
+              local f = assert(io.open(c:match("< '(.-)'$"), "rb")); local stdin = f:read("a"); f:close()
+              local out = __shim(stdin):await()
+              return { read = function() return out end, close = function() return true end }
+            end
+            local f = assert(io.open("/run.lua", "rb")); local src = f:read("a"); f:close()
+            assert(load(src, "=run.lua"))()`);
+          lua.global.close();
+          return { exitCode: 0, stdout, stderr: "" };
+        },
+      },
+    };
+    const step = { sandbox: { create: async (id: string, o: any) => (steps.push({ op: "create", id, opts: o }), sandbox) } };
+
+    const ex = hn.examples[0]!;
+    const res = await inngestSandboxDriver.run({ manifest: hn.manifest, files: hn.files, tool: ex.tool, input: ex.input, storage: {} }, hnReplay(), { step });
+    expect(res.error).toBeNull();
+    expect(res.driver).toBe("inngest-sandbox");
+    expect((res.output as any).stories.length).toBeGreaterThan(0);
+    expect(steps[0]!.opts.name).toMatch(/^innbot-hackernews-[0-9a-f]{16}$/);
+    expect(steps.some((s) => s.id.includes("install-lua"))).toBe(true);
+    expect(steps.filter((s) => s.op === "write").length).toBe(5); // 3 harness + 2 tools
+    const call = steps.find((s) => s.id.includes("-call-"))!;
+    expect(call.opts.shims[0]).toMatchObject({ name: SHIM_NAME, stdin: true });
+  });
+});

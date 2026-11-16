@@ -1,0 +1,36 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://hn.algolia.com/api/v1/search?hitsPerPage=5&query=durable%20execution&tags=story",
+      "headers": {
+        "Accept": "application/json"
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exhaustive\":{\"nbHits\":false,\"typo\":false},\"exhaustiveNbHits\":false,\"exhaustiveTypo\":false,\"hits\":[{\"_tags\":[\"story\",\"author_coffeemug\",\"story_48414367\"],\"author\":\"coffeemug\",\"children\":[48414608,48414641,48414662,48414693,48414723,48414736,48415374,48415406,48415524,48415580,48415637,48416974,48417768,48418099,48418431,48418525,48420099,48421206,48422223,48422353,48423444,48425656,48427765,48428022,48435252,48466707],\"created_at\":\"2026-06-05T15:59:57Z\",\"created_at_i\":1780675197,\"num_comments\":108,\"objectID\":\"48414367\",\"points\":474,\"story_id\":48414367,\"title\":\"pg_durable: Microsoft open sources in-database durable execution\",\"updated_at\":\"2026-10-30T17:38:49Z\",\"url\":\"https://github.com/microsoft/pg_durable\"},{\"_tags\":[\"story\",\"author_bkolobara\",\"story_38010267\"],\"author\":\"bkolobara\",\"children\":[38011143,38011169,38011192,38011329,38011360,38011502,38011590,38011609,38011850,38011911,38011912,38012217,38012395,38012667,38012699,38012718,38012755,38012757,38012978,38012993,38013081,38013225,38013675,38013863,38014306,38014876,38015808,38016416,38016471,38017758,38021716,38031730,38032270,38033421],\"created_at\":\"2023-10-25T07:39:11Z\",\"created_at_i\":1698219551,\"num_comments\":117,\"objectID\":\"38010267\",\"points\":304,\"story_id\":38010267,\"title\":\"Flawless – Durable execution engine for Rust\",\"updated_at\":\"2025-11-21T23:26:32Z\",\"url\":\"https://flawless.dev/\"},{\"_tags\":[\"story\",\"author_ingve\",\"story_45992316\"],\"author\":\"ingve\",\"children\":[46007446,46007761,46008299,46008430,46008597,46008976,46009758,46010568,46012010,46013023,46014221],\"created_at\":\"2025-11-20T13:26:08Z\",\"created_at_i\":1763645168,\"num_comments\":54,\"objectID\":\"45992316\",\"points\":178,\"story_id\":45992316,\"title\":\"Building a Durable Execution Engine with SQLite\",\"updated_at\":\"2026-08-21T13:34:03Z\",\"url\":\"https://www.morling.dev/blog/building-durable-execution-engine-with-sqlite/\"},{\"_tags\":[\"story\",\"author_ingve\",\"story_45797228\"],\"author\":\"ingve\",\"children\":[45797319,45797356,45828691,45828899,45828962,45829335,45829411,45829563,45830040,45830238,45830263,45831759,45832062,45832805,45835335,45855686,45883729],\"created_at\":\"2025-11-03T09:17:06Z\",\"created_at_i\":1762161426,\"num_comments\":36,\"objectID\":\"45797228\",\"points\":169,\"story_id\":45797228,\"title\":\"Absurd Workflows: Durable Execution with Just Postgres\",\"updated_at\":\"2026-07-27T10:53:31Z\",\"url\":\"https://lucumr.pocoo.org/2025/11/3/absurd-workflows/\"},{\"_tags\":[\"story\",\"author_whoiskatrin\",\"story_43493665\"],\"author\":\"whoiskatrin\",\"children\":[43493840,43496202,43509638,43510695,43511692,43512010,43512635,43513655,43517075],\"created_at\":\"2025-03-27T13:51:44Z\",\"created_at_i\":1743083504,\"num_comments\":26,\"objectID\":\"43493665\",\"points\":98,\"story_id\":43493665,\"title\":\"Building a modern durable execution engine from first principles\",\"updated_at\":\"2026-09-05T14:19:24Z\",\"url\":\"https://restate.dev/blog/building-a-modern-durable-execution-engine-from-first-principles/\"}],\"hitsPerPage\":5,\"nbHits\":167,\"nbPages\":34,\"page\":0,\"params\":\"query=durable+execution&hitsPerPage=5&tags=story&advancedSyntax=true&analyticsTags=backend\",\"processingTimeMS\":15,\"processingTimingsMS\":{\"_request\":{\"roundTrip\":18},\"fetch\":{\"query\":11,\"scanning\":2,\"total\":14},\"total\":15},\"query\":\"durable execution\",\"serverTimeMS\":15}",
+      "truncated": false
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://hn.algolia.com/api/v1/search?hitsPerPage=3&tags=comment%2Cstory_1",
+      "headers": {
+        "Accept": "application/json"
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exhaustive\":{\"nbHits\":true,\"typo\":true},\"exhaustiveNbHits\":true,\"exhaustiveTypo\":true,\"hits\":[{\"_tags\":[\"comment\",\"author_pg\",\"story_1\"],\"author\":\"pg\",\"children\":[1079],\"comment_text\":\"Is there anywhere to eat on Sandhill Road?\",\"created_at\":\"2006-10-09T19:52:45Z\",\"created_at_i\":1160423565,\"objectID\":\"17\",\"parent_id\":15,\"story_id\":1,\"story_title\":\"Y Combinator\",\"story_url\":\"http://ycombinator.com\",\"updated_at\":\"2026-09-27T04:11:31Z\"},{\"_tags\":[\"comment\",\"author_sama\",\"story_1\"],\"author\":\"sama\",\"children\":[17],\"comment_text\":\"&#34;the rising star of venture capital&#34; -unknown VC eating lunch on SHR\",\"created_at\":\"2006-10-09T19:51:01Z\",\"created_at_i\":1160423461,\"objectID\":\"15\",\"parent_id\":1,\"story_id\":1,\"story_title\":\"Y Combinator\",\"story_url\":\"http://ycombinator.com\",\"updated_at\":\"2025-09-18T16:14:41Z\"},{\"_tags\":[\"comment\",\"author_dmon\",\"story_1\"],\"author\":\"dmon\",\"comment_text\":\"sure\",\"created_at\":\"2007-02-25T22:18:23Z\",\"created_at_i\":1172441903,\"objectID\":\"1079\",\"parent_id\":17,\"story_id\":1,\"story_title\":\"Y Combinator\",\"story_url\":\"http://ycombinator.com\",\"updated_at\":\"2026-03-26T03:14:34Z\"}],\"hitsPerPage\":3,\"nbHits\":3,\"nbPages\":1,\"page\":0,\"params\":\"hitsPerPage=3&tags=comment%2Cstory_1&advancedSyntax=true&analyticsTags=backend\",\"processingTimeMS\":1,\"processingTimingsMS\":{\"_request\":{\"roundTrip\":65},\"total\":0},\"query\":\"\",\"serverTimeMS\":1}",
+      "truncated": false
+    }
+  }
+]
