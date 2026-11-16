@@ -1,0 +1,599 @@
+// Settings window (spec §5.3, §13): searchable, two panes, saves on change.
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Plus, Search, TriangleAlert, Trash2, X } from "lucide-react";
+import type { ModelProvider, SecretMeta, Settings } from "@innbot/shared";
+import { api, ApiError } from "../lib/api";
+import { useApp } from "../store/app";
+import { setTheme, useUI, type Theme } from "../store/ui";
+import { AutonomyScale, ModelPicker } from "./AgentSheet";
+import { ModelSetup, SecretInput } from "./ModelSetup";
+import { Button, Dialog, Field, Spinner, Toggle, cx } from "./ui";
+
+type SectionId = "general" | "safety" | "spend" | "models" | "secrets" | "about";
+const SECTIONS: { id: SectionId; label: string }[] = [
+  { id: "general", label: "General" },
+  { id: "safety", label: "Autonomy & safety" },
+  { id: "spend", label: "Spend" },
+  { id: "models", label: "Models" },
+  { id: "secrets", label: "Secrets" },
+  { id: "about", label: "About" },
+];
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+function Mark() {
+  return (
+    <>
+      <span aria-hidden className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-accent-text" />
+      <span className="sr-only">Changed</span>
+    </>
+  );
+}
+
+function Note({ children, warn }: { children: ReactNode; warn?: boolean }) {
+  return (
+    <p className={cx("mt-1.5 flex items-start gap-1.5 text-sm", warn ? "text-waiting-text" : "text-muted")}>
+      {warn && <TriangleAlert size={14} strokeWidth={1.75} className="mt-[3px] shrink-0" />}
+      <span>{children}</span>
+    </p>
+  );
+}
+
+function Row({
+  label,
+  changed,
+  onReset,
+  note,
+  warn,
+  children,
+}: {
+  label: ReactNode;
+  changed?: boolean;
+  onReset?: () => void;
+  note?: ReactNode;
+  warn?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <div className="mb-1.5 flex h-[28px] items-center gap-2">
+        <span className="text-sm font-medium text-text">{label}</span>
+        {changed && <Mark />}
+        {changed && onReset && (
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={onReset}>Reset</Button>
+        )}
+      </div>
+      {children}
+      {note && <Note warn={warn}>{note}</Note>}
+    </div>
+  );
+}
+
+function ToggleRow({
+  label,
+  checked,
+  onChange,
+  changed,
+  onReset,
+  note,
+  warn,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  changed: boolean;
+  onReset: () => void;
+  note: string;
+  warn?: boolean;
+}) {
+  return (
+    <div className="flex items-start gap-2">
+      <div className="min-w-0 flex-1">
+        <Toggle
+          checked={checked}
+          onChange={onChange}
+          label={
+            <span className="inline-flex items-center gap-2">
+              {label}
+              {changed && <Mark />}
+            </span>
+          }
+          note={
+            warn ? (
+              <span className="flex items-start gap-1.5">
+                <TriangleAlert size={14} strokeWidth={1.75} className="mt-[3px] shrink-0" />
+                <span>{note}</span>
+              </span>
+            ) : (
+              note
+            )
+          }
+          noteWarn={warn}
+        />
+      </div>
+      {changed && <Button size="sm" variant="ghost" onClick={onReset}>Reset</Button>}
+    </div>
+  );
+}
+
+const INITIATIVE_WORD: Record<number, string> = { [-2]: "Much quieter", [-1]: "Quieter", 0: "Balanced", 1: "Louder", 2: "Much louder" };
+
+function timeZones(): string[] {
+  try {
+    const f = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf;
+    return f ? f("timeZone") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function SettingsWindow() {
+  const open = useUI((s) => s.settingsOpen);
+  if (!open) return null;
+  return <SettingsBody />;
+}
+
+function SettingsBody() {
+  const query = useUI((s) => s.settingsQuery);
+  const theme = useUI((s) => s.theme);
+  const boot = useApp((s) => s.boot);
+  const [section, setSection] = useState<SectionId>("general");
+  const [error, setError] = useState<string | null>(null);
+
+  // Values as they were when the window opened, for the changed marks.
+  const orig = useRef<{ settings: Settings | null; theme: Theme }>({ settings: boot?.settings ?? null, theme });
+  const settings = boot?.settings ?? null;
+
+  const close = () => useUI.setState({ settingsOpen: false, settingsQuery: "" });
+  const setQuery = (q: string) => useUI.setState({ settingsQuery: q });
+
+  const [capDraft, setCapDraft] = useState<string>(settings?.dailySpendCapUsd == null ? "" : String(settings.dailySpendCapUsd));
+  const [tzDraft, setTzDraft] = useState(settings?.timezone ?? "");
+  const zones = useRef(timeZones()).current;
+
+  const [providers, setProviders] = useState<ModelProvider[] | null>(null);
+  const [addingProvider, setAddingProvider] = useState(false);
+  const [secrets, setSecrets] = useState<SecretMeta[] | null>(null);
+  const [secretName, setSecretName] = useState("");
+  const [secretValue, setSecretValue] = useState("");
+  const [secretBusy, setSecretBusy] = useState(false);
+  const [secretError, setSecretError] = useState<string | null>(null);
+  const [deleteSecret, setDeleteSecret] = useState<string | null>(null);
+
+  const loadProviders = () => api.listProviders().then(setProviders).catch(() => setProviders([]));
+  const loadSecrets = () => api.listSecrets().then(setSecrets).catch(() => setSecrets([]));
+  useEffect(() => {
+    void loadProviders();
+    void loadSecrets();
+    return () => useUI.setState({ settingsQuery: "" });
+  }, []);
+
+  if (!settings) {
+    return (
+      <Dialog title="Settings" onClose={close}>
+        <Spinner />
+      </Dialog>
+    );
+  }
+  const o = orig.current.settings ?? settings;
+
+  const save = async (body: Partial<Settings>) => {
+    setError(null);
+    try {
+      const next = await api.updateSettings({ body });
+      const b = useApp.getState().boot;
+      if (b) useApp.setState({ boot: { ...b, settings: next } });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not save that setting. Try again.");
+    }
+  };
+  const changed = <K extends keyof Settings>(k: K) => !same(settings[k], o[k]);
+  const reset = <K extends keyof Settings>(k: K) => () => {
+    if (k === "dailySpendCapUsd") setCapDraft(o.dailySpendCapUsd == null ? "" : String(o.dailySpendCapUsd));
+    if (k === "timezone") setTzDraft(o.timezone);
+    void save({ [k]: o[k] } as Partial<Settings>);
+  };
+
+  const commitCap = () => {
+    const t = capDraft.trim().replace(/^\$/, "");
+    if (t === "") {
+      if (settings.dailySpendCapUsd !== null) void save({ dailySpendCapUsd: null });
+      return;
+    }
+    const n = Number(t);
+    if (!Number.isFinite(n) || n < 0) {
+      setCapDraft(settings.dailySpendCapUsd == null ? "" : String(settings.dailySpendCapUsd));
+      return;
+    }
+    if (n !== settings.dailySpendCapUsd) void save({ dailySpendCapUsd: n });
+  };
+
+  const addSecret = async () => {
+    setSecretBusy(true);
+    setSecretError(null);
+    try {
+      await api.setSecret({ body: { name: secretName.trim(), value: secretValue } });
+      setSecretName("");
+      setSecretValue("");
+      await loadSecrets();
+    } catch (e) {
+      setSecretError(e instanceof ApiError ? e.message : "Could not save the secret. Names use capitals, digits and underscores.");
+    } finally {
+      setSecretBusy(false);
+    }
+  };
+  const removeSecret = async (name: string) => {
+    try {
+      await api.deleteSecret({ params: { name } });
+      await loadSecrets();
+    } catch (e) {
+      setSecretError(e instanceof ApiError ? e.message : "Could not delete the secret.");
+    }
+    setDeleteSecret(null);
+  };
+
+  const themeOpts: { value: Theme; label: string }[] = [
+    { value: "system", label: "System" },
+    { value: "light", label: "Light" },
+    { value: "dark", label: "Dark" },
+  ];
+
+  // ---- Entries: one per setting so search can filter across sections ----
+  type Entry = { id: string; section: SectionId; label: string; keywords: string; node: ReactNode };
+  const entries: Entry[] = [
+    {
+      id: "theme", section: "general", label: "Theme", keywords: "appearance dark light system colour mode",
+      node: (
+        <Row label="Theme" changed={theme !== orig.current.theme} onReset={() => setTheme(orig.current.theme)}>
+          <div role="radiogroup" aria-label="Theme" className="flex gap-2">
+            {themeOpts.map((t) => (
+              <button
+                key={t.value}
+                type="button"
+                role="radio"
+                aria-checked={theme === t.value}
+                onClick={() => setTheme(t.value)}
+                className={cx(
+                  "h-control rounded-md border px-3 text-base",
+                  theme === t.value ? "border-accent-text bg-accent-soft text-text" : "border-strong text-muted hover:text-text",
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </Row>
+      ),
+    },
+    {
+      id: "timezone", section: "general", label: "Timezone", keywords: "time zone clock region",
+      node: (
+        <Row label="Timezone" changed={changed("timezone")} onReset={reset("timezone")} note="Schedules and quiet hours use this.">
+          <input
+            aria-label="Timezone"
+            list="tz-list"
+            className="input"
+            value={tzDraft}
+            onChange={(e) => setTzDraft(e.target.value)}
+            onBlur={() => {
+              const t = tzDraft.trim();
+              if (t && t !== settings.timezone) void save({ timezone: t });
+              else setTzDraft(settings.timezone);
+            }}
+            onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          />
+          <datalist id="tz-list">{zones.map((z) => <option key={z} value={z} />)}</datalist>
+        </Row>
+      ),
+    },
+    {
+      id: "reasoning", section: "general", label: "Show reasoning", keywords: "thinking thought chain transcript",
+      node: (
+        <ToggleRow
+          label="Show reasoning"
+          note="Shows what the model thought, as it works."
+          checked={settings.showReasoning}
+          onChange={(v) => void save({ showReasoning: v })}
+          changed={changed("showReasoning")}
+          onReset={reset("showReasoning")}
+        />
+      ),
+    },
+    {
+      id: "autonomy", section: "safety", label: "Global autonomy", keywords: "ceiling approvals ask permission read only full",
+      node: (
+        <Row
+          label="Global autonomy"
+          changed={changed("globalAutonomy")}
+          onReset={reset("globalAutonomy")}
+          warn={settings.globalAutonomy === "full" || settings.globalAutonomy === "mostly"}
+          note={
+            settings.globalAutonomy === "full"
+              ? "Agents will not ask before acting. Lower this if you are unsure."
+              : settings.globalAutonomy === "mostly"
+                ? "Agents ask only for risky or outward actions."
+                : "No agent goes above this, whatever its own ceiling says."
+          }
+        >
+          <AutonomyScale ariaLabel="Global autonomy" value={settings.globalAutonomy} onChange={(v) => v && void save({ globalAutonomy: v })} />
+        </Row>
+      ),
+    },
+    {
+      id: "vacation", section: "safety", label: "Vacation mode", keywords: "away pause routines holiday",
+      node: (
+        <ToggleRow
+          label="Vacation mode"
+          note="Pauses routines and unprompted messages while you are away."
+          checked={settings.vacation}
+          onChange={(v) => void save({ vacation: v })}
+          changed={changed("vacation")}
+          onReset={reset("vacation")}
+        />
+      ),
+    },
+    {
+      id: "quiet", section: "safety", label: "Quiet hours", keywords: "night sleep do not disturb notifications start end",
+      node: (
+        <Row
+          label="Quiet hours"
+          changed={changed("quietHours")}
+          onReset={reset("quietHours")}
+          note="Agents hold non-urgent messages until quiet hours end."
+        >
+          <div className="flex items-center gap-2">
+            <input
+              type="time"
+              aria-label="Quiet hours start"
+              className="input w-[120px]"
+              value={settings.quietHours.start}
+              onChange={(e) => e.target.value && void save({ quietHours: { ...settings.quietHours, start: e.target.value } })}
+            />
+            <span className="text-muted">to</span>
+            <input
+              type="time"
+              aria-label="Quiet hours end"
+              className="input w-[120px]"
+              value={settings.quietHours.end}
+              onChange={(e) => e.target.value && void save({ quietHours: { ...settings.quietHours, end: e.target.value } })}
+            />
+          </div>
+        </Row>
+      ),
+    },
+    {
+      id: "initiative", section: "safety", label: "Initiative", keywords: "dial quieter louder proactive unprompted",
+      node: (
+        <Row
+          label="Initiative"
+          changed={changed("initiativeDial")}
+          onReset={reset("initiativeDial")}
+          warn={settings.initiativeDial === 2}
+          note={settings.initiativeDial === 2 ? "Agents will speak up often. Expect more messages." : "How often agents speak up without being asked."}
+        >
+          <div className="flex items-center gap-3">
+            <span className="text-sm text-muted">Quieter</span>
+            <input
+              type="range"
+              min={-2}
+              max={2}
+              step={1}
+              aria-label="Initiative"
+              aria-valuetext={INITIATIVE_WORD[settings.initiativeDial]}
+              className="min-w-0 flex-1 accent-[var(--accent)]"
+              value={settings.initiativeDial}
+              onChange={(e) => void save({ initiativeDial: Number(e.target.value) })}
+            />
+            <span className="text-sm text-muted">Louder</span>
+          </div>
+          <p className="mt-1 text-center text-sm text-text">{INITIATIVE_WORD[settings.initiativeDial]}</p>
+        </Row>
+      ),
+    },
+    {
+      id: "cap", section: "spend", label: "Daily spend cap", keywords: "budget limit dollars cost money usd",
+      node: (
+        <Row
+          label="Daily spend cap"
+          changed={changed("dailySpendCapUsd")}
+          onReset={reset("dailySpendCapUsd")}
+          warn={settings.dailySpendCapUsd === null}
+          note={settings.dailySpendCapUsd === null ? "No cap. Agents can spend without limit." : "Agents pause when today's spend reaches this."}
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-muted">$</span>
+            <input
+              aria-label="Daily spend cap in dollars"
+              inputMode="decimal"
+              className="input w-[120px]"
+              placeholder="No cap"
+              value={capDraft}
+              onChange={(e) => setCapDraft(e.target.value)}
+              onBlur={commitCap}
+              onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+            />
+          </div>
+          {boot && <p className="mt-1.5 text-sm text-muted">Spent today: ${boot.spendToday.usd.toFixed(2)}</p>}
+        </Row>
+      ),
+    },
+    {
+      id: "defaultModel", section: "models", label: "Default model", keywords: "model new agents anthropic openai",
+      node: (
+        <Row label="Default model" changed={changed("defaultModel")} onReset={reset("defaultModel")} note="New agents start with this.">
+          <ModelPicker ariaLabel="Default model" value={settings.defaultModel} providers={providers ?? []} onChange={(id) => void save({ defaultModel: id })} />
+        </Row>
+      ),
+    },
+    {
+      id: "providers", section: "models", label: "Providers", keywords: "api key anthropic openai compatible base url connect",
+      node: (
+        <div>
+          <div className="mb-1.5 flex h-[28px] items-center justify-between">
+            <span className="text-sm font-medium text-text">Providers</span>
+            {!addingProvider && (
+              <Button size="sm" icon={<Plus size={14} strokeWidth={1.75} />} onClick={() => setAddingProvider(true)}>Add provider</Button>
+            )}
+          </div>
+          {providers === null ? (
+            <Spinner />
+          ) : providers.length === 0 ? (
+            <p className="text-sm text-muted">No providers yet.</p>
+          ) : (
+            <ul className="flex flex-col">
+              {providers.map((p) => (
+                <li key={p.id} className="flex h-[36px] items-center gap-2 border-b border-subtle last:border-0">
+                  <span className="min-w-0 flex-1 truncate text-base text-text">{p.label}</span>
+                  <span className={cx("text-sm", p.keySet ? "text-accent-text" : "text-muted")}>{p.keySet ? "Key set" : "No key"}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {addingProvider && (
+            <div className="mt-3">
+              <ModelSetup onDone={() => { setAddingProvider(false); void loadProviders(); }} />
+              <div className="mt-2">
+                <Button size="sm" variant="ghost" onClick={() => setAddingProvider(false)}>Cancel</Button>
+              </div>
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "secrets", section: "secrets", label: "Secrets", keywords: "token api key password credentials env name value paste",
+      node: (
+        <div className="flex flex-col gap-4">
+          <div>
+            <span className="mb-1.5 block text-sm font-medium text-text">Saved secrets</span>
+            {secrets === null ? (
+              <Spinner />
+            ) : secrets.length === 0 ? (
+              <p className="text-sm text-muted">Nothing saved yet.</p>
+            ) : (
+              <ul className="flex flex-col">
+                {secrets.map((s) => (
+                  <li key={s.name} className="flex h-[36px] items-center gap-2 border-b border-subtle last:border-0">
+                    <span className="min-w-0 flex-1 truncate font-mono text-base text-text">{s.name}</span>
+                    <span className="text-sm text-subtle">Updated {new Date(s.updatedAt).toLocaleDateString()}</span>
+                    <Button size="sm" variant="ghost" icon={<Trash2 size={14} strokeWidth={1.75} />} aria-label={`Delete ${s.name}`} onClick={() => setDeleteSecret(s.name)}>Delete</Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-1.5 text-sm text-muted">Values are never shown again once saved.</p>
+          </div>
+          <div className="flex flex-col gap-3 rounded-lg border border-subtle p-3">
+            <Field label="Name" htmlFor="sec-name">
+              <input
+                id="sec-name"
+                className="input font-mono"
+                placeholder="GITHUB_TOKEN"
+                value={secretName}
+                onChange={(e) => setSecretName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))}
+              />
+            </Field>
+            <Field label="Value" htmlFor="sec-value">
+              <SecretInput id="sec-value" value={secretValue} onChange={setSecretValue} />
+            </Field>
+            {secretError && <p className="text-sm text-danger-text">{secretError}</p>}
+            <div>
+              <Button variant="primary" loading={secretBusy} disabled={secretName.length < 2 || !secretValue} onClick={addSecret}>Save secret</Button>
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "version", section: "about", label: "Server version", keywords: "about connector driver sandbox wasm",
+      node: (
+        <dl className="grid grid-cols-[140px_1fr] gap-y-2 text-base">
+          <dt className="text-muted">Server version</dt>
+          <dd className="font-mono text-text">{boot?.serverVersion ?? "Unknown"}</dd>
+          <dt className="text-muted">Connector driver</dt>
+          <dd className="font-mono text-text">{boot?.connectorDriver ?? "Unknown"}</dd>
+        </dl>
+      ),
+    },
+  ];
+
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const searching = words.length > 0;
+  const visible = searching
+    ? entries.filter((e) => {
+        const hay = `${e.label} ${e.keywords} ${SECTIONS.find((s) => s.id === e.section)!.label}`.toLowerCase();
+        return words.every((w) => hay.includes(w));
+      })
+    : entries.filter((e) => e.section === section);
+
+  const groups = SECTIONS.map((s) => ({ s, items: visible.filter((e) => e.section === s.id) })).filter((g) => g.items.length);
+
+  return (
+    <>
+      <Dialog title="Settings" width={760} onClose={close}>
+        <div className="flex h-[560px] max-h-[70vh] flex-col gap-4">
+          <div className="relative">
+            <Search size={16} strokeWidth={1.5} className="pointer-events-none absolute left-[10px] top-1/2 -translate-y-1/2 text-subtle" />
+            <input
+              aria-label="Search settings"
+              className="input pl-8 pr-8"
+              placeholder="Search settings"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button type="button" aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-text" onClick={() => setQuery("")}>
+                <X size={14} strokeWidth={1.75} />
+              </button>
+            )}
+          </div>
+          <div className="flex min-h-0 flex-1 gap-6">
+            <nav aria-label="Settings sections" className="flex w-[160px] shrink-0 flex-col gap-0.5">
+              {SECTIONS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-current={!searching && section === s.id ? "page" : undefined}
+                  onClick={() => { setQuery(""); setSection(s.id); }}
+                  className={cx(
+                    "h-[32px] rounded-md px-2 text-left text-base",
+                    !searching && section === s.id ? "bg-accent-soft text-text" : "text-muted hover:bg-surface-2 hover:text-text",
+                  )}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </nav>
+            <div className="min-w-0 flex-1 overflow-y-auto pr-1">
+              {error && <p className="mb-3 text-sm text-danger-text">{error}</p>}
+              {searching && groups.length === 0 && <p className="text-base text-muted">No settings match "{query.trim()}".</p>}
+              <div className="flex flex-col gap-6">
+                {groups.map((g) => (
+                  <section key={g.s.id} aria-label={g.s.label} className="flex flex-col gap-5">
+                    <h3 className="text-md font-medium text-text">{g.s.label}</h3>
+                    {g.items.map((e) => <div key={e.id}>{e.node}</div>)}
+                  </section>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </Dialog>
+
+      {deleteSecret && (
+        <Dialog
+          title={`Delete ${deleteSecret}?`}
+          onClose={() => setDeleteSecret(null)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setDeleteSecret(null)}>Cancel</Button>
+              <Button variant="danger" onClick={() => void removeSecret(deleteSecret)}>Delete secret</Button>
+            </>
+          }
+        >
+          Deletes the saved value. Anything that uses {deleteSecret} will fail until you add it again. This cannot be undone.
+        </Dialog>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,175 @@
+import { useEffect, useState } from "react";
+import { ChevronRight, CornerDownRight, GitFork, Hash, Plug } from "lucide-react";
+import type { SubagentBatch } from "@innbot/shared";
+import { callGap } from "../../lib/api";
+import { api } from "../../lib/api";
+import { useApp } from "../../store/app";
+import { go, openChannel, openPanel } from "../../store/ui";
+import type { ChannelSuggestion } from "../../contract-gaps";
+import { Avatar, Button, Dot, cx } from "../ui";
+import { toast } from "../Toasts";
+
+type Child = SubagentBatch["children"][number];
+
+function childStatus(c: Child) {
+  switch (c.status) {
+    case "done":
+      return <span className="inline-flex items-center gap-1.5 text-muted"><Dot status="done" />Done</span>;
+    case "failed":
+      return <span className="inline-flex items-center gap-1.5 text-danger-text"><Dot status="failed" />Failed</span>;
+    case "stopped":
+      return <span className="inline-flex items-center gap-1.5 text-muted"><Dot status="idle" />Stopped</span>;
+    case "queued":
+      return <span className="inline-flex items-center gap-1.5 text-muted"><Dot status="queued" />Queued</span>;
+    case "asking":
+      return <span className="inline-flex items-center gap-1.5 text-waiting-text"><Dot status="needs_you" />Has a question</span>;
+    case "waiting_approval":
+      return <span className="text-waiting-text">Waiting for your approval</span>;
+    default:
+      return <span className="inline-flex items-center gap-1.5 text-muted"><Dot status="working" />Working</span>;
+  }
+}
+
+function ChildLine({ c }: { c: Child }) {
+  const agent = useApp((s) => s.agents[c.agentId]);
+  const waiting = c.status === "waiting_approval" || c.status === "asking";
+  return (
+    <button
+      type="button"
+      onClick={() => openPanel({ kind: "conversation", conversationId: c.conversationId })}
+      className={cx("group relative flex min-h-[36px] w-full items-center gap-2 border-t border-subtle px-3 py-1.5 text-left text-sm hover:bg-surface-1")}
+    >
+      {waiting && <span aria-hidden className="absolute inset-y-0 left-0 w-0.5 bg-waiting" />}
+      <Avatar name={agent?.name ?? c.label} avatar={agent?.avatar} />
+      <span className="shrink-0 font-mono text-text">
+        {agent?.slug ?? "agent"}/{c.label}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-muted">{c.status === "done" && c.report ? c.report : c.question}</span>
+      <span className="shrink-0 text-xs">{childStatus(c)}</span>
+      <ChevronRight size={14} strokeWidth={1.75} className="shrink-0 text-subtle opacity-0 group-hover:opacity-100" />
+    </button>
+  );
+}
+
+export function FanoutCard({ batchId, channelId }: { batchId: string; channelId: string }) {
+  const batch = useApp((s) => s.timelines[channelId]?.batches.find((b) => b.id === batchId));
+  if (!batch) return null;
+  const done = batch.children.filter((c) => c.status === "done" || c.status === "failed" || c.status === "stopped").length;
+  return (
+    <div className="card overflow-hidden">
+      <div className="flex h-row items-center gap-2 px-3 text-sm">
+        <GitFork size={14} strokeWidth={1.75} className="text-muted" />
+        <span className="text-text">Asked {batch.children.length} {batch.children.length === 1 ? "agent" : "agents"}</span>
+        <span className="text-muted">· {done === batch.children.length ? "All done" : `${done} done`}</span>
+      </div>
+      {batch.children.map((c) => (
+        <ChildLine key={c.runId} c={c} />
+      ))}
+    </div>
+  );
+}
+
+/** In the delegate's DM: one pointer per delegated batch, updated in place. */
+export function DelegationPointer({ batchId, channelId, fromAgentId }: { batchId: string; channelId: string; fromAgentId: string | null }) {
+  const batch = useApp((s) => s.timelines[channelId]?.batches.find((b) => b.id === batchId));
+  const ownerId = useApp((s) => s.channels[channelId]?.agentId);
+  const from = useApp((s) => (fromAgentId ? s.agents[fromAgentId] : undefined));
+  if (!batch) return null;
+  const mine = batch.children.filter((c) => c.agentId === ownerId);
+  return (
+    <div className="card overflow-hidden">
+      <div className="flex h-row items-center gap-2 px-3 text-sm">
+        <CornerDownRight size={14} strokeWidth={1.75} className="text-muted" />
+        <span className="text-text">{from?.name ?? "Another agent"} handed over work</span>
+      </div>
+      {(mine.length ? mine : batch.children).map((c) => (
+        <ChildLine key={c.runId} c={c} />
+      ))}
+    </div>
+  );
+}
+
+export function SuggestionCard({ suggestionId }: { suggestionId: string }) {
+  const [s, setS] = useState<ChannelSuggestion | null>(null);
+  const [missing, setMissing] = useState(false);
+  const [move, setMove] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    callGap("getSuggestion", { params: { id: suggestionId } })
+      .then((x) => {
+        setS(x);
+        setMove(x.movable.map((m) => m.id));
+      })
+      .catch(() => setMissing(true));
+  }, [suggestionId]);
+  if (missing || !s) return null;
+  if (s.status !== "pending") {
+    return <p className="text-center text-xs text-subtle">{s.status === "accepted" ? `Created #${s.slug}` : `Not now: #${s.slug}`}</p>;
+  }
+  const answer = async (accept: boolean) => {
+    setBusy(true);
+    try {
+      const res = await api.answerSuggestion({ params: { id: s.id }, body: { accept, move: accept ? move : [] } });
+      setS({ ...s, status: accept ? "accepted" : "dismissed" });
+      if (res.channel) openChannel(res.channel.id);
+    } catch {
+      toast({ kind: "error", text: "Couldn't answer the suggestion." });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border-[1.5px] border-waiting bg-bg p-4">
+      <div className="flex items-center gap-2">
+        <Hash size={16} strokeWidth={1.5} className="text-muted" />
+        <p className="font-medium text-text">Create #{s.slug}?</p>
+      </div>
+      <p className="text-sm text-muted">{s.reason}</p>
+      {s.movable.length > 0 && (
+        <div>
+          <p className="mb-1 text-sm text-text">Move these into it</p>
+          {s.movable.map((m) => (
+            <label key={m.id} className="flex h-[28px] cursor-pointer items-center gap-2 text-sm text-muted">
+              <input
+                type="checkbox"
+                className="accent-[var(--accent)]"
+                checked={move.includes(m.id)}
+                onChange={() => setMove(move.includes(m.id) ? move.filter((x) => x !== m.id) : [...move, m.id])}
+              />
+              {m.label}
+            </label>
+          ))}
+        </div>
+      )}
+      <div className="flex gap-2">
+        <Button variant="primary" loading={busy} onClick={() => void answer(true)}>
+          Create #{s.slug}
+        </Button>
+        <Button variant="ghost" disabled={busy} onClick={() => void answer(false)}>
+          Not now
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function PointerCard({ channelId, label }: { channelId: string; label: string }) {
+  const ch = useApp((s) => s.channels[channelId]);
+  return (
+    <button type="button" onClick={() => openChannel(channelId)} className="card flex h-row items-center gap-2 px-3 text-left text-sm hover:bg-surface-1">
+      <CornerDownRight size={14} strokeWidth={1.75} className="text-muted" />
+      <span className="text-muted">From {ch?.kind === "topic" ? `#${ch.slug}` : (ch?.title ?? "elsewhere")}:</span>
+      <span className="min-w-0 truncate text-text">{label}</span>
+    </button>
+  );
+}
+
+export function ConnectorCard({ packageId }: { packageId: string }) {
+  return (
+    <button type="button" onClick={() => go({ page: "connectors", id: packageId })} className="card flex h-control items-center gap-2 px-3 text-left text-sm hover:bg-surface-1">
+      <Plug size={14} strokeWidth={1.75} className="text-muted" />
+      <span className="text-text">A connector is ready to review</span>
+      <span className="ml-auto text-link">Review</span>
+    </button>
+  );
+}

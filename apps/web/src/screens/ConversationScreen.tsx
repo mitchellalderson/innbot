@@ -1,0 +1,424 @@
+// Home, DMs and topic channels share one stream (§8, §9).
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Approval, Channel, Post, WorkCard as WorkCardT } from "@innbot/shared";
+import { dropPending, loadOlder, loadTasks, loadTimeline, sendMessage, useApp, type LivePhase, type PendingSend, type Streaming, type Timeline } from "../store/app";
+import { api } from "../lib/api";
+import { dur, since } from "../lib/format";
+import { useNow } from "../lib/useNow";
+import { openChannel, useUI } from "../store/ui";
+import { ChannelHeader } from "../components/ChannelHeader";
+import { Composer } from "../components/Composer";
+import { OutboxStrip } from "../components/Outbox";
+import { ModelSetup } from "../components/ModelSetup";
+import { RoutineCard } from "../components/RoutineRow";
+import { StreamScroller } from "../components/stream/Stream";
+import { AgentMessage, QuietNote, SessionDivider, StreamingMessage, UserMessage } from "../components/stream/Message";
+import { WorkCard } from "../components/stream/WorkCard";
+import { ApprovalCard, BulkApprovals, RepeatedApprovals, SecretRequestCard, answerApproval } from "../components/stream/ApprovalCard";
+import { ConnectorCard, DelegationPointer, FanoutCard, PointerCard, SuggestionCard } from "../components/stream/Cards";
+import { Avatar, Button, Dot, Spinner } from "../components/ui";
+
+type Item =
+  | { k: "post"; post: Post }
+  | { k: "card"; card: WorkCardT }
+  | { k: "repeat"; approvals: Approval[]; key: string }
+  | { k: "bulk"; approvals: Approval[]; key: string }
+  | { k: "pending"; p: PendingSend }
+  | { k: "stream"; s: Streaming; agentId: string | null };
+
+function approvalOf(p: Post, t: Timeline): Approval | undefined {
+  const at = p.attachments.find((a) => a.type === "approval");
+  return at && at.type === "approval" ? t.approvals.find((a) => a.id === at.approvalId) : undefined;
+}
+
+function buildItems(t: Timeline, topic: boolean): Item[] {
+  const posts = [...t.posts].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const ids = new Set(posts.map((p) => p.id));
+  const anchored = new Map<string, WorkCardT[]>();
+  const loose: WorkCardT[] = [];
+  if (!topic) {
+    for (const c of t.workCards) {
+      if (!c.calls.length) continue;
+      if (c.afterPostId && ids.has(c.afterPostId)) anchored.set(c.afterPostId, [...(anchored.get(c.afterPostId) ?? []), c]);
+      else if (!c.afterPostId) loose.push(c);
+    }
+  }
+  const out: Item[] = [];
+  loose.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  let li = 0;
+  for (const p of posts) {
+    while (li < loose.length && loose[li]!.startedAt <= p.createdAt) out.push({ k: "card", card: loose[li++]! });
+    out.push({ k: "post", post: p });
+    for (const c of (anchored.get(p.id) ?? []).sort((a, b) => a.startedAt.localeCompare(b.startedAt))) out.push({ k: "card", card: c });
+  }
+  while (li < loose.length) out.push({ k: "card", card: loose[li++]! });
+
+  // Collapse identical answered approvals and group pending read-only requests from one run.
+  const res: Item[] = [];
+  for (let i = 0; i < out.length; i++) {
+    const it = out[i]!;
+    const a = it.k === "post" ? approvalOf(it.post, t) : undefined;
+    if (!a) {
+      res.push(it);
+      continue;
+    }
+    const group: Approval[] = [a];
+    let j = i + 1;
+    while (j < out.length) {
+      const n = out[j]!;
+      const b = n.k === "post" ? approvalOf(n.post, t) : undefined;
+      if (!b) break;
+      const same =
+        a.status !== "pending"
+          ? b.status === a.status && b.tool === a.tool && b.summary === a.summary
+          : b.status === "pending" && a.effect === "read" && b.effect === "read" && b.runId === a.runId;
+      if (!same) break;
+      group.push(b);
+      j++;
+    }
+    if (group.length > 1) {
+      res.push(a.status === "pending" ? { k: "bulk", approvals: group, key: a.id } : { k: "repeat", approvals: group, key: a.id });
+      i = j - 1;
+    } else res.push(it);
+  }
+  return res;
+}
+
+function phaseWords(p: LivePhase): ReactNode {
+  switch (p.phase) {
+    case "thinking":
+      return "Thinking";
+    case "writing":
+      return "Writing";
+    case "tool": {
+      const m = /^Running (\S+)/.exec(p.detail ?? "");
+      return m ? (
+        <>
+          Running <span className="font-mono">{m[1]}</span>
+        </>
+      ) : (
+        "Running a tool"
+      );
+    }
+    case "waiting_agents":
+      return p.detail ?? "Waiting on agents";
+    default:
+      return p.detail ?? "Working";
+  }
+}
+
+function ActivityLines({ phases, topic }: { phases: LivePhase[]; topic: boolean }) {
+  const agents = useApp((s) => s.agents);
+  const now = useNow(phases.length > 0);
+  if (!phases.length) return <div className="h-5" aria-hidden />;
+  return (
+    <div className="flex flex-col gap-1" aria-live="polite">
+      {phases.map((p) => (
+        <p key={p.runId} className="flex h-5 items-center gap-2 text-sm text-muted">
+          <Dot status="working" />
+          {topic && (
+            <>
+              <span className="text-text">{agents[p.agentId]?.name ?? "Agent"}</span>
+              <span className="text-subtle">·</span>
+            </>
+          )}
+          <span>{phaseWords(p)}</span>
+          {!topic && <span className="text-subtle">· {dur(since(p.startedAt, now))}</span>}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function PostView({ post, t, topic, channel }: { post: Post; t: Timeline; topic: boolean; channel: Channel }) {
+  const attachments = post.attachments.map((at, i) => {
+    switch (at.type) {
+      case "approval": {
+        const a = t.approvals.find((x) => x.id === at.approvalId);
+        return a ? <ApprovalCard key={i} approval={a} /> : null;
+      }
+      case "secret_request": {
+        const r = t.secretRequests.find((x) => x.id === at.secretRequestId);
+        return r ? <SecretRequestCard key={i} request={r} /> : null;
+      }
+      case "routine_card":
+        return <RoutineCard key={i} routineId={at.routineId} />;
+      case "fanout":
+        return <FanoutCard key={i} batchId={at.batchId} channelId={channel.id} />;
+      case "delegation_pointer":
+        return <DelegationPointer key={i} batchId={at.batchId} channelId={channel.id} fromAgentId={post.authorAgentId} />;
+      case "channel_suggestion":
+        return <SuggestionCard key={i} suggestionId={at.suggestionId} />;
+      case "connector_card":
+        return <ConnectorCard key={i} packageId={at.packageId} />;
+      case "pointer":
+        return <PointerCard key={i} channelId={at.channelId} label={at.label} />;
+    }
+  });
+
+  switch (post.kind) {
+    case "user":
+      return <UserMessage post={post} />;
+    case "agent":
+    case "routine":
+    case "subagent":
+      return (
+        <AgentMessage post={post} topic={topic}>
+          {attachments.length > 0 && <div className="mt-3 flex flex-col gap-3">{attachments}</div>}
+        </AgentMessage>
+      );
+    case "session_divider":
+      return <SessionDivider post={post} />;
+    case "system":
+    case "moved_marker":
+      return attachments.length ? (
+        <div className="flex flex-col gap-2">
+          {post.text && <QuietNote>{post.text}</QuietNote>}
+          {attachments}
+        </div>
+      ) : (
+        <QuietNote>{post.text}</QuietNote>
+      );
+    case "needs_you":
+      return <div className="flex flex-col gap-3">{attachments.length ? attachments : <QuietNote>{post.text}</QuietNote>}</div>;
+  }
+}
+
+/** Home: approvals and requests waiting elsewhere, with Go to / Approve once / Deny (§10.1). */
+function ElsewhereStrip({ homeId }: { homeId: string }) {
+  const tasks = useApp((s) => s.tasks);
+  const channels = useApp((s) => s.channels);
+  const agents = useApp((s) => s.agents);
+  useEffect(() => {
+    void loadTasks().catch(() => undefined);
+  }, []);
+  const items = (tasks ?? []).filter((x) => x.group === "needs_you" && x.channelId && x.channelId !== homeId);
+  if (!items.length) return null;
+  return (
+    <div className="mb-2 flex flex-col gap-2">
+      <p className="text-xs text-subtle">Waiting for you elsewhere</p>
+      {items.map((it) => {
+        const ch = channels[it.channelId!];
+        const a = it.agentId ? agents[it.agentId] : undefined;
+        return (
+          <div key={it.id} className="flex flex-wrap items-center gap-2 rounded-lg border-[1.5px] border-waiting px-3 py-2 text-sm">
+            {a && <Avatar name={a.name} avatar={a.avatar} />}
+            <span className="min-w-0 flex-1 truncate text-text">{it.title}</span>
+            <span className="text-subtle">{ch?.kind === "topic" ? `#${ch.slug}` : ch?.title}</span>
+            <Button size="sm" variant="ghost" onClick={() => openChannel(it.channelId!)}>
+              Go to
+            </Button>
+            {it.ref.type === "approval" && (
+              <>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={async () => {
+                    await api.answerApproval({ params: { id: it.ref.id }, body: { decision: "approve", scope: "once" } });
+                    void loadTasks();
+                  }}
+                >
+                  Approve once
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={async () => {
+                    await api.answerApproval({ params: { id: it.ref.id }, body: { decision: "deny" } });
+                    void loadTasks();
+                  }}
+                >
+                  Deny
+                </Button>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function ConversationScreen({ channelId }: { channelId: string }) {
+  const channel = useApp((s) => s.channels[channelId]);
+  const t = useApp((s) => s.timelines[channelId]);
+  const boot = useApp((s) => s.boot);
+  const agents = useApp((s) => s.agents);
+  const allPhases = useApp((s) => s.phases);
+  const allStreams = useApp((s) => s.streams);
+  const allPending = useApp((s) => s.pending);
+  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const wide = document.documentElement.clientWidth >= 1180;
+
+  useEffect(() => {
+    useApp.setState({ viewingChannelId: channelId });
+    useUI.setState({ panel: { kind: "info" }, infoOverlay: false });
+    setError(null);
+    loadTimeline(channelId).catch(() => setError("Couldn't load this conversation."));
+    void api.markRead({ params: { id: channelId } }).catch(() => undefined);
+    return () => useApp.setState({ viewingChannelId: null });
+  }, [channelId]);
+
+  // Mark read when new posts arrive while looking.
+  const postCount = t?.posts.length ?? 0;
+  useEffect(() => {
+    if (postCount && channel?.unread && document.hasFocus()) void api.markRead({ params: { id: channelId } }).catch(() => undefined);
+  }, [postCount, channel?.unread, channelId]);
+
+  const topic = channel?.kind === "topic";
+  const phases = useMemo(() => Object.values(allPhases).filter((p) => p.channelId === channelId), [allPhases, channelId]);
+  const streams = useMemo(() => Object.values(allStreams).filter((s) => s.channelId === channelId), [allStreams, channelId]);
+  const pending = allPending.filter((p) => p.channelId === channelId);
+
+  const items = useMemo(() => {
+    if (!t) return [];
+    const base = buildItems(t, topic);
+    for (const p of pending) base.push({ k: "pending", p });
+    for (const s of streams) {
+      const run = t.activeRuns.find((r) => r.id === s.runId);
+      const ph = Object.values(allPhases).find((p) => p.runId === s.runId);
+      // Reasoning alone shows only while the run is thinking; reply text always shows.
+      if (!s.text && !(s.reasoning && ph?.phase === "thinking")) continue;
+      base.push({ k: "stream", s, agentId: run?.agentId ?? ph?.agentId ?? channel?.agentId ?? null });
+    }
+    return base;
+  }, [t, topic, pending, streams, allPhases, channel?.agentId]);
+
+  // ⌘⏎ approves the waiting request when focus isn't in a text field (Esc is card-local).
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (!(e.key === "Enter" && (e.metaKey || e.ctrlKey))) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT") ) return;
+      if (el?.closest("[data-approval]")) return; // the card handles it
+      const pendingA = (t?.approvals ?? []).filter((a) => a.status === "pending");
+      if (pendingA.length === 1) {
+        e.preventDefault();
+        void answerApproval(pendingA[0]!, "approve", "once");
+      }
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [t?.approvals]);
+
+  if (!channel) {
+    return <div className="flex h-full items-center justify-center text-muted">This conversation no longer exists.</div>;
+  }
+
+  const owner = agents[channel.agentId ?? channel.leadAgentId ?? ""];
+  const activeRunIds = (t?.activeRuns ?? []).filter((r) => r.parentRunId == null).map((r) => r.id);
+  const working = activeRunIds.length > 0 || phases.length > 0;
+  const empty = t && t.posts.length === 0 && pending.length === 0;
+
+  return (
+    <div className="flex h-full flex-col">
+      <ChannelHeader channel={channel} wide={wide} />
+      {!t ? (
+        <div className="flex flex-1 items-center justify-center gap-2 text-muted">
+          {error ?? (
+            <>
+              <Spinner /> Loading…
+            </>
+          )}
+        </div>
+      ) : (
+        <StreamScroller
+          channelKey={channelId}
+          itemCount={items.length}
+          onNearTop={t.hasMore ? () => loadOlder(channelId) : undefined}
+          footer={
+            <div className="mt-4">
+              <ActivityLines phases={phases} topic={topic} />
+            </div>
+          }
+        >
+          {t.hasMore && <p className="text-center text-xs text-subtle">Scroll up for earlier messages</p>}
+          {empty && (
+            <div className="py-16 text-center">
+              {owner && <Avatar name={owner.name} avatar={owner.avatar} size={40} className="mb-4" />}
+              <p className="font-display text-xl text-text">{topic ? `What should #${channel.slug} work on?` : `What should ${owner?.name ?? "it"} do?`}</p>
+              <p className="mx-auto mt-2 max-w-[440px] text-base text-muted">
+                {topic
+                  ? "Members answer here. The lead replies when nobody is mentioned."
+                  : `${owner?.name ?? "It"} has its own chat, tools and memory. Work keeps going if you close the window.`}
+              </p>
+            </div>
+          )}
+          {!boot?.modelReady && (
+            <div>
+              <ModelSetup />
+            </div>
+          )}
+          {items.map((it) => {
+            switch (it.k) {
+              case "post":
+                return (
+                  <div key={it.post.id}>
+                    <PostView post={it.post} t={t} topic={topic} channel={channel} />
+                  </div>
+                );
+              case "card":
+                return (
+                  <div key={it.card.id}>
+                    <WorkCard
+                      card={it.card}
+                      running={t.activeRuns.some((r) => r.id === it.card.runId)}
+                      waiting={t.activeRuns.some((r) => r.id === it.card.runId && r.status === "waiting_approval")}
+                    />
+                  </div>
+                );
+              case "repeat":
+                return (
+                  <div key={it.key}>
+                    <RepeatedApprovals approvals={it.approvals} />
+                  </div>
+                );
+              case "bulk":
+                return (
+                  <div key={it.key}>
+                    <BulkApprovals approvals={it.approvals} />
+                  </div>
+                );
+              case "pending":
+                return (
+                  <div key={it.p.clientId}>
+                    <UserMessage
+                      post={{ text: it.p.text, createdAt: it.p.at }}
+                      sending={it.p.status === "sending"}
+                      failed={it.p.status === "failed"}
+                      onRetry={() => void sendMessage(channelId, it.p.text, it.p.clientId).catch(() => undefined)}
+                      onEdit={() => {
+                        setDraft(it.p.text);
+                        dropPending(it.p.clientId);
+                      }}
+                    />
+                  </div>
+                );
+              case "stream":
+                return (
+                  <div key={`s-${it.s.runId}`}>
+                    <StreamingMessage agentId={it.agentId} text={it.s.text} reasoning={it.s.reasoning} topic={topic} />
+                  </div>
+                );
+            }
+          })}
+        </StreamScroller>
+      )}
+      <div className="mx-auto w-full max-w-[calc(var(--transcript-max)+48px)] shrink-0 px-6 pb-4">
+        <div className="max-h-[38vh] overflow-y-auto">
+          {channel.kind === "home" && boot && <ElsewhereStrip homeId={boot.homeChannelId} />}
+          {t && <OutboxStrip items={t.outbox} waits={t.waits} channelId={channelId} />}
+        </div>
+        <Composer
+          channel={channel}
+          working={working}
+          activeRunIds={activeRunIds}
+          workingNames={[...new Set((t?.activeRuns ?? []).filter((r) => r.parentRunId == null).map((r) => agents[r.agentId]?.name).filter((x): x is string => !!x))]}
+          draft={draft}
+          onDraftTaken={() => setDraft(null)}
+        />
+      </div>
+    </div>
+  );
+}
