@@ -1,0 +1,38 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://www.reddit.com/r/programming/search.json?limit=3&q=workflow%20engine&restrict_sr=1&sort=relevance&t=month",
+      "headers": {
+        "Accept": "application/json",
+        "User-Agent": "innbot-connector/1.0 (marketing research)"
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"kind\":\"Listing\",\"data\":{\"after\":null,\"dist\":3,\"children\":[{\"kind\":\"t3\",\"data\":{\"id\":\"1k2a9x\",\"name\":\"t3_1k2a9x\",\"subreddit\":\"programming\",\"title\":\"Durable workflow engines compared: what we learned after a year\",\"author\":\"user_1k2a9x\",\"score\":842,\"num_comments\":213,\"url\":\"https://www.reddit.com/r/programming/comments/1k2a9x/\",\"permalink\":\"/r/programming/comments/1k2a9x/durable_workflow_engines_compared_what_w/\",\"created_utc\":1763175675,\"selftext\":\"We moved our background jobs to a durable execution engine. Here is what broke and what got easier.\",\"over_18\":false}},{\"kind\":\"t3\",\"data\":{\"id\":\"1k1z7q\",\"name\":\"t3_1k1z7q\",\"subreddit\":\"programming\",\"title\":\"Why step functions beat queues for multi-step jobs\",\"author\":\"user_1k1z7q\",\"score\":311,\"num_comments\":97,\"url\":\"https://www.reddit.com/r/programming/comments/1k1z7q/\",\"permalink\":\"/r/programming/comments/1k1z7q/why_step_functions_beat_queues_for_multi/\",\"created_utc\":1763190010,\"selftext\":\"\",\"over_18\":false}},{\"kind\":\"t3\",\"data\":{\"id\":\"1k0m2c\",\"name\":\"t3_1k0m2c\",\"subreddit\":\"programming\",\"title\":\"Ask: how do you retry long-running AI agent calls safely?\",\"author\":\"user_1k0m2c\",\"score\":128,\"num_comments\":64,\"url\":\"https://www.reddit.com/r/programming/comments/1k0m2c/\",\"permalink\":\"/r/programming/comments/1k0m2c/ask_how_do_you_retry_long_running_ai_age/\",\"created_utc\":1763167308,\"selftext\":\"Our agents call several APIs per run and partial failures are painful.\",\"over_18\":false}}],\"before\":null}}",
+      "truncated": false
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://www.reddit.com/r/marketing/top.json?limit=3&t=week",
+      "headers": {
+        "Accept": "application/json",
+        "User-Agent": "innbot-connector/1.0 (marketing research)"
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"kind\":\"Listing\",\"data\":{\"after\":null,\"dist\":3,\"children\":[{\"kind\":\"t3\",\"data\":{\"id\":\"1jz8aa\",\"name\":\"t3_1jz8aa\",\"subreddit\":\"marketing\",\"title\":\"What actually worked for developer marketing this year\",\"author\":\"user_1jz8aa\",\"score\":1520,\"num_comments\":388,\"url\":\"https://www.reddit.com/r/marketing/comments/1jz8aa/\",\"permalink\":\"/r/marketing/comments/1jz8aa/what_actually_worked_for_developer_marke/\",\"created_utc\":1763231822,\"selftext\":\"Long thread, but the short version: docs and demos beat ads.\",\"over_18\":false}},{\"kind\":\"t3\",\"data\":{\"id\":\"1jy4bb\",\"name\":\"t3_1jy4bb\",\"subreddit\":\"marketing\",\"title\":\"Our launch week playbook (template inside)\",\"author\":\"user_1jy4bb\",\"score\":977,\"num_comments\":142,\"url\":\"https://www.reddit.com/r/marketing/comments/1jy4bb/\",\"permalink\":\"/r/marketing/comments/1jy4bb/our_launch_week_playbook_template_inside/\",\"created_utc\":1763197225,\"selftext\":\"\",\"over_18\":false}},{\"kind\":\"t3\",\"data\":{\"id\":\"1jx1cc\",\"name\":\"t3_1jx1cc\",\"subreddit\":\"marketing\",\"title\":\"Stop gating your technical content\",\"author\":\"user_1jx1cc\",\"score\":640,\"num_comments\":201,\"url\":\"https://www.reddit.com/r/marketing/comments/1jx1cc/\",\"permalink\":\"/r/marketing/comments/1jx1cc/stop_gating_your_technical_content/\",\"created_utc\":1763247732,\"selftext\":\"\",\"over_18\":false}}],\"before\":null}}",
+      "truncated": false
+    }
+  }
+]

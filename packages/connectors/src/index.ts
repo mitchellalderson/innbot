@@ -1,8 +1,27 @@
 export * from "./types";
-// Implemented by the connectors session:
-// export { validatePackage, hashPackage } from "./validate";
-// export { createHttpBridge } from "./bridge";
-// export { wasmDriver } from "./drivers/wasm";
-// export { inngestSandboxDriver } from "./drivers/inngest-sandbox";
-// export { harnessFiles } from "./harness";
-// export { seedPackages } from "./seed";
+export { validatePackage, hashPackage, activationPlan, scanLuaSource, stripLua, canonicalJson, describeRateLimit, MAX_FILE_BYTES, MAX_PACKAGE_BYTES } from "./validate";
+export type { ValidationIssue, ValidationResult, ActivationInput } from "./validate";
+export { hostSpecProblem, matchHost, parseHostSpec } from "./hosts";
+export type { HostSpec } from "./hosts";
+export {
+  createHttpBridge,
+  createTokenBucketLimiter,
+  sharedRateLimiter,
+  memoryRecorder,
+  requestKey,
+  redact,
+  BridgeError,
+  MAX_REDIRECTS,
+  REDACTED,
+} from "./bridge";
+export type { BridgeErrorCode, RateLimiter, TokenBucketOptions, Recorder, Recording, CreateBridgeExtras } from "./bridge";
+export { harnessFiles, parseEnvelope, RESULT_MARKER } from "./harness";
+export type { ResultEnvelope } from "./harness";
+export { wasmDriver, createWasmDriver } from "./drivers/wasm";
+export type { WasmDriverOptions } from "./drivers/wasm";
+export { inngestSandboxDriver, createInngestSandboxDriver, SHIM_NAME } from "./drivers/inngest-sandbox";
+export type { InngestSandboxDriverOptions, SandboxSdk } from "./drivers/inngest-sandbox";
+export { selectDriver, driverChoice } from "./drivers/select";
+export type { DriverChoice } from "./drivers/select";
+export { seedPackages, seedFixtures, rssPackage, rssManifest } from "./seed";
+export type { SeedPackage } from "./seed";

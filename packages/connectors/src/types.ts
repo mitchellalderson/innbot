@@ -19,6 +19,8 @@ export interface BridgeResponse {
   headers: Record<string, string>;
   body: string; // secret values redacted
   truncated: boolean;
+  /** Added: true when served from a recording with no network. */
+  replayed?: boolean;
 }
 
 /**
@@ -32,7 +34,11 @@ export interface BridgeOptions {
   manifest: ConnectorManifest;
   getSecret: (name: string, account?: string) => Promise<string | null>;
   /** Shared limiter keyed by package name. */
-  rateLimiter?: { take: (key: string, requests: number, perSeconds: number) => Promise<void> };
+  rateLimiter?: {
+    take: (key: string, requests: number, perSeconds: number) => Promise<void>;
+    /** Added: pause a package until epoch ms (429 / Retry-After). Calls during a pause fail fast. */
+    pause?: (key: string, untilMs: number) => void;
+  };
   /** Test recording: first real call saved, same call later replayed with no network. */
   recorder?: { mode: "record" | "replay" | "off"; get: (key: string) => Promise<BridgeResponse | null>; put: (key: string, res: BridgeResponse) => Promise<void> };
   fetchImpl?: typeof fetch;
@@ -55,6 +61,10 @@ export interface ConnectorRunResult {
   storage: Record<string, unknown>;
   driver: "inngest-sandbox" | "wasm";
   durationMs: number;
+  /** Added: HTTP calls the tool made through the bridge. */
+  httpCalls?: number;
+  /** Added: true when every HTTP call (at least one) was served from a recording. */
+  replayed?: boolean;
 }
 
 /** Minimal slice of an Inngest function context the sandbox driver needs (step + step.sandbox). */

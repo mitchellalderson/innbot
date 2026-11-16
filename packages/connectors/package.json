@@ -5,8 +5,22 @@
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "typecheck": "tsc --noEmit", "test": "vitest run" },
-  "dependencies": { "@innbot/shared": "workspace:*", "zod": "^4.3.5" },
-  "devDependencies": { "typescript": "^5.9.3", "vitest": "^4.0.0" }
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@innbot/shared": "workspace:*",
+    "inngest": "4.26.3-agents.19",
+    "wasmoon": "^1.16.0",
+    "zod": "^4.3.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.0"
+  }
 }
