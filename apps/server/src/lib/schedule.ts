@@ -67,6 +67,7 @@ const clock = (h: number, m: number) => {
 
 /** "Weekdays at 8:00 AM". Falls back to the expression for anything unusual. */
 export const scheduleText = (trigger: Trigger): string => {
+  // eslint-disable-next-line default-case
   switch (trigger.type) {
     case "once":
       return `Once, ${new Date(trigger.at).toLocaleString("en-US", { timeZone: trigger.timezone || "UTC", dateStyle: "medium", timeStyle: "short" })}`;
@@ -90,6 +91,7 @@ export const scheduleText = (trigger: Trigger): string => {
       return trigger.cron;
     }
   }
+  return "";
 };
 
 // ---------- Quiet hours (hold the delivery, not the run) ----------

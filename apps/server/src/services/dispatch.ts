@@ -1,0 +1,159 @@
+// Delivers a post to the agents that should read it (spec §2.3), starting runs or folding into busy ones.
+import { and, eq, gt, sql } from "drizzle-orm";
+import { EV, type Autonomy, type MessageEventData, type Post } from "@innbot/shared";
+import { db, schema } from "../db/client";
+import { newId } from "../lib/ids";
+import { decideRecipients, type RoutingPost } from "../lib/routing";
+import { send } from "../inngest/client";
+import { defaultAgentRow, getAgentRow } from "./agents";
+import { getChannelRow, joinChannel, memberIds, systemNote } from "./channels";
+import { channelConversation, createRun, getRunRow } from "./runs";
+import { routeWithModel } from "./router";
+
+export interface StartWork {
+  agentId: string;
+  channelId: string;
+  conversationId?: string;
+  text: string;
+  postId: string | null;
+  from: MessageEventData["from"];
+  fromAgentId: string | null;
+  tainted: boolean;
+  hops: number;
+  routineId?: string | null;
+  routineAutonomy?: Autonomy | null;
+  origin?: string;
+  /** Idempotency key for the message event. */
+  eventId?: string;
+}
+
+/**
+ * Starts a run for the agent in its conversation, or, if that conversation is already working,
+ * sends the message to the same thread so the live run folds it in at its next step (§5.1).
+ */
+export const startAgentWork = async (w: StartWork): Promise<{ runId: string; queued: boolean }> => {
+  const agent = await getAgentRow(w.agentId);
+  if (!agent || agent.deleted) throw new Error("Agent not found");
+  const conv = w.conversationId
+    ? (await db().select().from(schema.conversations).where(eq(schema.conversations.id, w.conversationId)))[0]!
+    : await channelConversation(w.channelId, w.agentId);
+
+  let runId: string;
+  let queued = false;
+  const active = conv.busy && conv.activeRunId ? await getRunRow(conv.activeRunId) : null;
+  if (active && ["queued", "running", "waiting_approval", "waiting_children"].includes(active.status)) {
+    runId = active.id;
+    queued = true;
+  } else {
+    const run = await createRun({
+      conversationId: conv.id,
+      channelId: w.channelId,
+      agentId: w.agentId,
+      tainted: w.tainted,
+      routineId: w.routineId ?? null,
+      routineAutonomy: w.routineAutonomy ?? null,
+      origin: w.origin ?? w.from,
+      wokenByAgentId: w.from === "agent" ? w.fromAgentId : null,
+    });
+    runId = run.id;
+  }
+
+  const data: MessageEventData = {
+    conversationId: conv.id,
+    agentId: w.agentId,
+    configVersion: agent.configVersion,
+    channelId: w.channelId,
+    runId,
+    text: w.text,
+    postId: w.postId,
+    from: w.from,
+    fromAgentId: w.fromAgentId,
+    tainted: w.tainted,
+    hops: w.hops,
+    parent: null,
+    routineId: w.routineId ?? null,
+  };
+  await send({ name: EV.message, data, id: w.eventId ?? `msg-${w.postId ?? newId("m")}-${w.agentId}` });
+  return { runId, queued };
+};
+
+const fromOf = (p: Post): RoutingPost["from"] =>
+  p.kind === "user" ? "user" : p.kind === "routine" ? "routine" : p.kind === "subagent" ? "subagent" : p.kind === "agent" ? "agent" : "system";
+
+/** Routes a new post and wakes who should answer. Returns agent ids queued and runs started. */
+export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
+  const ch = await getChannelRow(post.channelId);
+  const home = await defaultAgentRow();
+  if (!ch || !home) return { queuedFor: [], startedRuns: [] };
+  const members = await memberIds(ch.id);
+  const from = fromOf(post);
+
+  const d = db();
+  const [{ n: wakesLastHour } = { n: 0 }] = await d
+    .select({ n: sql<number>`count(*)::int` })
+    .from(schema.wakeLog)
+    .where(and(eq(schema.wakeLog.channelId, ch.id), gt(schema.wakeLog.createdAt, new Date(Date.now() - 3600_000))));
+
+  let quotedAgentId: string | null = null;
+  if (post.quotePostId) {
+    const [q] = await d.select().from(schema.posts).where(eq(schema.posts.id, post.quotePostId));
+    quotedAgentId = q?.authorAgentId ?? null;
+  }
+
+  let routerPick: string[] | null = null;
+  if (from === "user" && ch.kind === "topic" && ch.letAgentsDecide && post.mentions.length === 0 && !quotedAgentId) {
+    routerPick = await routeWithModel(post.text, members).catch(() => null);
+  }
+
+  const decision = decideRecipients(
+    {
+      kind: ch.kind,
+      ownerAgentId: ch.kind === "topic" ? null : ch.agentId,
+      leadAgentId: ch.leadAgentId,
+      defaultAgentId: home.id,
+      memberIds: members,
+      agentWakes: ch.agentWakes,
+      letAgentsDecide: ch.letAgentsDecide,
+    },
+    { from, authorAgentId: post.authorAgentId, mentions: post.mentions, hops: opts.hops ?? 0, quotedAgentId },
+    wakesLastHour,
+    routerPick,
+  );
+
+  for (const id of decision.joins) await joinChannel(ch.id, id);
+  for (const b of decision.blocked) {
+    const a = await getAgentRow(b.agentId);
+    await systemNote(ch.id, `Didn't wake @${a?.slug ?? "agent"}: ${b.reason}.`);
+  }
+  if (decision.routed) {
+    const names = await Promise.all(decision.wake.map(async (w) => `@${(await getAgentRow(w.agentId))?.slug}`));
+    await systemNote(ch.id, `Sent to ${names.join(", ")}`);
+  }
+
+  const author = post.authorAgentId ? await getAgentRow(post.authorAgentId) : null;
+  const where = ch.kind === "topic" ? `#${ch.slug}` : ch.kind === "home" ? "Home" : "your DM";
+  const queuedFor: string[] = [];
+  const startedRuns: string[] = [];
+  for (const w of decision.wake) {
+    const text =
+      from === "user"
+        ? post.text
+        : `${author ? `@${author.slug}` : post.authorLabel ?? "A routine"} mentioned you in ${where}:\n\n${post.text}`;
+    if (from !== "user") {
+      await d.insert(schema.wakeLog).values({ id: newId("wake"), channelId: ch.id, agentId: w.agentId, postId: post.id });
+    }
+    const res = await startAgentWork({
+      agentId: w.agentId,
+      channelId: ch.id,
+      text,
+      postId: post.id,
+      from: from === "user" ? "user" : "agent",
+      fromAgentId: post.authorAgentId,
+      tainted: post.tainted,
+      hops: w.hops,
+    });
+    if (res.queued) queuedFor.push(w.agentId);
+    else startedRuns.push(res.runId);
+  }
+  return { queuedFor, startedRuns };
+};

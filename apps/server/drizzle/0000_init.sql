@@ -246,6 +246,7 @@ CREATE TABLE "routines" (
 	"last_report" text,
 	"last_report_tainted" boolean DEFAULT false NOT NULL,
 	"webhook_secret_hash" text,
+	"gate_state" text,
 	"deleted" boolean DEFAULT false NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );

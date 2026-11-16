@@ -1,5 +1,5 @@
 {
-  "id": "c29473e5-9abd-4531-b649-10a4e6718f7a",
+  "id": "07aaedd3-89a8-4971-ab2f-66209b002d39",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1594,6 +1594,12 @@
         },
         "webhook_secret_hash": {
           "name": "webhook_secret_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "gate_state": {
+          "name": "gate_state",
           "type": "text",
           "primaryKey": false,
           "notNull": false

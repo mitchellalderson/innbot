@@ -332,6 +332,8 @@ export const routines = pgTable("routines", {
   lastReport: text("last_report"),
   lastReportTainted: boolean("last_report_tainted").notNull().default(false),
   webhookSecretHash: text("webhook_secret_hash"),
+  /** Gate (§4.2): hash of the gate page last time, so an unchanged page skips the run at no cost. */
+  gateState: text("gate_state"),
   deleted: boolean("deleted").notNull().default(false),
   createdAt: createdAt(),
 });
