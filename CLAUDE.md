@@ -18,3 +18,4 @@ spec `inngest-rebuild-feature-spec.md` for behaviour.
 - Secrets are write-only: never returned by the API, never logged, never in tool results.
 - pnpm workspaces. TypeScript strict. `pnpm typecheck` and `pnpm test` must pass before you hand back.
 - Copy in UI: sentence case, short, calm (spec §6).
+- Tests: short, fast, critical path only. No real network, model or Dev Server calls in unit tests; mock time. Each package's suite runs in well under 30s. E2E is one short smoke flow.
