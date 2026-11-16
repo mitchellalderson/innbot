@@ -7,7 +7,8 @@ import { decideRecipients, type RoutingPost } from "../lib/routing";
 import { send } from "../inngest/client";
 import { defaultAgentRow, getAgentRow } from "./agents";
 import { getChannelRow, joinChannel, memberIds, systemNote } from "./channels";
-import { channelConversation, createRun, getRunRow } from "./runs";
+import { channelConversation, createRun, finishRun, getRunRow } from "./runs";
+import { modelReady } from "../inngest/models";
 import { routeWithModel } from "./router";
 
 export interface StartWork {
@@ -56,6 +57,12 @@ export const startAgentWork = async (w: StartWork): Promise<{ runId: string; que
       wokenByAgentId: w.from === "agent" ? w.fromAgentId : null,
     });
     runId = run.id;
+    // No model yet: say so plainly instead of starting a run that can only fail (§14).
+    if (!(await modelReady())) {
+      await finishRun(runId, "failed", "No model is set up.");
+      await systemNote(w.channelId, "No model is set up yet. Add a provider key in Settings › Models.", { runId });
+      return { runId, queued: false };
+    }
   }
 
   const data: MessageEventData = {
@@ -70,7 +77,8 @@ export const startAgentWork = async (w: StartWork): Promise<{ runId: string; que
     fromAgentId: w.fromAgentId,
     tainted: w.tainted,
     hops: w.hops,
-    parent: null,
+    // A delegate or sub-agent conversation keeps the reach it was started with.
+    parent: conv.parent ?? null,
     routineId: w.routineId ?? null,
   };
   await send({ name: EV.message, data, id: w.eventId ?? `msg-${w.postId ?? newId("m")}-${w.agentId}` });

@@ -1,0 +1,170 @@
+import { Hono } from "hono";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { z } from "zod";
+import { CreateAgentBody, DeleteAgentBody, UpdateAgentBody } from "@innbot/shared";
+import { db, schema } from "../db/client";
+import { appendLedger } from "../lib/ledger";
+import { oneShot } from "../inngest/models";
+import { toolSpecsFor } from "../inngest/tools";
+import {
+  agentSummaries,
+  createAgent,
+  getAgent,
+  getAgentRow,
+  publishAgent,
+  updateAgentConfig,
+} from "../services/agents";
+import { ACTIVE_RUN } from "../services/channels";
+import { getPackageRow, getVersion } from "../services/connectors";
+import { toMemory } from "../services/map";
+import { publishRoutine } from "../services/routines";
+import { STARTERS } from "../seed/starters";
+import { bad, body, conflict, notFound } from "./http";
+
+const effectText: Record<string, string> = { read: "Never asks.", write: "Asks unless you chose Always allow.", destructive: "Asks every time." };
+
+export const agentsApi = new Hono()
+  .get("/starters", (c) => c.json(STARTERS.map(({ persona: _p, capabilities: _c, ...s }) => s)))
+  .get("/agents", async (c) => c.json(await agentSummaries()))
+  .get("/agents/:id", async (c) => {
+    const a = await getAgent(c.req.param("id"));
+    if (!a) throw notFound("Agent");
+    return c.json(a);
+  })
+  .post("/agents", async (c) => {
+    const b = await body(c, CreateAgentBody);
+    return c.json(await createAgent({ name: b.name, description: b.description, starter: b.starter, model: b.model, config: b.config }));
+  })
+  .patch("/agents/:id", async (c) => {
+    const b = await body(c, UpdateAgentBody);
+    const a = await updateAgentConfig(c.req.param("id"), b.config ?? {}, { name: b.name, description: b.description, avatar: b.avatar });
+    if (!a) throw notFound("Agent");
+    return c.json(a);
+  })
+  .post("/agents/:id/reinfer-role", async (c) => {
+    const row = await getAgentRow(c.req.param("id"));
+    if (!row) throw notFound("Agent");
+    const posts = await db()
+      .select()
+      .from(schema.posts)
+      .where(and(eq(schema.posts.channelId, row.dmChannelId), eq(schema.posts.kind, "user")))
+      .orderBy(desc(schema.posts.id))
+      .limit(10);
+    // Re-infer always gives an answer.
+    const role = await oneShot({
+      system: "Write a one or two sentence role for an AI agent from its name, description and what its user said to it. Plain, second person ('You …').",
+      prompt: `Name: ${row.name}\nDescription: ${row.description ?? ""}\nUser messages:\n${posts.map((p) => `- ${p.text.slice(0, 400)}`).join("\n") || "(none yet)"}`,
+      output: z.object({ role: z.string() }),
+    })
+      .then((r) => r.role)
+      .catch(() => `You are ${row.name}. You help the user with ${row.description ?? "whatever they ask"}.`);
+    return c.json(await updateAgentConfig(row.id, { role, roleLocked: true }));
+  })
+  .post("/agents/:id/archive", async (c) => {
+    const row = await getAgentRow(c.req.param("id"));
+    if (!row) throw notFound("Agent");
+    if (row.isDefault) throw bad("The default agent can't be archived.");
+    await db().update(schema.agents).set({ archived: true, updatedAt: new Date() }).where(eq(schema.agents.id, row.id));
+    // Archive pauses its routines.
+    const paused = await db().update(schema.routines).set({ paused: true, pausedReason: "archived" }).where(and(eq(schema.routines.agentId, row.id), eq(schema.routines.paused, false))).returning();
+    paused.forEach(publishRoutine);
+    await appendLedger({ kind: "agent", summary: `Archived ${row.name}`, actor: "user", ref: { type: "agent", id: row.id } });
+    await publishAgent(row.id);
+    return c.json(await getAgent(row.id));
+  })
+  .post("/agents/:id/unarchive", async (c) => {
+    const row = await getAgentRow(c.req.param("id"));
+    if (!row) throw notFound("Agent");
+    await db().update(schema.agents).set({ archived: false, updatedAt: new Date() }).where(eq(schema.agents.id, row.id));
+    await appendLedger({ kind: "agent", summary: `Restored ${row.name}`, actor: "user", ref: { type: "agent", id: row.id } });
+    await publishAgent(row.id);
+    return c.json(await getAgent(row.id));
+  })
+  .get("/agents/:id/delete-impact", async (c) => c.json(await deleteImpact(c.req.param("id"))))
+  .post("/agents/:id/delete", async (c) => {
+    const id = c.req.param("id");
+    const b = await body(c, DeleteAgentBody);
+    const row = await getAgentRow(id);
+    if (!row) throw notFound("Agent");
+    if (row.isDefault) throw bad("The default agent can't be deleted.");
+    const impact = await deleteImpact(id);
+    if (impact.blockers.length) throw conflict(impact.blockers.join(" "));
+    for (const r of impact.routines) {
+      const action = b.routineActions[r.id];
+      if (!action) throw bad(`Choose what to do with the routine "${r.name}".`);
+      if (action === "delete") {
+        await db().update(schema.routines).set({ deleted: true, paused: true }).where(eq(schema.routines.id, r.id));
+      } else {
+        if (!(await getAgentRow(action.reassignTo))) throw bad("Reassign to an agent that exists.");
+        await db().update(schema.routines).set({ agentId: action.reassignTo }).where(eq(schema.routines.id, r.id));
+      }
+    }
+    // History keeps showing a deleted agent's name.
+    await db().update(schema.agents).set({ deleted: true, archived: true, updatedAt: new Date() }).where(eq(schema.agents.id, id));
+    await db().delete(schema.channelMembers).where(eq(schema.channelMembers.agentId, id));
+    await appendLedger({ kind: "agent", summary: `Deleted ${row.name}`, actor: "user", ref: { type: "agent", id } });
+    return c.json({ ok: true });
+  })
+  .get("/agents/:id/recent-work", async (c) => {
+    const id = c.req.param("id");
+    const d = db();
+    const batches = await d.select().from(schema.subagentBatches).where(eq(schema.subagentBatches.kind, "delegate")).orderBy(desc(schema.subagentBatches.createdAt)).limit(100);
+    const delegated = batches
+      .filter((b) => b.children.some((ch) => ch.agentId === id))
+      .slice(0, 20)
+      .map((b) => ({ kind: "delegated" as const, title: `Worked on a hand-off`, channelId: b.channelId, postId: null, at: b.createdAt.toISOString() }));
+    const routines = await d.select().from(schema.routines).where(eq(schema.routines.agentId, id));
+    const routineWork = routines
+      .filter((r) => r.lastRun)
+      .map((r) => ({ kind: "routine" as const, title: r.name, channelId: r.postToChannelId, postId: r.lastRun!.postId, at: r.lastRun!.at }));
+    return c.json([...delegated, ...routineWork].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 30));
+  })
+  .get("/agents/:id/memory", async (c) => {
+    const id = c.req.param("id");
+    const rows = await db()
+      .select()
+      .from(schema.memories)
+      .where(or(and(inArray(schema.memories.scope, ["agent_private", "agent_profile"]), eq(schema.memories.agentId, id)), eq(schema.memories.scope, "user_profile")))
+      .orderBy(desc(schema.memories.updatedAt));
+    return c.json(rows.map(toMemory));
+  })
+  .get("/agents/:id/tools", async (c) => {
+    const a = await getAgent(c.req.param("id"));
+    if (!a) throw notFound("Agent");
+    const specs = toolSpecsFor({
+      data: { conversationId: "", agentId: a.id, configVersion: a.configVersion, channelId: "", runId: "", text: "", postId: null, from: "user", fromAgentId: null, tainted: false, hops: 0, parent: null, routineId: null },
+      agent: (await getAgentRow(a.id))!,
+      config: a.config,
+      channel: {} as never,
+      conv: {} as never,
+      isChild: false,
+      isRoutine: false,
+    });
+    const out = specs
+      .filter((s) => s.name !== "connector_call")
+      .map((s) => {
+        const eff = typeof s.effect === "string" ? s.effect : "read";
+        return { name: s.name, source: "built-in", effect: eff, effectText: effectText[eff]! };
+      });
+    for (const pid of a.config.toolScope.packages) {
+      const pkg = await getPackageRow(pid);
+      const v = pkg?.activeHash ? await getVersion(pkg.id, pkg.activeHash) : null;
+      for (const t of v?.manifest.tools ?? []) {
+        out.push({ name: `${pkg!.name}.${t.name}`, source: `connector ${pkg!.name}`, effect: t.effect, effectText: t.movesMoney ? "Refused: moves money." : effectText[t.effect]! });
+      }
+    }
+    return c.json(out);
+  });
+
+const deleteImpact = async (id: string) => {
+  const d = db();
+  const row = await getAgentRow(id);
+  if (!row) throw notFound("Agent");
+  const blockers: string[] = [];
+  const running = await d.select().from(schema.runs).where(and(eq(schema.runs.agentId, id), inArray(schema.runs.status, ACTIVE_RUN)));
+  if (running.length) blockers.push(`${row.name} has ${running.length} run${running.length === 1 ? "" : "s"} working. Stop them first.`);
+  const waiting = await d.select().from(schema.outbox).where(and(eq(schema.outbox.agentId, id), eq(schema.outbox.status, "queued")));
+  if (waiting.length) blockers.push(`${waiting.length} write${waiting.length === 1 ? " is" : "s are"} waiting in the outbox.`);
+  const routines = await d.select().from(schema.routines).where(and(eq(schema.routines.agentId, id), eq(schema.routines.deleted, false)));
+  return { blockers, routines: routines.map((r) => ({ id: r.id, name: r.name })) };
+};

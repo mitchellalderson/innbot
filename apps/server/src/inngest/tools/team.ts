@@ -108,6 +108,7 @@ export const delegate: ToolSpec<{ agent: string; brief: string }> = {
         },
         routineId: parent?.routineId ?? null,
       };
+      await db().update(schema.conversations).set({ parent: data.parent }).where(eq(schema.conversations.id, conv.id));
       return { error: null, data, batchId, pointerId: pointer.id, children, name: target.name } as const;
     });
     if (setup.error !== null) return toolError(setup.error);
@@ -207,6 +208,7 @@ export const spawnSubagents: ToolSpec<z.infer<typeof SpawnInput>> = {
           },
           routineId: parent?.routineId ?? null,
         });
+        await d.update(schema.conversations).set({ parent: datas[datas.length - 1]!.parent }).where(eq(schema.conversations.id, conv.id));
       }
       const batchId = newId("bat");
       const [batch] = await d.insert(schema.subagentBatches).values({ id: batchId, parentRunId: c.runId, channelId: c.run.channel.id, kind: "subagent", children }).returning();

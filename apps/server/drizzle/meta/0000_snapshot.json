@@ -1,5 +1,5 @@
 {
-  "id": "07aaedd3-89a8-4971-ab2f-66209b002d39",
+  "id": "140ed9e7-8f9d-4fa8-8dc5-843803f911f6",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -763,6 +763,12 @@
         "parent_run_id": {
           "name": "parent_run_id",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "parent": {
+          "name": "parent",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

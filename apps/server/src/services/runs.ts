@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
-import type { Autonomy, RunPhase } from "@innbot/shared";
+import type { Autonomy, MessageEventData, RunPhase } from "@innbot/shared";
 import { minAutonomy } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { bus } from "../lib/bus";
@@ -29,19 +29,28 @@ export const channelConversation = async (channelId: string, agentId: string) =>
         eq(schema.conversations.kind, "channel"),
         isNull(schema.conversations.parentRunId),
       ),
-    );
+    )
+    .orderBy(desc(schema.conversations.createdAt))
+    .limit(1);
   if (row) return row;
   return createConversation({ channelId, agentId, kind: "channel" });
 };
 
-export const createConversation = async (c: { channelId: string; agentId: string; kind: ConvKind; parentRunId?: string | null; label?: string | null }) => {
+export const createConversation = async (c: {
+  channelId: string;
+  agentId: string;
+  kind: ConvKind;
+  parentRunId?: string | null;
+  label?: string | null;
+  parent?: MessageEventData["parent"];
+}) => {
   const id = newId("conv");
   const sessionId = newId("ses");
   const d = db();
   await d.insert(schema.sessions).values({ id: sessionId, conversationId: id, reason: "start" });
   const [row] = await d
     .insert(schema.conversations)
-    .values({ id, channelId: c.channelId, agentId: c.agentId, kind: c.kind, parentRunId: c.parentRunId ?? null, label: c.label ?? null, currentSessionId: sessionId })
+    .values({ id, channelId: c.channelId, agentId: c.agentId, kind: c.kind, parentRunId: c.parentRunId ?? null, label: c.label ?? null, parent: c.parent ?? null, currentSessionId: sessionId })
     .returning();
   return row!;
 };

@@ -117,6 +117,7 @@ CREATE TABLE "conversations" (
 	"agent_id" text NOT NULL,
 	"kind" text NOT NULL,
 	"parent_run_id" text,
+	"parent" jsonb,
 	"label" text,
 	"current_session_id" text,
 	"busy" boolean DEFAULT false NOT NULL,

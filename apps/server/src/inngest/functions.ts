@@ -1,6 +1,6 @@
 // Plain Inngest functions beside the worker agent: routine scheduler and firing, waits, outbox,
 // stop, and housekeeping.
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq, inArray, lt } from "drizzle-orm";
 import { EV, type MessageEventData } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { bus } from "../lib/bus";
@@ -12,7 +12,9 @@ import { startAgentWork } from "../services/dispatch";
 import { toOutbox, toWait } from "../services/map";
 import { capReached, countRoutineRun, pauseForBudget, releaseDeliveries } from "../services/routineDelivery";
 import { publishRoutine } from "../services/routines";
-import { getConversation, getRunRow } from "../services/runs";
+import { finishRun, getConversation, getRunRow } from "../services/runs";
+
+const STALE_RUN_MS = 3 * 3600_000;
 import { inngest, outboxApproved, routineFire, runStop, waitCancelled, waitCreated } from "./client";
 import { loadRunCtx } from "./context";
 import { worker } from "./agent";
@@ -61,6 +63,12 @@ export const routineScheduler = inngest.createFunction(
     }
     await step.run("housekeeping", async () => {
       await releaseDeliveries();
+      // Safety net: a run whose end we never heard about must not spin forever (§9 lesson).
+      const stale = await db()
+        .select()
+        .from(schema.runs)
+        .where(and(inArray(schema.runs.status, ["queued", "running"]), lt(schema.runs.startedAt, new Date(Date.now() - STALE_RUN_MS))));
+      for (const r of stale) await finishRun(r.id, "interrupted", "Lost track of this run.");
       const expired = await db()
         .update(schema.outbox)
         .set({ status: "expired" })

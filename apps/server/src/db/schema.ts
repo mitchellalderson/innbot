@@ -16,6 +16,7 @@ import type {
   Autonomy,
   ChildRun,
   ConnectorManifest,
+  MessageEventData,
   PostAttachment,
   Settings,
   Trigger,
@@ -108,6 +109,8 @@ export const conversations = pgTable(
     agentId: text("agent_id").notNull(),
     kind: text("kind").$type<"channel" | "routine" | "subagent" | "delegate" | "gateway">().notNull(),
     parentRunId: text("parent_run_id"),
+    /** For delegate/sub-agent conversations: the narrowed reach a later message must keep (§1 rule 5). */
+    parent: jsonb("parent").$type<MessageEventData["parent"]>(),
     label: text("label"),
     currentSessionId: text("current_session_id"),
     busy: boolean("busy").notNull().default(false),

@@ -17,11 +17,12 @@ type Runtime = {
   createHttpBridge?: (opts: BridgeOptions) => HttpBridge;
   wasmDriver?: ConnectorDriver;
   inngestSandboxDriver?: ConnectorDriver;
-  seedPackages?: { manifest: unknown; files: Record<string, string> }[];
+  selectDriver?: (env: Record<string, string | undefined>) => ConnectorDriver;
+  seedPackages?: () => { manifest: unknown; files: Record<string, string> }[];
 };
 const rt = connectorsPkg as unknown as Runtime;
 
-export const runtimeInstalled = () => !!(rt.wasmDriver || rt.inngestSandboxDriver);
+export const runtimeInstalled = () => !!(rt.selectDriver || rt.wasmDriver || rt.inngestSandboxDriver);
 
 export const driverKind = (): "inngest-sandbox" | "wasm" => {
   if (env.connectorDriver === "wasm") return "wasm";
@@ -43,6 +44,7 @@ const stubDriver = (kind: "inngest-sandbox" | "wasm"): ConnectorDriver => ({
 });
 
 export const getDriver = (): ConnectorDriver => {
+  if (rt.selectDriver) return rt.selectDriver(process.env);
   const kind = driverKind();
   const d = kind === "inngest-sandbox" ? rt.inngestSandboxDriver : rt.wasmDriver;
   return d ?? stubDriver(kind);
@@ -290,7 +292,7 @@ export const runConnectorTool = async (opts: {
 
 /** Seeds the marketing connectors from @innbot/connectors as drafts (each needs its own activation). */
 export const seedConnectors = async () => {
-  for (const p of rt.seedPackages ?? []) {
+  for (const p of rt.seedPackages?.() ?? []) {
     const m = ConnectorManifest.safeParse(p.manifest);
     if (!m.success) continue;
     if (await getPackageRow(m.data.name)) continue;

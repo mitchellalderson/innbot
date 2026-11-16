@@ -1,9 +1,10 @@
 import { Inngest, eventType } from "inngest";
+import { env } from "../env";
 import { createAgents } from "inngest/experimental/agents";
 import { z } from "zod";
 import { ApprovalAnsweredData, EV, MessageEventData, RoutineFireData } from "@innbot/shared";
 
-export const inngest = new Inngest({ id: "innbot" });
+export const inngest = new Inngest({ id: "innbot", isDev: env.inngestDev });
 export const agents = createAgents(inngest);
 
 // Typed events, wrapped from the shared contract.
