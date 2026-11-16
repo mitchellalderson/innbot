@@ -650,6 +650,7 @@ export class MockServer {
     r.phaseDetail = null;
     r.endedAt = nowIso();
     r.error = error ?? null;
+    for (const w of this.db.workCards) if (w.runId === r.id && !w.endedAt) w.endedAt = nowIso();
     const channelId = this.runChannel(r);
     this.emit({ type: "run.phase", runId: r.id, channelId, agentId: r.agentId, phase: "idle", detail: null, startedAt: nowIso() });
     this.emit({ type: "run.updated", run: r, channelId });
@@ -803,7 +804,8 @@ export class MockServer {
       allowedScopes: r.tainted ? ["once"] : ["once", "run", "conversation", "always"],
       taintNote: r.tainted ? "This run read Hacker News posts, so only one-time approval is offered." : null,
     });
-    if (ans === "approved") await this.tool(r, card, channelId, "notion_update_page", "Positioning brief › Launch reaction", { ms: 800, effect: "write", output: "Updated 1 block" });
+    const card2 = mkId("wc");
+    if (ans === "approved") await this.tool(r, card2, channelId, "notion_update_page", "Positioning brief › Launch reaction", { ms: 800, effect: "write", output: "Updated 1 block" });
 
     // Reply
     this.phase(r, "writing", null);
@@ -823,8 +825,7 @@ export class MockServer {
     r.usage.usd += 0.02;
     this.addPost({ channelId, conversationId: r.conversationId, kind: "agent", authorAgentId: me.id, runId: r.id, text: reply, tainted: r.tainted, reasoningMs });
     this.endRun(r, "completed");
-    const wc = this.db.workCards.find((w) => w.id === card);
-    if (wc) wc.endedAt = nowIso();
+    for (const w of this.db.workCards) if (w.runId === r.id && !w.endedAt) w.endedAt = nowIso();
     this.emit({ type: "notify", kind: "run_finished", title: `${me.name} finished`, body: reply.split("\n")[2]?.replace(/\*\*/g, "").slice(2) ?? "Done", channelId, refId: r.id });
   }
 

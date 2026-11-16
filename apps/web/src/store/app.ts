@@ -69,6 +69,8 @@ type State = {
   timelines: Record<string, Timeline>;
   phases: Record<string, LivePhase>;
   streams: Record<string, Streaming>;
+  /** Reasoning text seen live, kept for "Thought for Ns" after the stream is replaced. Per device, per session. */
+  reasoning: Record<string, string>;
   pending: PendingSend[];
   routines: Record<string, Routine>;
   tasks: TaskItem[] | null;
@@ -89,6 +91,7 @@ export const useApp = create<State>(() => ({
   timelines: {},
   phases: {},
   streams: {},
+  reasoning: {},
   pending: [],
   routines: {},
   tasks: null,
@@ -214,7 +217,7 @@ export async function loadTasks() {
 
 // ---- Sending -------------------------------------------------------------------------------
 
-export async function sendMessage(channelId: string, text: string, clientId = crypto.randomUUID()) {
+export async function sendMessage(channelId: string, text: string, clientId: string = crypto.randomUUID()) {
   const at = new Date().toISOString();
   set({
     pending: [...get().pending.filter((p) => p.clientId !== clientId), { clientId, channelId, text, status: "sending", at }],
@@ -240,8 +243,13 @@ function applyPost(post: Post) {
   patchTimeline(post.channelId, (t) => ({ ...t, posts: upsert(t.posts, post) }));
   if (post.runId && (post.kind === "agent" || post.kind === "routine" || post.kind === "subagent")) {
     const streams = { ...get().streams };
-    delete streams[post.runId];
-    set({ streams });
+    const s = streams[post.runId];
+    // Only the final reply replaces the stream; an interim post (e.g. "I asked three agents") arrives
+    // before any reply text has streamed.
+    if (s && s.text) {
+      delete streams[post.runId];
+      set({ streams, reasoning: s.reasoning ? { ...get().reasoning, [post.runId]: s.reasoning } : get().reasoning });
+    }
   }
 }
 
@@ -388,7 +396,9 @@ type Notify = Extract<StreamEvent, { type: "notify" }>;
 const notifyListeners = new Set<(e: Notify) => void>();
 export function onNotify(fn: (e: Notify) => void) {
   notifyListeners.add(fn);
-  return () => notifyListeners.delete(fn);
+  return () => {
+    notifyListeners.delete(fn);
+  };
 }
 
 function notify(e: Notify) {
