@@ -1,0 +1,277 @@
+// Plain Inngest functions beside the worker agent: routine scheduler and firing, waits, outbox,
+// stop, and housekeeping.
+import { and, eq, inArray, lt } from "drizzle-orm";
+import { EV, type MessageEventData } from "@innbot/shared";
+import { db, schema } from "../db/client";
+import { bus } from "../lib/bus";
+import { sha256 } from "../lib/crypto";
+import { truncate } from "../lib/ids";
+import { dueSlot, nextRuns } from "../lib/schedule";
+import { systemNote } from "../services/channels";
+import { startAgentWork } from "../services/dispatch";
+import { toOutbox, toWait } from "../services/map";
+import { capReached, countRoutineRun, pauseForBudget, releaseDeliveries } from "../services/routineDelivery";
+import { publishRoutine } from "../services/routines";
+import { finishRun, getConversation, getRunRow } from "../services/runs";
+
+const STALE_RUN_MS = 3 * 3600_000;
+import { inngest, outboxApproved, routineFire, runStop, waitCancelled, waitCreated } from "./client";
+import { loadRunCtx } from "./context";
+import { worker } from "./agent";
+import { executorFor } from "./tools";
+import type { ToolRunCtx } from "./tools/wrap";
+
+// ---------- Routines ----------
+
+/** Every minute: fire due slots (missed runs collapse into one), resume budget pauses, release deliveries. */
+export const routineScheduler = inngest.createFunction(
+  { id: "routine-scheduler", name: "Routine scheduler", triggers: [{ cron: "* * * * *" }], concurrency: { limit: 1 } },
+  async ({ step }) => {
+    const fires = await step.run("scan", async () => {
+      const d = db();
+      const now = new Date();
+      // Budget pauses end at the next local day.
+      const resumed = await d
+        .update(schema.routines)
+        .set({ paused: false, pausedReason: null, resumesAt: null })
+        .where(and(eq(schema.routines.pausedReason, "budget"), lt(schema.routines.resumesAt, now)))
+        .returning();
+      resumed.forEach(publishRoutine);
+
+      const rows = await d.select().from(schema.routines).where(and(eq(schema.routines.paused, false), eq(schema.routines.deleted, false)));
+      const out: { routineId: string; slot: string }[] = [];
+      for (const r of rows) {
+        const after = r.lastSlot ? new Date(r.lastSlot) : r.createdAt;
+        const slot = dueSlot(r.trigger, after, now);
+        if (!slot) continue;
+        out.push({ routineId: r.id, slot });
+        const [row] = await d
+          .update(schema.routines)
+          .set({ lastSlot: slot, nextRunAt: nextRuns(r.trigger, now, 1)[0] ?? null })
+          .where(eq(schema.routines.id, r.id))
+          .returning();
+        if (row) publishRoutine(row);
+      }
+      return out;
+    });
+    if (fires.length) {
+      // A run cannot start twice for the same slot: the event id is routineId:slot.
+      await step.sendEvent(
+        "fire",
+        fires.map((f) => ({ name: EV.routineFire, id: `${f.routineId}:${f.slot}`, data: { routineId: f.routineId, slot: f.slot, manual: false } })),
+      );
+    }
+    await step.run("housekeeping", async () => {
+      await releaseDeliveries();
+      // Safety net: a run whose end we never heard about must not spin forever (§9 lesson).
+      const stale = await db()
+        .select()
+        .from(schema.runs)
+        .where(and(inArray(schema.runs.status, ["queued", "running"]), lt(schema.runs.startedAt, new Date(Date.now() - STALE_RUN_MS))));
+      for (const r of stale) await finishRun(r.id, "interrupted", "Lost track of this run.");
+      const expired = await db()
+        .update(schema.outbox)
+        .set({ status: "expired" })
+        .where(and(eq(schema.outbox.status, "queued"), lt(schema.outbox.expiresAt, new Date())))
+        .returning();
+      for (const o of expired) bus.publish({ type: "outbox.updated", item: toOutbox(o) });
+    });
+    return { fired: fires.length };
+  },
+);
+
+/** One routine run: caps, gate, then a message into the routine's own conversation. */
+export const routineRun = inngest.createFunction(
+  {
+    id: "routine-fire",
+    name: "Routine run",
+    triggers: [routineFire],
+    idempotency: "event.data.routineId + ':' + event.data.slot",
+    concurrency: { key: "event.data.routineId", limit: 1 },
+  },
+  async ({ event, step }) => {
+    const { routineId, slot, manual } = event.data;
+    const pre = await step.run("check", async () => {
+      const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, routineId));
+      if (!r || r.deleted) return { go: false as const, why: "gone" };
+      if (r.paused && !manual) return { go: false as const, why: "paused" };
+      // "Run now" is not blocked by caps, but counts.
+      if (!manual) {
+        const why = await capReached(routineId);
+        if (why) {
+          await pauseForBudget(routineId, why);
+          return { go: false as const, why };
+        }
+      }
+      // Gate (§4.2): a no-cost check. Here, a URL whose content must have changed. A broken gate lets the run go.
+      if (r.gate && /^https?:\/\//.test(r.gate) && !manual) {
+        try {
+          const res = await fetch(r.gate, { signal: AbortSignal.timeout(15_000) });
+          const h = sha256(await res.text());
+          await db().update(schema.routines).set({ gateState: h }).where(eq(schema.routines.id, routineId));
+          if (res.ok && r.gateState === h) {
+            await db().update(schema.routines).set({ lastRun: { at: new Date().toISOString(), status: "quiet", postId: null } }).where(eq(schema.routines.id, routineId));
+            return { go: false as const, why: "gate: nothing changed" };
+          }
+        } catch {
+          /* broken gate: go ahead */
+        }
+      }
+      return { go: true as const, why: null };
+    });
+    if (!pre.go) return { skipped: pre.why };
+
+    return step.run("start", async () => {
+      const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, routineId));
+      if (!r) return { skipped: "gone" };
+      await countRoutineRun(r.id);
+      const tainted = r.trigger.type === "events" || r.trigger.type === "webhook";
+      const res = await startAgentWork({
+        agentId: r.agentId,
+        channelId: r.postToChannelId,
+        conversationId: r.conversationId,
+        text: `Routine "${r.name}" (${manual ? "run now" : `scheduled ${slot}`}):\n\n${r.prompt}`,
+        postId: null,
+        from: "routine",
+        fromAgentId: null,
+        tainted,
+        hops: 0,
+        routineId: r.id,
+        routineAutonomy: r.autonomy,
+        origin: "routine",
+        eventId: `routine-${r.id}-${slot}`,
+      });
+      return res;
+    });
+  },
+);
+
+// ---------- Waits (§4.6) ----------
+
+export const waitRunner = inngest.createFunction(
+  {
+    id: "wait-runner",
+    name: "Wait",
+    triggers: [waitCreated],
+    cancelOn: [{ event: waitCancelled, match: "data.waitId" }],
+  },
+  async ({ event, step }) => {
+    const waitId = event.data.waitId;
+    const w = await step.run("load", async () => {
+      const [row] = await db().select().from(schema.waits).where(eq(schema.waits.id, waitId));
+      return row ? { ...row, expiresAt: row.expiresAt.toISOString(), spec: row.spec as { minutes: number | null; url: string | null; contains: string | null } } : null;
+    });
+    if (!w || w.status !== "waiting") return { skipped: true };
+
+    let outcome: { fired: boolean; detail: string } = { fired: false, detail: "Time ran out." };
+    if (w.kind === "delay") {
+      await step.sleepUntil("delay", new Date(w.expiresAt));
+      outcome = { fired: true, detail: "The time is up." };
+    } else if (w.kind === "url" && w.spec.url) {
+      // No model calls while waiting: poll the address every 5 minutes.
+      for (let i = 0; i < 300; i++) {
+        const hit = await step.run(`check-${i}`, async () => {
+          try {
+            const res = await fetch(w.spec.url!, { signal: AbortSignal.timeout(15_000) });
+            const text = await res.text();
+            const ok = w.spec.contains ? text.includes(w.spec.contains) : res.ok;
+            return { ok, status: res.status };
+          } catch (err) {
+            return { ok: false, status: 0, error: String(err) };
+          }
+        });
+        if (hit.ok) {
+          outcome = { fired: true, detail: `${w.spec.url} ${w.spec.contains ? `now contains "${w.spec.contains}"` : `answered ${hit.status}`}.` };
+          break;
+        }
+        if (Date.now() + 5 * 60_000 > new Date(w.expiresAt).getTime()) break;
+        await step.sleep(`sleep-${i}`, "5m");
+      }
+    }
+
+    return step.run("fire", async () => {
+      const [row] = await db()
+        .update(schema.waits)
+        .set({ status: outcome.fired ? "fired" : "expired" })
+        .where(and(eq(schema.waits.id, waitId), eq(schema.waits.status, "waiting")))
+        .returning();
+      if (!row) return { skipped: "cancelled" };
+      bus.publish({ type: "wait.updated", wait: toWait(row) });
+      // One run in the same conversation; a busy one reads it at its next step.
+      return startAgentWork({
+        agentId: row.agentId,
+        channelId: row.channelId,
+        conversationId: row.conversationId,
+        text: `Wait ${outcome.fired ? "finished" : "timed out"}: ${row.description}\n${outcome.detail}`,
+        postId: null,
+        from: "wait",
+        fromAgentId: null,
+        tainted: false,
+        hops: 0,
+        origin: "wait",
+        eventId: `wait-${row.id}`,
+      });
+    });
+  },
+);
+
+// ---------- Outbox (§2.6): an approved write runs exactly once ----------
+
+export const outboxExecute = inngest.createFunction(
+  { id: "outbox-execute", name: "Outbox write", triggers: [outboxApproved], idempotency: "event.data.outboxId" },
+  async ({ event, step }) => {
+    return step.run("execute", async () => {
+      const [item] = await db().select().from(schema.outbox).where(eq(schema.outbox.id, event.data.outboxId));
+      if (!item || item.status !== "approved") return { skipped: true };
+      const run = await getRunRow(item.runId);
+      const conv = await getConversation(item.conversationId);
+      if (!run || !conv) return { skipped: true };
+      const data: MessageEventData = {
+        conversationId: run.conversationId,
+        agentId: run.agentId,
+        configVersion: run.configVersion,
+        channelId: run.channelId,
+        runId: run.id,
+        text: "",
+        postId: null,
+        from: "system",
+        fromAgentId: null,
+        tainted: run.tainted,
+        hops: 0,
+        parent: null,
+        routineId: run.routineId,
+      };
+      const ctx = await loadRunCtx({ data });
+      const exec = executorFor(item.tool, ctx);
+      const c: ToolRunCtx = { run: ctx, runId: run.id, callId: `obx_${item.id}` };
+      let status: "done" | "failed" = "done";
+      let result = "";
+      try {
+        if (!exec) throw new Error(`No executor for ${item.tool}`);
+        result = JSON.stringify((await exec(event.data.input ?? item.input, c)) ?? null);
+      } catch (err) {
+        status = "failed";
+        result = String((err as Error)?.message ?? err);
+      }
+      const [row] = await db().update(schema.outbox).set({ status, result: truncate(result, 4000) }).where(eq(schema.outbox.id, item.id)).returning();
+      if (row) bus.publish({ type: "outbox.updated", item: toOutbox(row) });
+      await systemNote(item.channelId, status === "done" ? `Done: ${item.summary}` : `Failed: ${item.summary}. ${truncate(result, 200)}`);
+      return { status };
+    });
+  },
+);
+
+// ---------- Stop ----------
+
+/** Stops the live run of a conversation's thread. */
+export const runStopper = inngest.createFunction(
+  { id: "run-stop", name: "Stop run", triggers: [runStop] },
+  async ({ event }) => {
+    await worker.thread(event.data.conversationId).stop();
+    return { ok: true };
+  },
+);
+
+export const functions = [routineScheduler, routineRun, waitRunner, outboxExecute, runStopper];
+
+

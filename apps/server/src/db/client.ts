@@ -1,0 +1,49 @@
+import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle as drizzlePglite, type PgliteDatabase } from "drizzle-orm/pglite";
+import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
+import { drizzle as drizzlePg } from "drizzle-orm/postgres-js";
+import { migrate as migratePg } from "drizzle-orm/postgres-js/migrator";
+import postgres from "postgres";
+import * as schema from "./schema";
+
+export type DB = PgliteDatabase<typeof schema>;
+
+const migrationsFolder = fileURLToPath(new URL("../../drizzle", import.meta.url));
+
+let current: DB | null = null;
+
+/** The process-wide database. Call initDb() first. */
+export const db = (): DB => {
+  if (!current) throw new Error("Database not initialised");
+  return current;
+};
+
+/**
+ * Opens the database and runs migrations. `url` empty = PGlite file at `dataDir`;
+ * "memory://" = in-memory PGlite (tests); otherwise a Postgres URL.
+ */
+export const initDb = async (opts: { url: string; dataDir?: string }): Promise<DB> => {
+  if (opts.url && !opts.url.startsWith("memory://")) {
+    const client = postgres(opts.url, { max: 10 });
+    const d = drizzlePg(client, { schema });
+    await migratePg(d, { migrationsFolder });
+    current = d as unknown as DB;
+    return current;
+  }
+  let client: PGlite;
+  if (opts.url.startsWith("memory://")) {
+    client = new PGlite();
+  } else {
+    const dir = opts.dataDir!;
+    mkdirSync(dir, { recursive: true });
+    client = new PGlite(dir);
+  }
+  const d = drizzlePglite(client, { schema });
+  await migratePglite(d, { migrationsFolder });
+  current = d;
+  return d;
+};
+
+export { schema };

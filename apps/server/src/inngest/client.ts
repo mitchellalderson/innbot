@@ -1,0 +1,28 @@
+import { Inngest, eventType } from "inngest";
+import { env } from "../env";
+import { createAgents } from "inngest/experimental/agents";
+import { z } from "zod";
+import { ApprovalAnsweredData, EV, MessageEventData, RoutineFireData } from "@innbot/shared";
+
+export const inngest = new Inngest({ id: "innbot", isDev: env.inngestDev });
+export const agents = createAgents(inngest);
+
+// Typed events, wrapped from the shared contract.
+export const messageSent = eventType(EV.message, { schema: MessageEventData });
+export const approvalAnswered = eventType(EV.approvalAnswered, { schema: ApprovalAnsweredData });
+export const secretAnswered = eventType(EV.secretAnswered, {
+  schema: z.object({ requestId: z.string(), status: z.enum(["set", "skipped"]) }),
+});
+export const routineFire = eventType(EV.routineFire, { schema: RoutineFireData });
+export const waitCreated = eventType(EV.waitCreated, { schema: z.object({ waitId: z.string() }) });
+export const waitCancelled = eventType(EV.waitCancelled, { schema: z.object({ waitId: z.string() }) });
+export const runStop = eventType(EV.runStop, { schema: z.object({ runId: z.string(), conversationId: z.string() }) });
+export const outboxApproved = eventType(EV.outboxApproved, {
+  schema: z.object({ outboxId: z.string(), input: z.unknown() }),
+});
+
+/** Send an event from outside a function (API routes). */
+export const send = async (payload: { name: string; data: unknown; id?: string } | { name: string; data: unknown; id?: string }[]) => {
+  // Typed wrappers above validate inside functions; the API validates with the shared schemas first.
+  await (inngest.send as (p: unknown) => Promise<unknown>)(payload);
+};

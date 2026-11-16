@@ -1,0 +1,48 @@
+// The tools a run gets: the agent's tool scope from its frozen config, narrowed for children (§2.5).
+import { ALWAYS_TOOLS } from "../../services/agents";
+import type { RunCtx } from "../context";
+import { builtinSpecs } from "./builtins";
+import { connectorCall, connectorDraft, connectorTest } from "./connectors";
+import { delegate, spawnSubagents } from "./team";
+import { makeTool, type ToolSpec } from "./wrap";
+
+/** Children can never manage routines, set waits, build or activate tools, or hand work on. */
+const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draft", "connector_test", "delegate", "spawn_subagents", "propose_channel"]);
+
+export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
+  const scope = ctx.config.toolScope;
+  const enabled = new Set([...scope.builtins, ...ALWAYS_TOOLS]);
+  if (enabled.has("web_read")) enabled.add("web_read_text");
+
+  const all: Record<string, ToolSpec<never>> = {
+    ...(builtinSpecs as unknown as Record<string, ToolSpec<never>>),
+    delegate: delegate as unknown as ToolSpec<never>,
+    spawn_subagents: spawnSubagents as unknown as ToolSpec<never>,
+    connector_draft: connectorDraft as unknown as ToolSpec<never>,
+    connector_test: connectorTest as unknown as ToolSpec<never>,
+    ...(scope.packages.length ? { connector_call: connectorCall(scope.packages) as unknown as ToolSpec<never> } : {}),
+  };
+
+  let names = Object.keys(all).filter((n) => enabled.has(n) || (n === "connector_call" && scope.packages.length > 0));
+  const parent = ctx.data.parent;
+  if (parent) {
+    names = names.filter((n) => !CHILD_FORBIDDEN.has(n));
+    if (parent.toolAllowlist) names = names.filter((n) => parent.toolAllowlist!.includes(n) || ["memory_search", "search_history"].includes(n));
+    if (!parent.mayPost) names = names.filter((n) => n !== "post_to_channel");
+    if (parent.readOnly) names = names.filter((n) => n !== "create_routine" && n !== "connector_call");
+  }
+  return names.map((n) => all[n]!);
+};
+
+export const buildTools = (ctx: RunCtx) => {
+  const out: Record<string, ReturnType<typeof makeTool>> = {};
+  for (const spec of toolSpecsFor(ctx)) out[spec.name] = makeTool(spec, ctx);
+  return out;
+};
+
+/** The write executor for an approved outbox item, using the agent's current tool scope. */
+export const executorFor = (toolName: string, ctx: RunCtx) => {
+  const spec = toolSpecsFor({ ...ctx, data: { ...ctx.data, parent: null } }).find((s) => s.name === toolName);
+  if (!spec?.execute) return null;
+  return (input: unknown, c: Parameters<NonNullable<typeof spec.execute>>[1]) => spec.execute!(input as never, c);
+};

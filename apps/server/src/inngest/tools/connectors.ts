@@ -1,0 +1,102 @@
+// connector_call, connector_draft, connector_test (spec §3).
+import { step } from "inngest";
+import { z } from "zod";
+import { truncate } from "../../lib/ids";
+import { createPost } from "../../services/channels";
+import { getPackageRow, getVersion, runConnectorTool, saveDraft } from "../../services/connectors";
+import { taint, toolError, type ToolSpec } from "./wrap";
+
+const CallInput = z.object({
+  package: z.string().describe("Connector name"),
+  tool: z.string(),
+  input: z.record(z.string(), z.unknown()).default({}),
+  account: z.string().optional().describe("Connection label. Reads use the default; writes must name it."),
+});
+type Call = z.infer<typeof CallInput>;
+
+const resolveActive = async (input: Call, allowed: string[]) => {
+  const pkg = await getPackageRow(input.package);
+  if (!pkg || pkg.status === "removed") return { error: `No connector named ${input.package}.` } as const;
+  if (!allowed.includes(pkg.id) && !allowed.includes(pkg.name)) return { error: `You don't have ${pkg.name} in your tools. Ask the user to add it.` } as const;
+  if (!pkg.activeHash) return { error: `${pkg.name} isn't active yet. The user must activate it.` } as const;
+  const v = await getVersion(pkg.id, pkg.activeHash);
+  const decl = v?.manifest.tools.find((t) => t.name === input.tool);
+  if (!v || !decl) return { error: `${pkg.name} has no tool ${input.tool}.` } as const;
+  return { error: null, pkg, v, decl } as const;
+};
+
+export const connectorCall = (allowedPackages: string[]): ToolSpec<Call> => ({
+  name: "connector_call",
+  description:
+    "Call a tool of an active connector (Lua package). Reads run straight away; writes follow your approval rules. Credentials are attached by the host; you never see them.",
+  input: CallInput,
+  effect: async (input) => {
+    const r = await resolveActive(input, allowedPackages);
+    return r.error === null ? r.decl.effect : "read";
+  },
+  summary: (i) => `${i.package}.${i.tool} ${truncate(JSON.stringify(i.input), 60)}`,
+  untrusted: (i) => `connector ${i.package}.${i.tool}`,
+  gate: async (input) => {
+    const r = await resolveActive(input, allowedPackages);
+    if (r.error !== null) return {};
+    return { host: r.v.manifest.hosts[0] ?? null, account: input.account ?? (r.decl.effect === "read" ? null : "default"), movesMoney: r.decl.movesMoney };
+  },
+  execute: async (input, c) => {
+    const r = await resolveActive(input, allowedPackages);
+    if (r.error !== null) throw new Error(r.error);
+    if (r.decl.effect !== "read" && !input.account && r.pkg.accounts.length > 1) throw new Error("Writes must name the account.");
+    if (r.decl.untrusted) await taint(c);
+    const res = await runConnectorTool({ packageId: r.pkg.id, hash: r.pkg.activeHash!, tool: input.tool, input: input.input, account: input.account, mode: "call" });
+    if (!res.ok) throw new Error(res.error ?? "The connector failed.");
+    return res.output;
+  },
+});
+
+export const connectorDraft: ToolSpec<{ manifest: Record<string, unknown>; files: Record<string, string> }> = {
+  name: "connector_draft",
+  description:
+    "Save a draft connector: a manifest (name, hosts, credentials and how they attach, rate limit, limits, tools with effect/untrusted/idempotent/movesMoney/input schema) and Lua files at tools/<tool>.lua. A draft does nothing until the user activates it. Never put credentials in source.",
+  input: z.object({ manifest: z.record(z.string(), z.unknown()), files: z.record(z.string(), z.string()) }),
+  effect: "read",
+  summary: (i) => `Draft connector ${String(i.manifest.name ?? "")}`,
+  run: async (input, c) => {
+    if (c.run.data.parent) return toolError("Sub-agents can't build connectors.");
+    const { validation, packageId } = await saveDraft("new", input.manifest, input.files, c.run.agent.id);
+    if (!validation.ok || !packageId) return { ok: false, errors: validation.errors };
+    await createPost({
+      channelId: c.run.channel.id,
+      kind: "system",
+      text: `Draft connector saved: ${validation.manifest?.title ?? ""}`,
+      attachments: [{ type: "connector_card", packageId, versionHash: validation.hash! }],
+      runId: c.runId,
+    });
+    return { ok: true, packageId, hash: validation.hash, next: "Test a tool with connector_test, then ask the user to activate it." };
+  },
+};
+
+const TestInput = z.object({ package: z.string(), tool: z.string(), input: z.record(z.string(), z.unknown()).default({}) });
+
+export const connectorTest: ToolSpec<z.infer<typeof TestInput>> = {
+  name: "connector_test",
+  description:
+    "Run one tool of a draft connector. The first real call is recorded; the same call later replays offline. Tests carry the tool's effect; money-moving tools can't be tested.",
+  input: TestInput,
+  effect: "read",
+  summary: (i) => `Test ${i.package}.${i.tool}`,
+  untrusted: (i) => `connector test ${i.package}.${i.tool}`,
+  group: true,
+  run: async (input, c) => {
+    if (c.run.data.parent) return toolError("Sub-agents can't test connectors.");
+    const pkg = await getPackageRow(input.package);
+    const hash = pkg?.draftHash ?? pkg?.activeHash;
+    const v = pkg && hash ? await getVersion(pkg.id, hash) : null;
+    const decl = v?.manifest.tools.find((t) => t.name === input.tool);
+    if (!pkg || !v || !decl) return toolError(`No draft tool ${input.package}.${input.tool}.`);
+    if (decl.movesMoney) return toolError("Money-moving tools can't be tested.");
+    const res = await step.run("connector-test", async () => {
+      if (decl.untrusted) await taint(c);
+      return runConnectorTool({ packageId: pkg.id, hash: hash!, tool: input.tool, input: input.input, mode: "test" });
+    });
+    return { ok: res.ok, output: res.output, error: res.error, replayed: res.replayed, driver: res.driver, logs: res.logs.slice(-20) };
+  },
+};

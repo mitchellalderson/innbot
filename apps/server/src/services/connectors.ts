@@ -1,0 +1,301 @@
+// Server side of Lua connectors (spec §3). Calls @innbot/connectors through its types.ts contract.
+// Until that package ships its runtime, a stub driver returns "connectors runtime not installed".
+import { and, eq } from "drizzle-orm";
+import * as connectorsPkg from "@innbot/connectors";
+import type { BridgeResponse, ConnectorDriver, ConnectorRunResult, HttpBridge, BridgeOptions, SandboxStepContext } from "@innbot/connectors";
+import { ConnectorManifest, type ActivationPlan, type ConnectorPackage } from "@innbot/shared";
+import { db, schema } from "../db/client";
+import { canonical, redact, sha256 } from "../lib/crypto";
+import { newId } from "../lib/ids";
+import { appendLedger } from "../lib/ledger";
+import { env } from "../env";
+import { allSecretValues, readSecret } from "./secrets";
+
+type Runtime = {
+  validatePackage?: (...args: unknown[]) => unknown;
+  hashPackage?: (...args: unknown[]) => unknown;
+  createHttpBridge?: (opts: BridgeOptions) => HttpBridge;
+  wasmDriver?: ConnectorDriver;
+  inngestSandboxDriver?: ConnectorDriver;
+  selectDriver?: (env: Record<string, string | undefined>) => ConnectorDriver;
+  seedPackages?: () => { manifest: unknown; files: Record<string, string> }[];
+};
+const rt = connectorsPkg as unknown as Runtime;
+
+export const runtimeInstalled = () => !!(rt.selectDriver || rt.wasmDriver || rt.inngestSandboxDriver);
+
+export const driverKind = (): "inngest-sandbox" | "wasm" => {
+  if (env.connectorDriver === "wasm") return "wasm";
+  if (env.connectorDriver === "inngest-sandbox") return "inngest-sandbox";
+  return env.signingKey && rt.inngestSandboxDriver ? "inngest-sandbox" : "wasm";
+};
+
+const stubDriver = (kind: "inngest-sandbox" | "wasm"): ConnectorDriver => ({
+  kind,
+  run: async (): Promise<ConnectorRunResult> => ({
+    ok: false,
+    output: null,
+    error: "The connectors runtime is not installed on this server yet.",
+    logs: [],
+    storage: {},
+    driver: kind,
+    durationMs: 0,
+  }),
+});
+
+export const getDriver = (): ConnectorDriver => {
+  if (rt.selectDriver) return rt.selectDriver(process.env);
+  const kind = driverKind();
+  const d = kind === "inngest-sandbox" ? rt.inngestSandboxDriver : rt.wasmDriver;
+  return d ?? stubDriver(kind);
+};
+
+export interface Validation {
+  ok: boolean;
+  errors: { path: string; message: string }[];
+  hash: string | null;
+  manifest: ConnectorManifest | null;
+}
+
+/** Content + reach hash: what the user approves (§3.2). */
+export const hashOf = (manifest: unknown, files: Record<string, string>): string => {
+  if (rt.hashPackage) {
+    try {
+      const h = rt.hashPackage(manifest, files);
+      if (typeof h === "string") return h;
+    } catch {
+      /* fall through */
+    }
+  }
+  return sha256(canonical({ manifest, files }));
+};
+
+export const validate = (manifest: unknown, files: Record<string, string>): Validation => {
+  if (rt.validatePackage) {
+    try {
+      const r = rt.validatePackage(manifest, files) as Partial<Validation> & { ok?: boolean };
+      if (r && typeof r.ok === "boolean") {
+        const m = ConnectorManifest.safeParse(r.manifest ?? manifest);
+        return { ok: r.ok && m.success, errors: r.errors ?? [], hash: r.ok ? r.hash ?? hashOf(manifest, files) : null, manifest: m.success ? m.data : null };
+      }
+    } catch (err) {
+      return { ok: false, errors: [{ path: "", message: String((err as Error).message) }], hash: null, manifest: null };
+    }
+  }
+  const parsed = ConnectorManifest.safeParse(manifest);
+  const errors: Validation["errors"] = parsed.success ? [] : parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
+  if (parsed.success) {
+    for (const h of parsed.data.hosts) {
+      if (h.includes("*") || !/^[a-z0-9.-]+(\/[^\s]*)?$/i.test(h)) errors.push({ path: "hosts", message: `"${h}" must be an exact host, no wildcards.` });
+    }
+    for (const t of parsed.data.tools) {
+      if (!files[`tools/${t.name}.lua`]) errors.push({ path: `files.tools/${t.name}.lua`, message: "Missing tool source." });
+    }
+    for (const [path, src] of Object.entries(files)) {
+      if (/(api[_-]?key|token|secret)\s*=\s*["'][^"']{8,}/i.test(src)) errors.push({ path, message: "Looks like a credential in the source. Declare it as a credential instead." });
+    }
+  }
+  const ok = errors.length === 0;
+  return { ok, errors, hash: ok ? hashOf(manifest, files) : null, manifest: parsed.success ? parsed.data : null };
+};
+
+export const toConnector = async (row: typeof schema.connectorPackages.$inferSelect): Promise<ConnectorPackage> => {
+  const hash = row.draftHash ?? row.activeHash;
+  const [ver] = hash
+    ? await db().select().from(schema.connectorVersions).where(and(eq(schema.connectorVersions.packageId, row.id), eq(schema.connectorVersions.hash, hash)))
+    : [];
+  const manifest = ver?.manifest ?? emptyManifest(row.name);
+  return {
+    id: row.id,
+    name: row.name,
+    title: manifest.title,
+    description: manifest.description,
+    status: row.status,
+    activeHash: row.activeHash,
+    draftHash: row.draftHash,
+    manifest,
+    files: ver?.files ?? {},
+    accounts: row.accounts,
+    lastDriver: row.lastDriver,
+    createdByAgentId: row.createdByAgentId,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+};
+
+const emptyManifest = (name: string): ConnectorManifest => ({
+  name,
+  title: name,
+  description: "",
+  hosts: ["example.com"],
+  credentials: [],
+  rateLimit: { requests: 1, perSeconds: 1 },
+  limits: { timeoutMs: 10_000, memoryMb: 64, maxResponseBytes: 1_000_000 },
+  tools: [],
+  watches: [],
+});
+
+export const getPackageRow = async (idOrName: string) => {
+  const d = db();
+  const [byId] = await d.select().from(schema.connectorPackages).where(eq(schema.connectorPackages.id, idOrName));
+  if (byId) return byId;
+  const [byName] = await d.select().from(schema.connectorPackages).where(eq(schema.connectorPackages.name, idOrName));
+  return byName ?? null;
+};
+
+export const getVersion = async (packageId: string, hash: string) => {
+  const [v] = await db().select().from(schema.connectorVersions).where(and(eq(schema.connectorVersions.packageId, packageId), eq(schema.connectorVersions.hash, hash)));
+  return v ?? null;
+};
+
+/** Saves a draft. Creates the package if `id` is new (id may be "new" or a name). */
+export const saveDraft = async (idOrName: string, manifest: unknown, files: Record<string, string>, createdByAgentId: string | null) => {
+  const v = validate(manifest, files);
+  if (!v.ok || !v.hash || !v.manifest) return { validation: v, packageId: null };
+  const d = db();
+  let pkg = idOrName === "new" ? null : await getPackageRow(idOrName);
+  if (!pkg) pkg = await getPackageRow(v.manifest.name);
+  if (!pkg) {
+    const [row] = await d
+      .insert(schema.connectorPackages)
+      .values({ id: newId("pkg"), name: v.manifest.name, createdByAgentId, accounts: [{ id: "default", label: "Default", isDefault: true }] })
+      .returning();
+    pkg = row!;
+  }
+  await d.insert(schema.connectorVersions).values({ packageId: pkg.id, hash: v.hash, manifest: v.manifest, files }).onConflictDoNothing();
+  const status = pkg.activeHash && pkg.activeHash !== v.hash ? "needs_reapproval" : pkg.activeHash === v.hash ? "active" : "draft";
+  await d.update(schema.connectorPackages).set({ draftHash: v.hash, status, updatedAt: new Date() }).where(eq(schema.connectorPackages.id, pkg.id));
+  return { validation: v, packageId: pkg.id };
+};
+
+export const activationPlan = async (packageId: string): Promise<ActivationPlan | null> => {
+  const pkg = await getPackageRow(packageId);
+  if (!pkg) return null;
+  const hash = pkg.draftHash ?? pkg.activeHash;
+  if (!hash) return null;
+  const v = await getVersion(pkg.id, hash);
+  if (!v) return null;
+  const prev = pkg.activeHash && pkg.activeHash !== hash ? await getVersion(pkg.id, pkg.activeHash) : null;
+  const reach: string[] = [];
+  if (prev) {
+    for (const h of v.manifest.hosts) if (!prev.manifest.hosts.includes(h)) reach.push(`New host: ${h}`);
+    for (const h of prev.manifest.hosts) if (!v.manifest.hosts.includes(h)) reach.push(`Removed host: ${h}`);
+    for (const c of v.manifest.credentials) if (!prev.manifest.credentials.some((p) => p.name === c.name)) reach.push(`New credential: ${c.name}`);
+    for (const t of v.manifest.tools) {
+      const old = prev.manifest.tools.find((p) => p.name === t.name);
+      if (!old) reach.push(`New tool: ${t.name} (${t.effect})`);
+      else if (old.effect !== t.effect) reach.push(`${t.name}: ${old.effect} → ${t.effect}`);
+    }
+  }
+  return {
+    packageId: pkg.id,
+    hash,
+    hosts: v.manifest.hosts,
+    credentials: v.manifest.credentials.map((c) => c.name),
+    rateLimit: `${v.manifest.rateLimit.requests} requests per ${v.manifest.rateLimit.perSeconds}s`,
+    tools: v.manifest.tools.map((t) => ({ name: t.name, effect: t.effect, untrusted: t.untrusted, movesMoney: t.movesMoney })),
+    reachChanges: reach,
+  };
+};
+
+/** Activation binds to exactly the hash shown (§3.2). User only, every time. */
+export const activate = async (packageId: string, hash: string) => {
+  const pkg = await getPackageRow(packageId);
+  if (!pkg) throw new Error("Connector not found");
+  if (pkg.draftHash !== hash && pkg.activeHash !== hash) throw new Error("This version changed since you saw it. Review it again.");
+  if (!(await getVersion(pkg.id, hash))) throw new Error("Version not found");
+  const [row] = await db()
+    .update(schema.connectorPackages)
+    .set({ activeHash: hash, draftHash: null, status: "active", updatedAt: new Date() })
+    .where(eq(schema.connectorPackages.id, pkg.id))
+    .returning();
+  await appendLedger({ kind: "activation", summary: `Activated connector ${pkg.name}`, actor: "user", ref: { type: "connector", id: pkg.id }, data: { hash } });
+  return row!;
+};
+
+// ---------- Running a tool ----------
+
+const memLimiter = new Map<string, number[]>();
+const rateLimiter = {
+  take: async (key: string, requests: number, perSeconds: number) => {
+    for (;;) {
+      const now = Date.now();
+      const times = (memLimiter.get(key) ?? []).filter((t) => t > now - perSeconds * 1000);
+      if (times.length < requests) {
+        times.push(now);
+        memLimiter.set(key, times);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, Math.max(50, times[0]! + perSeconds * 1000 - now)));
+    }
+  },
+};
+
+const recorder = (packageId: string, mode: "record" | "replay" | "off") => ({
+  mode,
+  get: async (key: string) => {
+    const [r] = await db().select().from(schema.connectorRecordings).where(eq(schema.connectorRecordings.key, `${packageId}:${key}`));
+    return (r?.response as BridgeResponse | undefined) ?? null;
+  },
+  put: async (key: string, res: BridgeResponse) => {
+    await db()
+      .insert(schema.connectorRecordings)
+      .values({ key: `${packageId}:${key}`, packageId, response: res })
+      .onConflictDoNothing();
+  },
+});
+
+/** Runs one connector tool. Credentials attach host-side; output is redacted. */
+export const runConnectorTool = async (opts: {
+  packageId: string;
+  hash: string;
+  tool: string;
+  input: unknown;
+  account?: string;
+  mode: "call" | "test";
+  sandbox?: SandboxStepContext;
+}): Promise<ConnectorRunResult & { replayed: boolean }> => {
+  const pkg = await getPackageRow(opts.packageId);
+  const v = pkg ? await getVersion(pkg.id, opts.hash) : null;
+  if (!pkg || !v) throw new Error("Connector version not found");
+  const driver = getDriver();
+  let replayed = false;
+  const rec = recorder(pkg.id, opts.mode === "test" ? "record" : "off");
+  const bridge: HttpBridge = rt.createHttpBridge
+    ? rt.createHttpBridge({
+        manifest: v.manifest,
+        getSecret: (name, account) => readSecret(account && account !== "default" ? `${name}__${account.toUpperCase()}` : name),
+        rateLimiter,
+        recorder: {
+          ...rec,
+          get: async (k) => {
+            const r = await rec.get(k);
+            if (r) replayed = true;
+            return r;
+          },
+        },
+      })
+    : async () => ({ status: 503, headers: {}, body: "connectors runtime not installed", truncated: false });
+  const result = await driver.run(
+    { manifest: v.manifest, files: v.files, tool: opts.tool, input: opts.input, storage: pkg.storage },
+    bridge,
+    opts.sandbox,
+  );
+  const secrets = await allSecretValues();
+  const clean = (x: unknown) => JSON.parse(redact(JSON.stringify(x ?? null), secrets));
+  await db()
+    .update(schema.connectorPackages)
+    .set({ lastDriver: result.driver, storage: result.storage ?? pkg.storage, updatedAt: new Date() })
+    .where(eq(schema.connectorPackages.id, pkg.id));
+  return { ...result, output: clean(result.output), error: result.error ? redact(result.error, secrets) : null, logs: result.logs.map((l) => redact(l, secrets)), replayed };
+};
+
+/** Seeds the marketing connectors from @innbot/connectors as drafts (each needs its own activation). */
+export const seedConnectors = async () => {
+  for (const p of rt.seedPackages?.() ?? []) {
+    const m = ConnectorManifest.safeParse(p.manifest);
+    if (!m.success) continue;
+    if (await getPackageRow(m.data.name)) continue;
+    await saveDraft("new", p.manifest, p.files, null);
+  }
+};

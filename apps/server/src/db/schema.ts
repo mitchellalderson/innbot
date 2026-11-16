@@ -1,0 +1,468 @@
+// Drizzle schema for every domain object in @innbot/shared/domain.ts.
+// Ids are text (prefixed ULIDs, so they sort by creation). Structured fields are jsonb.
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  real,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+import type {
+  AgentConfig,
+  Autonomy,
+  ChildRun,
+  ConnectorManifest,
+  MessageEventData,
+  PostAttachment,
+  Settings,
+  Trigger,
+} from "@innbot/shared";
+import type { z } from "zod";
+
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+const createdAt = () => ts("created_at").notNull().defaultNow();
+
+// ---------- Agents ----------
+
+export const agents = pgTable("agents", {
+  id: text("id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description"),
+  avatar: jsonb("avatar").$type<{ seed: string; color: string }>().notNull(),
+  isDefault: boolean("is_default").notNull().default(false),
+  starter: text("starter"),
+  archived: boolean("archived").notNull().default(false),
+  deleted: boolean("deleted").notNull().default(false),
+  configVersion: integer("config_version").notNull().default(1),
+  dmChannelId: text("dm_channel_id").notNull(),
+  /** Messages the agent has seen while its role was still being inferred (max 3). */
+  roleMessages: integer("role_messages").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Immutable: one row per config version. Runs freeze the version they started with. */
+export const agentConfigVersions = pgTable(
+  "agent_config_versions",
+  {
+    agentId: text("agent_id").notNull(),
+    version: integer("version").notNull(),
+    config: jsonb("config").$type<AgentConfig>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("acv_agent_version").on(t.agentId, t.version)],
+);
+
+// ---------- Channels ----------
+
+export const channels = pgTable("channels", {
+  id: text("id").primaryKey(),
+  kind: text("kind").$type<"home" | "dm" | "topic">().notNull(),
+  slug: text("slug"),
+  title: text("title").notNull(),
+  instructions: text("instructions"),
+  agentId: text("agent_id"),
+  leadAgentId: text("lead_agent_id"),
+  agentWakes: boolean("agent_wakes").notNull().default(false),
+  letAgentsDecide: boolean("let_agents_decide").notNull().default(false),
+  workingFolder: text("working_folder"),
+  archived: boolean("archived").notNull().default(false),
+  lastReadPostId: text("last_read_post_id"),
+  createdAt: createdAt(),
+});
+
+export const channelMembers = pgTable(
+  "channel_members",
+  {
+    channelId: text("channel_id").notNull(),
+    agentId: text("agent_id").notNull(),
+    joinedAt: createdAt(),
+  },
+  (t) => [uniqueIndex("cm_channel_agent").on(t.channelId, t.agentId)],
+);
+
+export const channelSuggestions = pgTable("channel_suggestions", {
+  id: text("id").primaryKey(),
+  fromChannelId: text("from_channel_id").notNull(),
+  agentId: text("agent_id").notNull(),
+  conversationId: text("conversation_id"),
+  slug: text("slug").notNull(),
+  title: text("title").notNull(),
+  reason: text("reason").notNull(),
+  routineIds: jsonb("routine_ids").$type<string[]>().notNull().default([]),
+  status: text("status").$type<"pending" | "accepted" | "declined">().notNull().default("pending"),
+  createdAt: createdAt(),
+});
+
+// ---------- Conversations, sessions, posts ----------
+
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: text("id").primaryKey(),
+    channelId: text("channel_id").notNull(),
+    agentId: text("agent_id").notNull(),
+    kind: text("kind").$type<"channel" | "routine" | "subagent" | "delegate" | "gateway">().notNull(),
+    parentRunId: text("parent_run_id"),
+    /** For delegate/sub-agent conversations: the narrowed reach a later message must keep (§1 rule 5). */
+    parent: jsonb("parent").$type<MessageEventData["parent"]>(),
+    label: text("label"),
+    currentSessionId: text("current_session_id"),
+    busy: boolean("busy").notNull().default(false),
+    activeRunId: text("active_run_id"),
+    /** Catch-up digest cursor: the newest post this agent has seen in the channel. */
+    lastSeenPostId: text("last_seen_post_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("conv_channel_agent").on(t.channelId, t.agentId, t.kind)],
+);
+
+export const sessions = pgTable("sessions", {
+  id: text("id").primaryKey(),
+  conversationId: text("conversation_id").notNull(),
+  reason: text("reason").$type<"start" | "idle" | "new_day" | "new_topic">().notNull(),
+  summary: text("summary"),
+  createdAt: createdAt(),
+});
+
+export const posts = pgTable(
+  "posts",
+  {
+    id: text("id").primaryKey(),
+    channelId: text("channel_id").notNull(),
+    conversationId: text("conversation_id"),
+    sessionId: text("session_id"),
+    kind: text("kind").notNull(),
+    authorAgentId: text("author_agent_id"),
+    authorLabel: text("author_label"),
+    text: text("text").notNull(),
+    mentions: jsonb("mentions").$type<string[]>().notNull().default([]),
+    quotePostId: text("quote_post_id"),
+    runId: text("run_id"),
+    tainted: boolean("tainted").notNull().default(false),
+    needsYou: boolean("needs_you").notNull().default(false),
+    urgent: boolean("urgent").notNull().default(false),
+    attachments: jsonb("attachments").$type<PostAttachment[]>().notNull().default([]),
+    reasoningMs: integer("reasoning_ms"),
+    clientId: text("client_id"),
+    /** Agent-to-agent hop count of the post (user = 0). */
+    hops: integer("hops").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index("posts_channel").on(t.channelId, t.id), uniqueIndex("posts_client").on(t.channelId, t.clientId)],
+);
+
+// ---------- Runs and work ----------
+
+export type RunUsage = { inputTokens: number; outputTokens: number; cacheRead: number; usd: number };
+
+export const runs = pgTable(
+  "runs",
+  {
+    id: text("id").primaryKey(),
+    conversationId: text("conversation_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    agentId: text("agent_id").notNull(),
+    configVersion: integer("config_version").notNull(),
+    parentRunId: text("parent_run_id"),
+    routineId: text("routine_id"),
+    inngestRunId: text("inngest_run_id"),
+    status: text("status").notNull().default("queued"),
+    phase: text("phase").notNull().default("idle"),
+    phaseDetail: text("phase_detail"),
+    autonomy: text("autonomy").$type<Autonomy>().notNull(),
+    tainted: boolean("tainted").notNull().default(false),
+    depth: integer("depth").notNull().default(0),
+    /** Who started it: user, agent wake, routine, wait, delegate, subagent. */
+    origin: text("origin").notNull().default("user"),
+    /** For agent wakes: the agent whose post woke it. */
+    wokenByAgentId: text("woken_by_agent_id"),
+    postsCount: integer("posts_count").notNull().default(0),
+    startedAt: ts("started_at").notNull().defaultNow(),
+    endedAt: ts("ended_at"),
+    error: text("error"),
+    usage: jsonb("usage").$type<RunUsage>().notNull().default({ inputTokens: 0, outputTokens: 0, cacheRead: 0, usd: 0 }),
+    modelsUsed: jsonb("models_used").$type<{ model: string; turn: number; reason: string | null }[]>().notNull().default([]),
+  },
+  (t) => [index("runs_conv").on(t.conversationId), index("runs_status").on(t.status)],
+);
+
+export const toolCalls = pgTable(
+  "tool_calls",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id").notNull(),
+    workCardId: text("work_card_id").notNull(),
+    turn: integer("turn").notNull(),
+    name: text("name").notNull(),
+    summary: text("summary").notNull(),
+    effect: text("effect").$type<"read" | "write" | "destructive">().notNull(),
+    input: jsonb("input"),
+    output: text("output"),
+    status: text("status").notNull(),
+    untrusted: boolean("untrusted").notNull().default(false),
+    startedAt: ts("started_at").notNull().defaultNow(),
+    endedAt: ts("ended_at"),
+  },
+  (t) => [index("tc_run").on(t.runId)],
+);
+
+export const workCards = pgTable("work_cards", {
+  id: text("id").primaryKey(),
+  runId: text("run_id").notNull(),
+  channelId: text("channel_id").notNull(),
+  afterPostId: text("after_post_id"),
+  startedAt: ts("started_at").notNull().defaultNow(),
+  endedAt: ts("ended_at"),
+});
+
+export const subagentBatches = pgTable("subagent_batches", {
+  id: text("id").primaryKey(),
+  parentRunId: text("parent_run_id").notNull(),
+  channelId: text("channel_id").notNull(),
+  kind: text("kind").$type<"subagent" | "delegate">().notNull(),
+  children: jsonb("children").$type<z.infer<typeof ChildRun>[]>().notNull().default([]),
+  createdAt: createdAt(),
+});
+
+// ---------- Approvals, grants, outbox, secrets ----------
+
+export const approvals = pgTable("approvals", {
+  id: text("id").primaryKey(),
+  runId: text("run_id").notNull(),
+  conversationId: text("conversation_id").notNull(),
+  channelId: text("channel_id").notNull(),
+  askingAgentId: text("asking_agent_id").notNull(),
+  askingLabel: text("asking_label").notNull(),
+  tool: text("tool").notNull(),
+  effect: text("effect").$type<"read" | "write" | "destructive">().notNull(),
+  summary: text("summary").notNull(),
+  reason: text("reason").notNull(),
+  input: jsonb("input"),
+  account: text("account"),
+  host: text("host"),
+  allowedScopes: jsonb("allowed_scopes").$type<("once" | "run" | "conversation" | "always")[]>().notNull(),
+  taintNote: text("taint_note"),
+  status: text("status").$type<"pending" | "approved" | "denied" | "queued" | "expired">().notNull().default("pending"),
+  answeredScope: text("answered_scope").$type<"once" | "run" | "conversation" | "always">(),
+  homePointerPostId: text("home_pointer_post_id"),
+  postId: text("post_id"),
+  createdAt: createdAt(),
+});
+
+export const grants = pgTable("grants", {
+  id: text("id").primaryKey(),
+  scope: text("scope").$type<"run" | "conversation" | "always">().notNull(),
+  /** run id or conversation id; null for "always". */
+  scopeRef: text("scope_ref"),
+  agentId: text("agent_id").notNull(),
+  tool: text("tool").notNull(),
+  account: text("account"),
+  host: text("host"),
+  inputHash: text("input_hash").notNull(),
+  revoked: boolean("revoked").notNull().default(false),
+  createdAt: createdAt(),
+});
+
+export const outbox = pgTable("outbox", {
+  id: text("id").primaryKey(),
+  approvalId: text("approval_id").notNull(),
+  runId: text("run_id").notNull(),
+  agentId: text("agent_id").notNull(),
+  conversationId: text("conversation_id").notNull(),
+  channelId: text("channel_id").notNull(),
+  tool: text("tool").notNull(),
+  summary: text("summary").notNull(),
+  input: jsonb("input"),
+  status: text("status").notNull().default("queued"),
+  note: text("note"),
+  result: text("result"),
+  expiresAt: ts("expires_at").notNull(),
+  createdAt: createdAt(),
+});
+
+export const secretRequests = pgTable("secret_requests", {
+  id: text("id").primaryKey(),
+  runId: text("run_id").notNull(),
+  channelId: text("channel_id").notNull(),
+  agentId: text("agent_id").notNull(),
+  name: text("name").notNull(),
+  reason: text("reason").notNull(),
+  status: text("status").$type<"pending" | "set" | "skipped" | "timed_out">().notNull().default("pending"),
+  createdAt: createdAt(),
+});
+
+/** Encrypted with SECRETS_KEY (AES-256-GCM). Never returned by the API. */
+export const secrets = pgTable("secrets", {
+  name: text("name").primaryKey(),
+  ciphertext: text("ciphertext").notNull(),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+// ---------- Routines and waits ----------
+
+export const routines = pgTable("routines", {
+  id: text("id").primaryKey(),
+  agentId: text("agent_id").notNull(),
+  createdByAgentId: text("created_by_agent_id"),
+  name: text("name").notNull(),
+  prompt: text("prompt").notNull(),
+  trigger: jsonb("trigger").$type<Trigger>().notNull(),
+  postToChannelId: text("post_to_channel_id").notNull(),
+  alsoSendTo: jsonb("also_send_to").$type<string[]>().notNull().default([]),
+  initiative: text("initiative").$type<"silent" | "digest" | "notify" | "interrupt">().notNull().default("digest"),
+  quietHours: jsonb("quiet_hours").$type<{ start: string; end: string } | null>(),
+  urgent: boolean("urgent").notNull().default(false),
+  gate: text("gate"),
+  caps: jsonb("caps")
+    .$type<{ runsPerDay: number | null; usdPerDay: number | null; tokensPerRun: number | null }>()
+    .notNull(),
+  autonomy: text("autonomy").$type<Autonomy>(),
+  paused: boolean("paused").notNull().default(false),
+  pausedReason: text("paused_reason"),
+  resumesAt: ts("resumes_at"),
+  conversationId: text("conversation_id").notNull(),
+  nextRunAt: ts("next_run_at"),
+  /** The last slot the scheduler fired (ISO minute). */
+  lastSlot: text("last_slot"),
+  lastRun: jsonb("last_run").$type<{ at: string; status: "ok" | "quiet" | "failed"; postId: string | null } | null>(),
+  lastReport: text("last_report"),
+  lastReportTainted: boolean("last_report_tainted").notNull().default(false),
+  webhookSecretHash: text("webhook_secret_hash"),
+  /** Gate (§4.2): hash of the gate page last time, so an unchanged page skips the run at no cost. */
+  gateState: text("gate_state"),
+  deleted: boolean("deleted").notNull().default(false),
+  createdAt: createdAt(),
+});
+
+/** Deliveries held by quiet hours or batched for a digest. */
+export const deliveries = pgTable("deliveries", {
+  id: text("id").primaryKey(),
+  routineId: text("routine_id").notNull(),
+  postId: text("post_id").notNull(),
+  kind: text("kind").$type<"quiet" | "digest">().notNull(),
+  releaseAt: ts("release_at").notNull(),
+  released: boolean("released").notNull().default(false),
+  createdAt: createdAt(),
+});
+
+export const waits = pgTable("waits", {
+  id: text("id").primaryKey(),
+  agentId: text("agent_id").notNull(),
+  conversationId: text("conversation_id").notNull(),
+  channelId: text("channel_id").notNull(),
+  description: text("description").notNull(),
+  kind: text("kind").$type<"tool" | "url" | "delay">().notNull(),
+  spec: jsonb("spec").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  status: text("status").$type<"waiting" | "fired" | "expired" | "cancelled">().notNull().default("waiting"),
+  createdAt: createdAt(),
+});
+
+// ---------- Connectors ----------
+
+export const connectorPackages = pgTable("connector_packages", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  status: text("status").$type<"draft" | "active" | "needs_reapproval" | "removed">().notNull().default("draft"),
+  activeHash: text("active_hash"),
+  draftHash: text("draft_hash"),
+  lastDriver: text("last_driver").$type<"inngest-sandbox" | "wasm">(),
+  storage: jsonb("storage").$type<Record<string, unknown>>().notNull().default({}),
+  accounts: jsonb("accounts").$type<{ id: string; label: string; isDefault: boolean }[]>().notNull().default([]),
+  createdByAgentId: text("created_by_agent_id"),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Content-addressed: one row per hash. */
+export const connectorVersions = pgTable(
+  "connector_versions",
+  {
+    packageId: text("package_id").notNull(),
+    hash: text("hash").notNull(),
+    manifest: jsonb("manifest").$type<ConnectorManifest>().notNull(),
+    files: jsonb("files").$type<Record<string, string>>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("cv_pkg_hash").on(t.packageId, t.hash)],
+);
+
+export const connectorRecordings = pgTable("connector_recordings", {
+  key: text("key").primaryKey(),
+  packageId: text("package_id").notNull(),
+  response: jsonb("response").notNull(),
+  createdAt: createdAt(),
+});
+
+// ---------- Memory, ledger, settings, providers ----------
+
+export const memories = pgTable("memories", {
+  id: text("id").primaryKey(),
+  scope: text("scope").$type<"user_profile" | "agent_profile" | "agent_private" | "shared">().notNull(),
+  agentId: text("agent_id"),
+  text: text("text").notNull(),
+  unverified: boolean("unverified").notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Append-only. Each row's hash = sha256(prevHash + canonical(entry)). */
+export const ledger = pgTable("ledger", {
+  seq: integer("seq").primaryKey(),
+  id: text("id").notNull().unique(),
+  kind: text("kind").notNull(),
+  summary: text("summary").notNull(),
+  actor: text("actor").notNull(),
+  ref: jsonb("ref").$type<{ type: string; id: string } | null>(),
+  data: jsonb("data"),
+  prevHash: text("prev_hash").notNull(),
+  hash: text("hash").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export const settings = pgTable("settings", {
+  id: integer("id").primaryKey(),
+  value: jsonb("value").$type<Settings>().notNull(),
+});
+
+export const providers = pgTable("providers", {
+  id: text("id").primaryKey(),
+  kind: text("kind").$type<"anthropic" | "openai" | "openai_compatible">().notNull(),
+  label: text("label").notNull(),
+  baseUrl: text("base_url"),
+  /** Name of the secret that holds the key. */
+  secretName: text("secret_name"),
+  models: jsonb("models").$type<{ id: string; label: string; contextWindow: number | null }[]>().notNull().default([]),
+  createdAt: createdAt(),
+});
+
+/** Daily spend per routine/agent, for caps and usage. */
+export const spend = pgTable(
+  "spend",
+  {
+    day: text("day").notNull(),
+    key: text("key").notNull(), // "total" | "agent:<id>" | "routine:<id>"
+    usd: real("usd").notNull().default(0),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cacheRead: integer("cache_read").notNull().default(0),
+    runs: integer("runs").notNull().default(0),
+  },
+  (t) => [uniqueIndex("spend_day_key").on(t.day, t.key)],
+);
+
+/** Agent-started runs, for the 6-per-hour wake limit. */
+export const wakeLog = pgTable("wake_log", {
+  id: text("id").primaryKey(),
+  channelId: text("channel_id").notNull(),
+  agentId: text("agent_id").notNull(),
+  postId: text("post_id").notNull(),
+  createdAt: createdAt(),
+});
