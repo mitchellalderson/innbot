@@ -1,6 +1,8 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "web-mock", "runtimeExecutable": "pnpm", "runtimeArgs": ["--filter", "./apps/web", "dev:mock"], "port": 5173 }
+    { "name": "server", "runtimeExecutable": "pnpm", "runtimeArgs": ["--filter", "./apps/server", "dev"], "port": 3001 },
+    { "name": "inngest", "runtimeExecutable": "npx", "runtimeArgs": ["inngest-cli@latest", "dev", "-u", "http://localhost:3001/api/inngest", "--no-discovery"], "port": 8288 },
+    { "name": "web", "runtimeExecutable": "pnpm", "runtimeArgs": ["--filter", "./apps/web", "dev", "--port", "5174", "--strictPort"], "port": 5174 }
   ]
 }
