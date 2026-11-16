@@ -93,8 +93,9 @@ export class MockServer {
     if (wc) return wc.channelId;
     const p = this.db.posts.find((x) => x.runId === r.id);
     if (p) return p.channelId;
-    const m = /^conv_(ch_[a-z0-9_]+?)_ag_/.exec(r.conversationId);
-    if (m?.[1]) return m[1];
+    const cid = r.conversationId;
+    const cut = cid.lastIndexOf("_ag_");
+    if (cid.startsWith("conv_ch_") && cut > 5) return cid.slice(5, cut);
     return this.agent(r.agentId).dmChannelId;
   }
 
@@ -834,6 +835,7 @@ export class MockServer {
     const lead = this.agent(r.agentId);
     const channelId = c.id;
     this.startRun(r, channelId);
+    await sleep(40);
     this.addPost({ channelId, kind: "system", text: `Sent to @${lead.slug}` });
     this.phase(r, "thinking", null);
     await this.tick(r, 1200);

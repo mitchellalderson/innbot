@@ -13,12 +13,15 @@ export function Composer({
   activeRunIds,
   draft,
   onDraftTaken,
+  workingNames,
 }: {
   channel: Channel;
   working: boolean;
   activeRunIds: string[];
   draft?: string | null;
   onDraftTaken?: () => void;
+  /** Names of the agents currently working here, for the queued-message hint. */
+  workingNames?: string[];
 }) {
   const agents = useApp((s) => s.agents);
   const order = useApp((s) => s.agentOrder);
@@ -104,7 +107,7 @@ export function Composer({
   const hint = offline
     ? "Reconnecting…"
     : working
-      ? `${ownerName} will read this at its next step. Stop ends the run.`
+      ? `${workingNames?.length ? workingNames.join(" and ") : ownerName} will read this at ${workingNames && workingNames.length > 1 ? "their" : "its"} next step. Stop ends the run.`
       : null;
 
   return (

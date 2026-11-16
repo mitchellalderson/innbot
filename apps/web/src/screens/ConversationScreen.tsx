@@ -5,7 +5,7 @@ import { dropPending, loadOlder, loadTasks, loadTimeline, sendMessage, useApp, t
 import { api } from "../lib/api";
 import { dur, since } from "../lib/format";
 import { useNow } from "../lib/useNow";
-import { openChannel } from "../store/ui";
+import { openChannel, useUI } from "../store/ui";
 import { ChannelHeader } from "../components/ChannelHeader";
 import { Composer } from "../components/Composer";
 import { OutboxStrip } from "../components/Outbox";
@@ -195,7 +195,7 @@ function ElsewhereStrip({ homeId }: { homeId: string }) {
   const items = (tasks ?? []).filter((x) => x.group === "needs_you" && x.channelId && x.channelId !== homeId);
   if (!items.length) return null;
   return (
-    <div className="flex flex-col gap-2">
+    <div className="mb-2 flex flex-col gap-2">
       <p className="text-xs text-subtle">Waiting for you elsewhere</p>
       {items.map((it) => {
         const ch = channels[it.channelId!];
@@ -249,10 +249,11 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
   const allPending = useApp((s) => s.pending);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const wide = typeof window !== "undefined" && window.innerWidth >= 1180;
+  const wide = document.documentElement.clientWidth >= 1180;
 
   useEffect(() => {
     useApp.setState({ viewingChannelId: channelId });
+    useUI.setState({ panel: { kind: "info" }, infoOverlay: false });
     setError(null);
     loadTimeline(channelId).catch(() => setError("Couldn't load this conversation."));
     void api.markRead({ params: { id: channelId } }).catch(() => undefined);
@@ -275,9 +276,10 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
     const base = buildItems(t, topic);
     for (const p of pending) base.push({ k: "pending", p });
     for (const s of streams) {
-      if (!s.text && !s.reasoning) continue;
       const run = t.activeRuns.find((r) => r.id === s.runId);
       const ph = Object.values(allPhases).find((p) => p.runId === s.runId);
+      // Reasoning alone shows only while the run is thinking; reply text always shows.
+      if (!s.text && !(s.reasoning && ph?.phase === "thinking")) continue;
       base.push({ k: "stream", s, agentId: run?.agentId ?? ph?.agentId ?? channel?.agentId ?? null });
     }
     return base;
@@ -359,7 +361,11 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
               case "card":
                 return (
                   <div key={it.card.id}>
-                    <WorkCard card={it.card} running={t.activeRuns.some((r) => r.id === it.card.runId)} />
+                    <WorkCard
+                      card={it.card}
+                      running={t.activeRuns.some((r) => r.id === it.card.runId)}
+                      waiting={t.activeRuns.some((r) => r.id === it.card.runId && r.status === "waiting_approval")}
+                    />
                   </div>
                 );
               case "repeat":
@@ -400,9 +406,18 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
         </StreamScroller>
       )}
       <div className="mx-auto w-full max-w-[calc(var(--transcript-max)+48px)] shrink-0 px-6 pb-4">
-        {channel.kind === "home" && boot && <ElsewhereStrip homeId={boot.homeChannelId} />}
-        {t && <OutboxStrip items={t.outbox} waits={t.waits} channelId={channelId} />}
-        <Composer channel={channel} working={working} activeRunIds={activeRunIds} draft={draft} onDraftTaken={() => setDraft(null)} />
+        <div className="max-h-[38vh] overflow-y-auto">
+          {channel.kind === "home" && boot && <ElsewhereStrip homeId={boot.homeChannelId} />}
+          {t && <OutboxStrip items={t.outbox} waits={t.waits} channelId={channelId} />}
+        </div>
+        <Composer
+          channel={channel}
+          working={working}
+          activeRunIds={activeRunIds}
+          workingNames={[...new Set((t?.activeRuns ?? []).filter((r) => r.parentRunId == null).map((r) => agents[r.agentId]?.name).filter((x): x is string => !!x))]}
+          draft={draft}
+          onDraftTaken={() => setDraft(null)}
+        />
       </div>
     </div>
   );

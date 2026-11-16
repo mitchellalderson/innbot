@@ -37,22 +37,23 @@ export function parseBlocks(src: string): Block[] {
       out.push({ t: "ol", items });
       continue;
     }
-    const para: string[] = [];
+    const para: string[] = [lines[i++]!];
     while (i < lines.length && !/^\s*$/.test(lines[i]!) && !/^```/.test(lines[i]!) && !/^\s*([-*]|\d+[.)])\s+/.test(lines[i]!) && !/^#{1,6}\s/.test(lines[i]!)) para.push(lines[i++]!);
     out.push({ t: "p", text: para.join("\n") });
   }
   return out;
 }
 
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(@[a-z][a-z0-9-]*)/g;
+const INLINE_SRC = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(@[a-z][a-z0-9-]*)/g;
 
 export function inline(text: string, key = ""): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
   let n = 0;
-  INLINE.lastIndex = 0;
-  while ((m = INLINE.exec(text))) {
+  // A fresh regex per call: inline() recurses for **bold**, and a shared /g regex would reset lastIndex.
+  const re = new RegExp(INLINE_SRC.source, "g");
+  while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
     const k = `${key}-${n++}`;
     const s = m[0];

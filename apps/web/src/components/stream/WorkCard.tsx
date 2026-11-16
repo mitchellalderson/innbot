@@ -17,11 +17,12 @@ export function tally(calls: ToolCall[]) {
     .join(" · ");
 }
 
-export function WorkCard({ card, running }: { card: WorkCardT; running: boolean }) {
-  const live = running && !card.endedAt;
+export function WorkCard({ card, running, waiting }: { card: WorkCardT; running: boolean; waiting?: boolean }) {
+  const live = running && !waiting && !card.endedAt;
+  const paused = !!waiting && !card.endedAt;
   const now = useNow(live);
   const { keep } = useStream();
-  const finishedLong = !live && card.calls.length > FOLD_AT;
+  const finishedLong = !live && !paused && card.calls.length > FOLD_AT;
   const [folded, setFolded] = useState(finishedLong);
   const [collapsed, setCollapsed] = useState(false);
   const start = Math.min(...card.calls.map((c) => new Date(c.startedAt).getTime()), new Date(card.startedAt).getTime());
@@ -44,8 +45,8 @@ export function WorkCard({ card, running }: { card: WorkCardT; running: boolean 
         }}
         className="flex h-row w-full items-center gap-2 px-3 text-left text-sm text-muted hover:bg-surface-1"
       >
-        {live ? <Dot status="working" /> : <Wrench size={14} strokeWidth={1.75} />}
-        <span>{live ? `Working · ${took}` : `Worked for ${took}`}</span>
+        {live ? <Dot status="working" /> : paused ? <Dot status="needs_you" /> : <Wrench size={14} strokeWidth={1.75} />}
+        <span className={paused ? "text-waiting-text" : undefined}>{live ? `Working · ${took}` : paused ? "Waiting for your approval" : `Worked for ${took}`}</span>
         <span className="text-subtle">· {card.calls.length} {card.calls.length === 1 ? "step" : "steps"}</span>
         <ChevronRight size={14} strokeWidth={1.75} className={cx("ml-auto transition-transform duration-base", !collapsed && "rotate-90")} />
       </button>

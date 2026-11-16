@@ -1,3 +1,4 @@
+import { whenWords } from "../lib/cron";
 import { useEffect, useMemo, useState } from "react";
 import type { Autonomy, ConnectorPackage, Initiative, Routine, Trigger } from "@innbot/shared";
 import { api } from "../lib/api";
@@ -295,7 +296,7 @@ function EditorSheet({ routineId, agentId, channelId }: { routineId: string | nu
               {kind === "webhook" && <p className="text-sm text-muted">The address and secret are shown once after saving.</p>}
               {(preview || previewError) && (
                 <p className={cx("text-sm", previewError ? "text-danger-text" : "text-muted")}>
-                  {previewError ?? `${preview?.text}${preview?.first ? ` · Next: ${new Date(preview.first).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}`}
+                  {previewError ?? `${preview?.text}${preview?.first ? ` · Next: ${nextWords(preview.first)}` : ""}`}
                 </p>
               )}
             </div>
@@ -394,4 +395,11 @@ function CopyField({ label, value }: { label: string; value: string }) {
       </div>
     </div>
   );
+}
+
+/** SchedulePreview.next may be ISO dates or already-worded strings; accept both. */
+function nextWords(v: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(v)) return v;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? v : whenWords(d);
 }

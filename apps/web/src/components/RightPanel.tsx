@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronRight, Copy, Folder, Pencil, Plus, Star, X } from "lucide-react";
 import type { Channel, Memory } from "@innbot/shared";
 import { api, callGap, type RouteRes } from "../lib/api";
+import { useShallow } from "zustand/react/shallow";
 import { loadRoutines, useApp } from "../store/app";
 import { openChannel, openPanel, useUI } from "../store/ui";
 import type { ConversationView, RunListItem } from "../contract-gaps";
@@ -80,7 +81,7 @@ function InfoPanel({ channelId, onClose }: { channelId: string; onClose: () => v
 
 function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void }) {
   const a = useApp((s) => s.agents[agentId]);
-  const routines = useApp((s) => Object.values(s.routines).filter((r) => r.agentId === agentId));
+  const routines = useApp(useShallow((s) => Object.values(s.routines).filter((r) => r.agentId === agentId)));
   const [runs, setRuns] = useState<RunListItem[] | null>(null);
   const [runsHidden, setRunsHidden] = useState(false);
   const [recent, setRecent] = useState<RouteRes<"agentRecentWork"> | null>(null);
@@ -217,7 +218,7 @@ function runDot(s: string) {
 
 function ChannelPanel({ channel, onClose }: { channel: Channel; onClose: () => void }) {
   const agents = useApp((s) => s.agents);
-  const routines = useApp((s) => Object.values(s.routines).filter((r) => r.postToChannelId === channel.id));
+  const routines = useApp(useShallow((s) => Object.values(s.routines).filter((r) => r.postToChannelId === channel.id)));
   useEffect(() => {
     void loadRoutines({ channelId: channel.id }).catch(() => undefined);
   }, [channel.id]);
@@ -287,7 +288,7 @@ function RunInspector({ runId, onClose }: { runId: string; onClose: () => void }
   const [copied, setCopied] = useState(false);
   const agent = useApp((s) => (d ? s.agents[d.run.agentId] : undefined));
   // Live calls for an active run come from the stream cache.
-  const liveCalls = useApp((s) => Object.values(s.timelines).flatMap((t) => t.workCards.filter((w) => w.runId === runId).flatMap((w) => w.calls)));
+  const liveCalls = useApp(useShallow((s) => Object.values(s.timelines).flatMap((t) => t.workCards.filter((w) => w.runId === runId).flatMap((w) => w.calls))));
   useEffect(() => {
     setD(null);
     api.getRun({ params: { id: runId } }).then(setD).catch(() => setErr(true));

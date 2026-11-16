@@ -21,9 +21,14 @@ import { Button, IconButton, Spinner } from "./components/ui";
 function useWidth() {
   const [w, setW] = useState(window.innerWidth);
   useEffect(() => {
-    const on = () => setW(window.innerWidth);
+    const on = () => setW(document.documentElement.clientWidth || window.innerWidth);
     window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
+    const ro = new ResizeObserver(on);
+    ro.observe(document.documentElement);
+    return () => {
+      window.removeEventListener("resize", on);
+      ro.disconnect();
+    };
   }, []);
   return w;
 }

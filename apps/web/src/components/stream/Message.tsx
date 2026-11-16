@@ -149,6 +149,16 @@ export function AgentMessage({ post, topic, children }: { post: Post; topic?: bo
   );
 }
 
+/** Close markers a half-streamed reply has opened, so it never shows broken formatting. */
+function balance(text: string): string {
+  let t = text;
+  if (((t.match(/```/g) ?? []).length) % 2 === 1) return `${t}\n\`\`\``;
+  const outside = t.replace(/`[^`]*`/g, "");
+  if ((outside.match(/\*\*/g) ?? []).length % 2 === 1) t += "**";
+  if ((t.replace(/```[\s\S]*?```/g, "").match(/`/g) ?? []).length % 2 === 1) t += "`";
+  return t;
+}
+
 export function StreamingMessage({ agentId, text, reasoning, topic }: { agentId: string | null; text: string; reasoning: string; topic?: boolean }) {
   return (
     <div>
@@ -156,7 +166,7 @@ export function StreamingMessage({ agentId, text, reasoning, topic }: { agentId:
       {!topic && reasoning && <ThoughtFor ms={null} runId={null} live={reasoning} />}
       {text && (
         <div data-streaming="true">
-          <Markdown text={text} caret className="text-md text-text" />
+          <Markdown text={balance(text)} caret className="text-md text-text" />
         </div>
       )}
     </div>
