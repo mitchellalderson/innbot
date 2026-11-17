@@ -49,6 +49,11 @@ export const AgentConfig = z.object({
   canHandTo: z.array(Id), // agent ids
   workingFolder: z.string().nullable(),
   codeMode: z.boolean(),
+  /**
+   * Additive. In topic channels, replies when a message is relevant to it without being @mentioned.
+   * Missing means on; off means it replies only when @mentioned.
+   */
+  replyWhenRelevant: z.boolean().optional(),
 });
 export type AgentConfig = z.infer<typeof AgentConfig>;
 
@@ -159,7 +164,13 @@ export const Channel = z.object({
   /** Names and avatars of member agents you can't use yourself (another person's), for display. */
   agentDirectory: z.array(z.object({ id: Id, slug: z.string(), name: z.string(), avatar: z.object({ seed: z.string(), color: z.string() }) })).optional(),
   agentWakes: z.boolean(), // agent-to-agent wakes switch (§2.3), default false
+  /** Mirrors replyMode: true when every relevant agent replies. Kept for older clients. */
   letAgentsDecide: z.boolean(),
+  /**
+   * Additive. Who replies to a message that mentions nobody: the most relevant member ("one", ties
+   * go to the lead) or each relevant member, at most 3 ("every"). Missing means "one".
+   */
+  replyMode: z.enum(["one", "every"]).optional(),
   workingFolder: z.string().nullable(),
   archived: z.boolean(),
   unread: z.boolean(),

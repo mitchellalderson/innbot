@@ -5,13 +5,13 @@ import { db, schema } from "../db/client";
 import { inWs, mine, tenant } from "../db/scope";
 import { eventActor } from "../lib/tenant";
 import { newId } from "../lib/ids";
-import { decideRecipients, type RoutingPost } from "../lib/routing";
+import { decideRecipients, type RelevancePick, type RoutingPost } from "../lib/routing";
 import { send } from "../inngest/client";
 import { defaultAgentRow, dmChannelFor, getAgentRow } from "./agents";
 import { getChannelRow, joinChannel, memberIds, peopleIn, systemNote } from "./channels";
 import { channelConversation, createRun, finishRun, getRunRow, taintRun } from "./runs";
 import { modelReady } from "../inngest/models";
-import { routeWithModel } from "./router";
+import { channelRoster, pickRelevant } from "./router";
 import { isNative } from "./files";
 
 export interface StartWork {
@@ -133,9 +133,17 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
     quotedAgentId = q?.authorAgentId ?? null;
   }
 
-  let routerPick: string[] | null = null;
-  if (from === "user" && ch.kind === "topic" && people <= 1 && ch.letAgentsDecide && post.mentions.length === 0 && !quotedAgentId) {
-    routerPick = await routeWithModel(post.text, members).catch(() => null);
+  // Relevance: one fast-model call per user message that mentions and quotes nobody, in a topic
+  // channel with one person. Agents with "Reply when relevant" off aren't asked about.
+  let picks: RelevancePick[] | null = null;
+  let quietIds: string[] = [];
+  if (from === "user" && ch.kind === "topic" && people <= 1 && post.mentions.length === 0 && !quotedAgentId) {
+    const roster = await channelRoster(members);
+    quietIds = roster.filter((r) => r.quiet).map((r) => r.id);
+    const candidates = roster.filter((r) => !r.quiet);
+    const fallback = ch.leadAgentId ?? home.id;
+    // Only the lead could answer anyway: skip the call.
+    if (!(candidates.length === 1 && candidates[0]!.id === fallback)) picks = await pickRelevant(post.text, candidates);
   }
 
   const decision = decideRecipients(
@@ -146,12 +154,13 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
       defaultAgentId: home.id,
       memberIds: members,
       agentWakes: ch.agentWakes,
-      letAgentsDecide: ch.letAgentsDecide,
+      replyMode: ch.letAgentsDecide ? "every" : "one",
+      quietIds,
       people,
     },
     { from, authorAgentId: post.authorAgentId, mentions: post.mentions, hops: opts.hops ?? 0, quotedAgentId },
     wakesLastHour,
-    routerPick,
+    picks,
   );
 
   // An agent wakes only for someone who may use it (the run acts for them, §3).
@@ -167,9 +176,19 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
     const [a] = await d.select({ slug: schema.agents.slug }).from(schema.agents).where(inWs(schema.agents, eq(schema.agents.id, b.agentId)));
     await systemNote(ch.id, `Didn't wake @${a?.slug ?? "agent"}: ${b.reason}.`);
   }
-  if (decision.routed) {
-    const names = await Promise.all(decision.wake.map(async (w) => `@${(await getAgentRow(w.agentId))?.slug}`));
-    await systemNote(ch.id, `Sent to ${names.join(", ")}`);
+  // Who the relevance call picked, as a quiet line. The lead answering alone needs no note.
+  if (decision.routed && !(decision.wake.length === 1 && decision.wake[0]!.agentId === ch.leadAgentId)) {
+    const parts = await Promise.all(
+      decision.wake.map(async (w) => {
+        const why = decision.reasons[w.agentId];
+        return `@${(await getAgentRow(w.agentId))?.slug}${why ? ` (${why.replace(/\.$/, "")})` : ""}`;
+      }),
+    );
+    await systemNote(ch.id, `Sent to ${parts.join(", ")}`);
+  }
+  // Every member replies only when @mentioned: say so once per message rather than go silent.
+  if (from === "user" && ch.kind === "topic" && people <= 1 && decision.wake.length === 0 && post.mentions.length === 0) {
+    await systemNote(ch.id, "Nobody here replies unless @mentioned.");
   }
 
   const author = post.authorAgentId ? await getAgentRow(post.authorAgentId) : null;

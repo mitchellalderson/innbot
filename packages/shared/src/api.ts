@@ -104,7 +104,10 @@ export const CreateChannelBody = z.object({
 });
 export const UpdateChannelBody = CreateChannelBody.partial().extend({
   agentWakes: z.boolean().optional(),
+  /** Older name for replyMode: true = "every", false = "one". replyMode wins if both are sent. */
   letAgentsDecide: z.boolean().optional(),
+  /** Additive: see Channel.replyMode. */
+  replyMode: z.enum(["one", "every"]).optional(),
   archived: z.boolean().optional(),
   workingFolder: z.string().nullable().optional(),
 });

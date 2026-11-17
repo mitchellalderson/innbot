@@ -226,7 +226,7 @@ function ChannelSettings({ channel, onClose }: { channel: Channel; onClose: () =
   const [instructions, setInstructions] = useState(channel.instructions ?? "");
   const [lead, setLead] = useState(channel.leadAgentId ?? "");
   const [wakes, setWakes] = useState(channel.agentWakes);
-  const [decide, setDecide] = useState(channel.letAgentsDecide);
+  const [mode, setMode] = useState<"one" | "every">(channel.replyMode ?? (channel.letAgentsDecide ? "every" : "one"));
   const [folder, setFolder] = useState(channel.workingFolder ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -238,7 +238,7 @@ function ChannelSettings({ channel, onClose }: { channel: Channel; onClose: () =
     try {
       const c = await api.updateChannel({
         params: { id: channel.id },
-        body: { title, instructions: instructions || null, leadAgentId: lead || undefined, agentWakes: wakes, letAgentsDecide: decide, workingFolder: folder || null, ...extra },
+        body: { title, instructions: instructions || null, leadAgentId: lead || undefined, agentWakes: wakes, replyMode: mode, workingFolder: folder || null, ...extra },
       });
       useApp.setState((s) => ({ channels: { ...s.channels, [c.id]: c } }));
       onClose();
@@ -276,7 +276,17 @@ function ChannelSettings({ channel, onClose }: { channel: Channel; onClose: () =
         <Field label="Instructions" help="Every member reads these before answering here.">
           <textarea className="input min-h-[72px]" value={instructions} onChange={(e) => setInstructions(e.target.value)} />
         </Field>
-        <Field label="Lead" help="Answers when nobody is mentioned.">
+        <Field label="Who replies" help="When nobody is @mentioned, agents reply to messages that fit their role. Tagged agents always reply.">
+          <Select
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: "one", label: "One agent, the most relevant" },
+              { value: "every", label: "Every relevant agent, up to 3" },
+            ]}
+          />
+        </Field>
+        <Field label="Lead" help="Replies when no one else fits, and wins ties.">
           <Select
             value={lead}
             onChange={setLead}
@@ -294,7 +304,6 @@ function ChannelSettings({ channel, onClose }: { channel: Channel; onClose: () =
           }
           noteWarn={wakes}
         />
-        <Toggle checked={decide} onChange={setDecide} label="Let agents decide who answers" note="The lead can pass a message to a better-placed member." />
         <Field label="Working folder" help="Where file tools start for this channel.">
           <input className="input font-mono text-sm" placeholder="~/projects/launch" value={folder} onChange={(e) => setFolder(e.target.value)} />
         </Field>

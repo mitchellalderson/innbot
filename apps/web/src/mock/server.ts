@@ -227,7 +227,7 @@ export class MockServer {
       };
       this.db.agents.push(a);
       this.db.status[id] = { status: "idle", unread: false };
-      const ch: Channel = { id: a.dmChannelId, kind: "dm", slug: null, title: a.name, instructions: null, agentId: id, leadAgentId: id, memberAgentIds: [id], agentWakes: false, letAgentsDecide: false, workingFolder: null, archived: false, unread: false, working: false, waitingCount: 0, routineCount: 0, createdAt: nowIso() };
+      const ch: Channel = { id: a.dmChannelId, kind: "dm", slug: null, title: a.name, instructions: null, agentId: id, leadAgentId: id, memberAgentIds: [id], agentWakes: false, letAgentsDecide: false, replyMode: "one", workingFolder: null, archived: false, unread: false, working: false, waitingCount: 0, routineCount: 0, createdAt: nowIso() };
       this.db.channels.push(ch);
       this.pushAgent(id);
       this.pushChannel(ch.id);
@@ -303,7 +303,7 @@ export class MockServer {
     listChannels: () => this.db.channels.map((c) => this.channelView(c)),
     createChannel: (_p, b) => {
       const id = mkId("ch");
-      const c: Channel = { id, kind: "topic", slug: b.slug, title: b.title, instructions: b.instructions ?? null, agentId: null, leadAgentId: b.leadAgentId ?? b.memberAgentIds?.[0] ?? "ag_home", memberAgentIds: b.memberAgentIds ?? [b.leadAgentId ?? "ag_home"], agentWakes: false, letAgentsDecide: false, workingFolder: null, archived: false, unread: false, working: false, waitingCount: 0, routineCount: 0, createdAt: nowIso() };
+      const c: Channel = { id, kind: "topic", slug: b.slug, title: b.title, instructions: b.instructions ?? null, agentId: null, leadAgentId: b.leadAgentId ?? b.memberAgentIds?.[0] ?? "ag_home", memberAgentIds: b.memberAgentIds ?? [b.leadAgentId ?? "ag_home"], agentWakes: false, letAgentsDecide: false, replyMode: "one", workingFolder: null, archived: false, unread: false, working: false, waitingCount: 0, routineCount: 0, createdAt: nowIso() };
       this.db.channels.push(c);
       this.pushChannel(id);
       return c;

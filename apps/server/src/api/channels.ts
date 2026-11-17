@@ -80,7 +80,8 @@ export const channelsApi = new Hono()
         ...(b.instructions !== undefined ? { instructions: b.instructions } : {}),
         ...(b.leadAgentId !== undefined ? { leadAgentId: b.leadAgentId } : {}),
         ...(b.agentWakes !== undefined ? { agentWakes: b.agentWakes } : {}),
-        ...(b.letAgentsDecide !== undefined ? { letAgentsDecide: b.letAgentsDecide } : {}),
+        // letAgentsDecide stores the reply mode: true = every relevant agent replies.
+        ...(b.replyMode !== undefined ? { letAgentsDecide: b.replyMode === "every" } : b.letAgentsDecide !== undefined ? { letAgentsDecide: b.letAgentsDecide } : {}),
         ...(b.archived !== undefined ? { archived: b.archived } : {}),
         ...(b.workingFolder !== undefined ? { workingFolder: b.workingFolder } : {}),
       })

@@ -83,6 +83,28 @@ one answer. Agents have five ways to work together, each for a different job:
 - **Managing the team from chat.** The Chief can create, edit and delete agents, channels and
   routines. A new agent writes its starting role from its name and refines it as you talk.
 
+### Who replies in a channel
+
+Topic channels feel alive: agents chime in when a message fits their role, without being tagged.
+
+- **One relevance call per message.** When you post without an @mention, one fast-model call
+  (`Settings.fastModel`) gets the message plus each member's name and role, and returns the agents
+  it's relevant to, each with a score and a short reason. It is bounded (8 s timeout) and skipped
+  when only the lead could answer. If it fails or fits nobody, the lead answers.
+- **The host picks, not the model.** `lib/routing.ts` turns the scores into replies, per channel:
+  - **One agent** (default): the most relevant replies; ties go to the lead.
+  - **Every relevant agent**: each relevant one replies, at most 3 per message.
+- **Per agent: "Reply when relevant"** (default on). Turn it off and the agent replies only when
+  @mentioned. It isn't offered to the relevance call and isn't the fallback, even as lead.
+- **@mentions and quotes always win.** A tagged or quoted agent replies regardless.
+- **You see who was picked.** A quiet "Sent to @analyst (conversion numbers)" line, unless only the
+  lead replied; the activity lines show who's working.
+- **Two or more people in a channel:** agents answer only when @mentioned, and no relevance call is
+  made. Agents shouldn't talk over a conversation between people.
+
+The reply mode is stored in the channel's `let_agents_decide` column (true = every relevant agent),
+and `Channel.replyMode` exposes it; `letAgentsDecide` stays in the API for older clients.
+
 **Limits that keep it safe:** at most 2 agent-to-agent hops from your message, a cap on
 agent-started runs per hour, one level of sub-agents, and reach that only narrows: a delegate,
 sub-agent or new agent never gets a higher autonomy ceiling, a tool or a connector its creator

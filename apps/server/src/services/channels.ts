@@ -141,6 +141,7 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
       ...(r.kind === "topic" ? { agentDirectory: directory.filter((a) => ordered.includes(a.id)) } : {}),
       agentWakes: r.agentWakes,
       letAgentsDecide: r.letAgentsDecide,
+      replyMode: r.letAgentsDecide ? ("every" as const) : ("one" as const),
       workingFolder: r.workingFolder,
       archived: r.archived,
       unread: unread.has(r.id),

@@ -107,7 +107,7 @@ function channel(over: Partial<Channel> & Pick<Channel, "id" | "kind" | "title">
     leadAgentId: null,
     memberAgentIds: [],
     agentWakes: false,
-    letAgentsDecide: false,
+    letAgentsDecide: false, replyMode: "one",
     workingFolder: null,
     archived: false,
     unread: false,

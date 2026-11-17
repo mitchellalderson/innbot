@@ -241,6 +241,8 @@ type Form = {
   canHandTo: string[];
   workingFolder: string;
   codeMode: boolean;
+  /** Replies in channels when a message fits its role, without an @mention. */
+  replyWhenRelevant: boolean;
   /** MCP server ids the agent may use (the user grants them here, §3.5). */
   mcpServers: string[];
   /** Skill ids it may read; null = all published skills. */
@@ -260,6 +262,7 @@ const BLANK: Form = {
   canHandTo: [],
   workingFolder: "",
   codeMode: false,
+  replyWhenRelevant: true,
   mcpServers: [],
   skills: null,
 };
@@ -278,6 +281,7 @@ function formFromAgent(a: Agent): Form {
     canHandTo: a.config.canHandTo,
     workingFolder: a.config.workingFolder ?? "",
     codeMode: a.config.codeMode,
+    replyWhenRelevant: a.config.replyWhenRelevant !== false,
     mcpServers: a.config.toolScope.mcpServers,
     skills: a.config.toolScope.skills,
   };
@@ -425,6 +429,7 @@ function AgentForm({ agentId }: { agentId: string | null }) {
         if (form.canHandTo.length) config.canHandTo = form.canHandTo;
         if (form.workingFolder.trim()) config.workingFolder = form.workingFolder.trim();
         if (form.codeMode) config.codeMode = true;
+        if (!form.replyWhenRelevant) config.replyWhenRelevant = false;
         const created = await api.createAgent({
           body: {
             name: form.name.trim(),
@@ -454,6 +459,7 @@ function AgentForm({ agentId }: { agentId: string | null }) {
       if (!same(form.canHandTo, baseline.canHandTo)) config.canHandTo = form.canHandTo;
       if (form.workingFolder !== baseline.workingFolder) config.workingFolder = form.workingFolder.trim() || null;
       if (form.codeMode !== baseline.codeMode) config.codeMode = form.codeMode;
+      if (form.replyWhenRelevant !== baseline.replyWhenRelevant) config.replyWhenRelevant = form.replyWhenRelevant;
       if (!same(form.mcpServers, baseline.mcpServers) || !same(form.skills, baseline.skills)) {
         config.toolScope = { ...agent.config.toolScope, mcpServers: form.mcpServers, skills: form.skills };
       }
@@ -602,6 +608,13 @@ function AgentForm({ agentId }: { agentId: string | null }) {
                 </div>
               </>
             )}
+
+            <Toggle
+              label="Reply when relevant"
+              note={form.replyWhenRelevant ? "Replies in channels when a message fits its role." : "Replies in channels only when @mentioned."}
+              checked={form.replyWhenRelevant}
+              onChange={(v) => patch({ replyWhenRelevant: v })}
+            />
 
             <div>
               <button

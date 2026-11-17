@@ -2,7 +2,17 @@
 
 export const WAKE_MAX_HOPS = 2;
 export const WAKE_MAX_PER_HOUR = 6;
+/** At most this many agents reply to one message in "every relevant agent" mode. */
 export const ROUTER_MAX_PICKS = 3;
+
+export type ReplyMode = "one" | "every";
+
+/** One agent the relevance call found the message relevant to. Higher score = more relevant (1–3). */
+export interface RelevancePick {
+  agentId: string;
+  score: number;
+  reason: string;
+}
 
 export interface RoutingChannel {
   kind: "home" | "dm" | "topic";
@@ -11,7 +21,10 @@ export interface RoutingChannel {
   defaultAgentId: string;
   memberIds: string[];
   agentWakes: boolean;
-  letAgentsDecide: boolean;
+  /** Who replies when nobody is mentioned: the most relevant member, or each relevant one (≤ 3). */
+  replyMode: ReplyMode;
+  /** Members that turned "Reply when relevant" off: they reply only when @mentioned. */
+  quietIds?: string[];
   /** People in the channel (accounts phase 2). With more than one, agents answer only when @mentioned (§13). */
   people?: number;
 }
@@ -31,21 +44,23 @@ export interface RoutingDecision {
   blocked: { agentId: string; reason: string }[];
   /** Agents that must be added to the channel first. */
   joins: string[];
-  /** True when "let agents decide" picked the recipients. */
+  /** True when the relevance call picked the recipients (not the fallback). */
   routed: boolean;
+  /** Why each routed agent was picked, from the relevance call. */
+  reasons: Record<string, string>;
 }
 
 /**
  * @param wakesLastHour agent-started runs in this channel in the past hour.
- * @param routerPick result of the fast routing call, or null if it failed / was not run.
+ * @param picks result of the relevance call, or null if it failed / was not run.
  */
 export const decideRecipients = (
   ch: RoutingChannel,
   post: RoutingPost,
   wakesLastHour: number,
-  routerPick: string[] | null = null,
+  picks: RelevancePick[] | null = null,
 ): RoutingDecision => {
-  const out: RoutingDecision = { wake: [], blocked: [], joins: [], routed: false };
+  const out: RoutingDecision = { wake: [], blocked: [], joins: [], routed: false, reasons: {} };
   const mentions = [...new Set(post.mentions)];
 
   if (post.from === "system") return out;
@@ -69,15 +84,30 @@ export const decideRecipients = (
       out.wake.push({ agentId: post.quotedAgentId, hops: 0 });
       return out;
     }
-    if (ch.letAgentsDecide && routerPick && routerPick.length > 0) {
-      const picks = [...new Set(routerPick)].filter((id) => ch.memberIds.includes(id)).slice(0, ROUTER_MAX_PICKS);
-      if (picks.length > 0) {
-        out.routed = true;
-        for (const id of picks) out.wake.push({ agentId: id, hops: 0 });
-        return out;
+    const quiet = new Set(ch.quietIds ?? []);
+    const seen = new Set<string>();
+    const fit = (picks ?? []).filter((p) => {
+      if (seen.has(p.agentId) || !ch.memberIds.includes(p.agentId) || quiet.has(p.agentId)) return false;
+      seen.add(p.agentId);
+      return true;
+    });
+    if (fit.length > 0) {
+      // Most relevant first; the lead wins ties, then the model's order.
+      const ranked = fit
+        .map((p, i) => ({ p, i }))
+        .sort((a, b) => b.p.score - a.p.score || Number(b.p.agentId === ch.leadAgentId) - Number(a.p.agentId === ch.leadAgentId) || a.i - b.i)
+        .map((x) => x.p)
+        .slice(0, ch.replyMode === "every" ? ROUTER_MAX_PICKS : 1);
+      out.routed = true;
+      for (const p of ranked) {
+        out.wake.push({ agentId: p.agentId, hops: 0 });
+        out.reasons[p.agentId] = p.reason;
       }
+      return out;
     }
-    out.wake.push({ agentId: ch.leadAgentId ?? ch.defaultAgentId, hops: 0 });
+    // Nothing fit, or the call failed: the lead answers, unless it only replies when @mentioned.
+    const fallback = ch.leadAgentId ?? ch.defaultAgentId;
+    if (!quiet.has(fallback)) out.wake.push({ agentId: fallback, hops: 0 });
     return out;
   }
 

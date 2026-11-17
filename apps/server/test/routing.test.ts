@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { decideRecipients, parseMentions, type RoutingChannel } from "../src/lib/routing";
+import { describe, expect, it, vi } from "vitest";
+import { decideRecipients, parseMentions, type RelevancePick, type RoutingChannel } from "../src/lib/routing";
+import { pickRelevant, type RosterEntry } from "../src/services/router";
+
+const oneShot = vi.hoisted(() => vi.fn());
+vi.mock("../src/inngest/models", () => ({ oneShot }));
 
 const topic = (over: Partial<RoutingChannel> = {}): RoutingChannel => ({
   kind: "topic",
@@ -8,7 +12,7 @@ const topic = (over: Partial<RoutingChannel> = {}): RoutingChannel => ({
   defaultAgentId: "home",
   memberIds: ["home", "lead", "a", "b"],
   agentWakes: false,
-  letAgentsDecide: false,
+  replyMode: "one",
   ...over,
 });
 const user = (mentions: string[] = []) => ({ from: "user" as const, authorAgentId: null, mentions, hops: 0 });
@@ -33,14 +37,55 @@ describe("who answers", () => {
   it("user mentions always wake, even with wakes off and the hourly cap spent", () => {
     expect(decideRecipients(topic(), user(["a"]), 99).wake).toHaveLength(1);
   });
-  it("let agents decide picks up to 3 members", () => {
-    const d = decideRecipients(topic({ letAgentsDecide: true, memberIds: ["home", "lead", "a", "b", "c", "d"] }), user(), 0, ["a", "b", "c", "d", "x"]);
+});
+
+const pick = (agentId: string, score: number): RelevancePick => ({ agentId, score, reason: `${agentId} fits` });
+const ids = (d: { wake: { agentId: string }[] }) => d.wake.map((w) => w.agentId);
+
+describe("reply when relevant", () => {
+  it("one agent: the most relevant replies, and the lead wins ties", () => {
+    const d = decideRecipients(topic(), user(), 0, [pick("a", 2), pick("b", 3)]);
+    expect(ids(d)).toEqual(["b"]);
     expect(d.routed).toBe(true);
-    expect(d.wake.map((w) => w.agentId)).toEqual(["a", "b", "c"]);
+    expect(d.reasons).toEqual({ b: "b fits" });
+    expect(ids(decideRecipients(topic(), user(), 0, [pick("a", 3), pick("lead", 3)]))).toEqual(["lead"]);
   });
-  it("a failed router falls back to the lead", () => {
-    expect(decideRecipients(topic({ letAgentsDecide: true }), user(), 0, null).wake[0]!.agentId).toBe("lead");
-    expect(decideRecipients(topic({ letAgentsDecide: true }), user(), 0, ["nobody"]).wake[0]!.agentId).toBe("lead");
+  it("every relevant agent: most relevant first, at most 3, members only", () => {
+    const ch = topic({ replyMode: "every", memberIds: ["home", "lead", "a", "b", "c", "d"] });
+    const d = decideRecipients(ch, user(), 0, [pick("a", 1), pick("b", 3), pick("x", 3), pick("c", 2), pick("d", 2)]);
+    expect(ids(d)).toEqual(["b", "c", "d"]);
+  });
+  it("a failed or empty call falls back to the lead", () => {
+    expect(ids(decideRecipients(topic(), user(), 0, null))).toEqual(["lead"]);
+    expect(ids(decideRecipients(topic(), user(), 0, []))).toEqual(["lead"]);
+  });
+  it("an agent with it off replies only when @mentioned, even as lead", () => {
+    const ch = topic({ quietIds: ["a", "lead"] });
+    expect(ids(decideRecipients(ch, user(), 0, [pick("a", 3)]))).toEqual([]);
+    expect(ids(decideRecipients(ch, user(), 0, [pick("a", 3), pick("b", 1)]))).toEqual(["b"]);
+    expect(ids(decideRecipients(ch, user(["a"]), 0, [pick("b", 3)]))).toEqual(["a"]);
+  });
+});
+
+describe("relevance call", () => {
+  const roster: RosterEntry[] = [
+    { id: "id-scout", slug: "scout", name: "Scout", role: "Finds leads", quiet: false },
+    { id: "id-analyst", slug: "analyst", name: "Analyst", role: "Crunches numbers", quiet: false },
+  ];
+  it("maps slugs to ids and drops unknowns; sends names and roles", async () => {
+    oneShot.mockResolvedValueOnce({ agents: [{ slug: "@analyst", score: 3, reason: "Revenue numbers." }, { slug: "ghost", score: 3, reason: "x" }] });
+    expect(await pickRelevant("Q3 revenue?", roster)).toEqual([{ agentId: "id-analyst", score: 3, reason: "Revenue numbers." }]);
+    expect(oneShot.mock.calls[0]![0].prompt).toContain("analyst (Analyst): Crunches numbers");
+  });
+  it("returns null on failure or timeout, so the lead answers", async () => {
+    oneShot.mockRejectedValueOnce(new Error("down"));
+    expect(await pickRelevant("hi", roster)).toBeNull();
+    vi.useFakeTimers();
+    oneShot.mockReturnValueOnce(new Promise(() => {}));
+    const p = pickRelevant("hi", roster, 100);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await p).toBeNull();
+    vi.useRealTimers();
   });
 });
 

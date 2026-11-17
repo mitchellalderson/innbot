@@ -102,6 +102,7 @@ export const channels = pgTable("channels", {
   agentId: text("agent_id"),
   leadAgentId: text("lead_agent_id"),
   agentWakes: boolean("agent_wakes").notNull().default(false),
+  /** The channel's reply mode: true = every relevant agent replies (≤ 3), false = the most relevant one. */
   letAgentsDecide: boolean("let_agents_decide").notNull().default(false),
   workingFolder: text("working_folder"),
   archived: boolean("archived").notNull().default(false),

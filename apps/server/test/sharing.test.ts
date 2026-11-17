@@ -158,10 +158,10 @@ describe("sharing an agent", () => {
 
 describe("people in channels", () => {
   it("with two people, agents answer only when @mentioned (a pure rule)", () => {
-    const ch = { kind: "topic" as const, ownerAgentId: null, leadAgentId: "agt_lead", defaultAgentId: "agt_home", memberIds: ["agt_lead", "agt_x"], agentWakes: false, letAgentsDecide: true };
+    const ch = { kind: "topic" as const, ownerAgentId: null, leadAgentId: "agt_lead", defaultAgentId: "agt_home", memberIds: ["agt_lead", "agt_x"], agentWakes: false, replyMode: "every" as const };
     const post = { from: "user" as const, authorAgentId: null, mentions: [], hops: 0, quotedAgentId: "agt_x" };
-    expect(decideRecipients({ ...ch, people: 1 }, post, 0, ["agt_x"]).wake).toHaveLength(1);
-    expect(decideRecipients({ ...ch, people: 2 }, post, 0, ["agt_x"]).wake).toEqual([]);
+    expect(decideRecipients({ ...ch, people: 1 }, post, 0, [{ agentId: "agt_x", score: 3, reason: "" }]).wake).toHaveLength(1);
+    expect(decideRecipients({ ...ch, people: 2 }, post, 0, [{ agentId: "agt_x", score: 3, reason: "" }]).wake).toEqual([]);
     expect(decideRecipients({ ...ch, people: 2 }, { ...post, mentions: ["agt_x"] }, 0).wake).toEqual([{ agentId: "agt_x", hops: 0 }]);
   });
 
