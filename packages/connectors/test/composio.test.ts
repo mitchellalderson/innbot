@@ -54,4 +54,21 @@ describe("composio connector", () => {
     expect(out).not.toContain("3pNe");
     expect(out).toContain("**bold**");
   });
+  it("turns HTML email bodies into text and caps long strings", async () => {
+    const html = `<!DOCTYPE html><html><head><title>x</title><style>.a{color:red}</style></head><body><!--[if mso]><xml>junk</xml><![endif]-->
+      <div><p>Riley commented on <a href="https://notion.so/page">12 Days of Workflows</a>&nbsp;&amp; tagged you.</p><p>Is there context for someone starting?</p></div></body></html>`;
+    const fetchImpl = (async (url: string) => {
+      const u = new URL(String(url));
+      const body = u.pathname.includes("/execute/")
+        ? { successful: true, data: { messages: [{ id: "m1", messageText: html, preview: null, long: "a".repeat(5000) }] }, error: null }
+        : { slug: "GMAIL_FETCH_EMAILS", toolkit: { slug: "gmail" }, tags: ["readOnlyHint"] };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const bridge = createHttpBridge({ manifest: pkg.manifest, getSecret: async () => "k", rateLimiter: createTokenBucketLimiter(), fetchImpl });
+    const res = await wasmDriver.run({ manifest: pkg.manifest, files: pkg.files, tool: "run_read_tool", input: { tool: "GMAIL_FETCH_EMAILS" }, storage: {} }, bridge);
+    expect(res.error).toBeNull();
+    const m = (res.output as any).data.messages[0];
+    expect(m.messageText).toBe("Riley commented on 12 Days of Workflows (https://notion.so/page) & tagged you.\n\nIs there context for someone starting?");
+    expect(m.long).toMatch(/^a{4000}… \(1000 more characters\)$/);
+  });
 });

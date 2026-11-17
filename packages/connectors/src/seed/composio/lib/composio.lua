@@ -80,7 +80,65 @@ function M.run(slug, arguments, allowed)
     end
     error("Composio: " .. msg)
   end
-  return { tool = slug, toolkit = toolkit, data = out.data, log_id = out.log_id }
+  return { tool = slug, toolkit = toolkit, data = M.clean(out.data), log_id = out.log_id }
+end
+
+-- ---------- Shaping results for the model ----------
+-- Apps return what they store: an email body is often a full HTML page. The agent needs the text,
+-- so HTML becomes plain text and every long string is capped. Keeps context small and cheap.
+
+local MAX_TEXT = 4000
+
+local ENTITIES = { nbsp = " ", amp = "&", lt = "<", gt = ">", quot = '"', apos = "'", mdash = "—", ndash = "–", hellip = "…", rsquo = "’", lsquo = "‘", rdquo = "”", ldquo = "“", zwnj = "", zwj = "" }
+
+local function looks_like_html(s)
+  return #s > 120 and (s:find("<!DOCTYPE", 1, true) or s:find("<html", 1, true) or s:find("<body", 1, true)
+    or (s:find("</%a+>") and s:find("<%a[^>]*>")))
+end
+
+function M.html_to_text(s)
+  s = s:gsub("<!%-%-.-%-%->", "")
+  for _, tag in ipairs({ "style", "script", "head", "title" }) do
+    local pat = "<" .. tag:gsub("%a", function(c) return "[" .. c:lower() .. c:upper() .. "]" end)
+    local close = "</" .. tag:gsub("%a", function(c) return "[" .. c:lower() .. c:upper() .. "]" end) .. "%s*>"
+    s = s:gsub(pat .. "[^>]*>.-" .. close, "")
+  end
+  -- Links keep their target, blocks become line breaks, every other tag goes.
+  s = s:gsub('<[aA]%s[^>]-[hH][rR][eE][fF]%s*=%s*"([^"]*)"[^>]*>(.-)</[aA]%s*>', function(href, text)
+    local t = text:gsub("<[^>]+>", ""):gsub("%s+", " ")
+    if href:find("^https?://") and t ~= "" and not t:find(href, 1, true) then return t .. " (" .. href .. ")" end
+    return t
+  end)
+  s = s:gsub("<[bB][rR]%s*/?>", "\n")
+  s = s:gsub("</?[pP][^>]*>", "\n"):gsub("</?[dD][iI][vV][^>]*>", "\n"):gsub("</?[tT][rR][^>]*>", "\n")
+  s = s:gsub("</?[hH]%d[^>]*>", "\n"):gsub("<[lL][iI][^>]*>", "\n- ")
+  s = s:gsub("<[^>]+>", "")
+  s = s:gsub("&#[xX](%x+);", function(h) local n = tonumber(h, 16); return n and n < 0x110000 and utf8.char(n) or "" end)
+  s = s:gsub("&#(%d+);", function(d) local n = tonumber(d); return n and n < 0x110000 and utf8.char(n) or "" end)
+  s = s:gsub("&(%a+);", function(name) return ENTITIES[name:lower()] or ("&" .. name .. ";") end)
+  s = s:gsub("\r", ""):gsub("[ \t\194\160]+", " "):gsub(" *\n *", "\n"):gsub("\n\n\n+", "\n\n")
+  return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function cap(s)
+  if #s <= MAX_TEXT then return s end
+  -- Cut on a character boundary (UTF-8 continuation bytes are 0x80–0xBF).
+  local cut = MAX_TEXT
+  while cut > 1 and s:byte(cut + 1) and s:byte(cut + 1) >= 0x80 and s:byte(cut + 1) < 0xC0 do cut = cut - 1 end
+  return s:sub(1, cut) .. "… (" .. (#s - cut) .. " more characters)"
+end
+
+--- Walks a result: HTML strings become text, long strings are capped. Depth-limited.
+function M.clean(v, depth)
+  depth = depth or 0
+  if type(v) == "string" then
+    if looks_like_html(v) then v = M.html_to_text(v) end
+    return cap(v)
+  end
+  if type(v) ~= "table" or depth > 12 or v == innbot.json.null then return v end
+  local out = {}
+  for k, x in pairs(v) do out[k] = M.clean(x, depth + 1) end
+  return setmetatable(out, getmetatable(v))
 end
 
 return M
