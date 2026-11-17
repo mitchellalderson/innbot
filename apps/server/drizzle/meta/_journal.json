@@ -134,6 +134,13 @@
       "when": 1794951512645,
       "tag": "0018_approvals_offers_reply_rule",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1794951562224,
+      "tag": "0019_proactive",
+      "breakpoints": true
     }
   ]
 }

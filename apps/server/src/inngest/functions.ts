@@ -22,11 +22,12 @@ import { finishRun, getConversation, getRunRow } from "../services/runs";
 
 const STALE_RUN_MS = 3 * 3600_000;
 const STALE_WAITING_MS = 12 * 3600_000;
-import { DOC_REVIEW, MEMORY_TIDY, connectorTestEvent, docReview, fileUploaded, memoryTidy, inngest, messageSent, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
+import { DOC_REVIEW, MEMORY_TIDY, awayBrief, topicCheck, connectorTestEvent, docReview, fileUploaded, memoryTidy, inngest, messageSent, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
 import { driverKind, runConnectorTool, runConnectorWatch } from "../services/connectors";
 import { dueWatchPolls, planWatchPoll, recordWatchPoll } from "../services/watches";
 import { extractAndStore, markFailed } from "../services/files";
 import { summarizeTopic } from "../services/sessions";
+import { maybeHintTopicShift, postAwayBrief } from "../services/proactive";
 import { loadRunCtx } from "./context";
 import { worker } from "./agent";
 import { executorFor } from "./tools";
@@ -351,6 +352,20 @@ export const topicSummarizer = inngest.createFunction(
   },
 );
 
+// ---------- Proactive help ----------
+
+/** Checks a user's message in Home or a DM for a change of subject; may post a "New topic?" hint. */
+export const topicShiftCheck = inngest.createFunction(
+  { id: "topic-shift-check", name: "Check for a new topic", triggers: [topicCheck], retries: 1 },
+  async ({ event, step }) => ({ hinted: await step.run("check", () => maybeHintTopicShift(event.data.postId)) }),
+);
+
+/** The day's "While you were away" brief in Home. One per person per day (event id). */
+export const awayBriefRun = inngest.createFunction(
+  { id: "away-brief", name: "While you were away", triggers: [awayBrief], retries: 1 },
+  async ({ event, step }) => ({ postId: await step.run("brief", () => postAwayBrief(new Date(event.data.since))) }),
+);
+
 // ---------- Stop ----------
 
 /** Stops the live run of a conversation's thread. */
@@ -512,6 +527,6 @@ export const docReviewRun = inngest.createFunction(
   },
 );
 
-export const functions = [memoryTidyScheduler, memoryTidyRun, docReviewScheduler, docReviewRun, connectorTestRun, routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog];
+export const functions = [memoryTidyScheduler, memoryTidyRun, docReviewScheduler, docReviewRun, connectorTestRun, routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog, topicShiftCheck, awayBriefRun];
 
 

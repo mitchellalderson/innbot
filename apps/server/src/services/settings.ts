@@ -20,6 +20,9 @@ export const DEFAULT_SETTINGS: Settings = {
   sessionIdleHours: 6,
   memoryTidy: true,
   docRefresh: true,
+  suggestRoutines: true,
+  awayBrief: true,
+  topicShiftHints: true,
 };
 
 const t = schema.settings;

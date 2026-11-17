@@ -938,6 +938,49 @@ export const connectionOffers = pgTable("connection_offers", {
   postId: text("post_id"),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("connection_offers_once").on(t.orgId, t.conversationId, t.appKey)]);
+// ---------- Proactive help: routine offers, "New topic?" hints, the away brief ----------
+
+/** When each person was last in the app, and the local day of their last "While you were away" brief. */
+export const userPresence = pgTable("user_presence", {
+  orgId: orgCol(),
+  userId: text("user_id").notNull(),
+  lastSeenAt: ts("last_seen_at").notNull(),
+  lastBriefDay: text("last_brief_day"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ name: "user_presence_pk", columns: [t.orgId, t.userId] })]);
+
+/**
+ * One row per model check the host makes on its own (a claim, so a retry or race never checks twice).
+ * `key` is per kind: routine = "conversationId:day", topic_shift = the user's post id. Counting rows
+ * per day caps the calls.
+ */
+export const proactiveChecks = pgTable("proactive_checks", {
+  orgId: orgCol(),
+  userId: text("user_id").notNull(),
+  kind: text("kind").$type<"routine" | "topic_shift">().notNull(),
+  key: text("key").notNull(),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ name: "proactive_checks_pk", columns: [t.orgId, t.userId, t.kind, t.key] })]);
+
+/**
+ * Cards the host offered. `key` is unique per user and kind: a routine offer's pattern (so a
+ * dismissed pattern is never offered again), or a topic hint's session (one hint per topic).
+ */
+export const proactiveOffers = pgTable("proactive_offers", {
+  orgId: orgCol(),
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  kind: text("kind").$type<"routine" | "topic_shift">().notNull(),
+  key: text("key").notNull(),
+  channelId: text("channel_id").notNull(),
+  status: text("status").$type<"offered" | "accepted" | "dismissed">().notNull().default("offered"),
+  /** routine: { name, prompt, cron, agentId, reason }; topic_shift: { postId }. */
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+  /** routine: the routine created on accept. */
+  resultId: text("result_id"),
+  postId: text("post_id"),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("proactive_offers_key").on(t.orgId, t.userId, t.kind, t.key)]);
 
 // ---------- Accounts (docs/research/accounts-and-orgs.md) ----------
 

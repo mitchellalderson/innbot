@@ -27,6 +27,7 @@ import { contextWindowFor, modelForConfig, oneShot } from "./models";
 import { throttledSink, type SinkFactory } from "./chatStream";
 import { buildTools } from "./tools";
 import { maybeOfferSkill, skillSource, skillsForScope } from "../services/skills";
+import { maybeOfferRoutine } from "../services/proactive";
 import { formatFiles } from "./fileParts";
 import { bindWorker } from "./tools/team";
 import { z } from "zod";
@@ -537,6 +538,8 @@ export const worker = agents.agent(
       await step.run(`finish-${batchNo}`, () => finishRun(runId, "completed"));
       // A long, clean run of the user's own: offer once to save it as a skill (§3.5).
       if (!ctx.isRoutine && !ctx.isChild) await step.run(`skill-offer-${batchNo}`, () => maybeOfferSkill(runId).catch(() => false));
+      // Work the user keeps asking for: offer a routine (at most once per conversation per day).
+      if (!ctx.isRoutine && !ctx.isChild && userSaid.length) await step.run(`routine-offer-${batchNo}`, () => maybeOfferRoutine(runId).catch(() => false));
     }
     return last;
   },

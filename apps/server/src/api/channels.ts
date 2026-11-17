@@ -34,6 +34,8 @@ import { FileError, filesForMessage, recordUses } from "../services/files";
 import { currentUserId } from "../lib/currentUser";
 import { markRead } from "../services/channelReads";
 import { cutSession, maybeAutoCut } from "../services/sessions";
+import { send, TOPIC_CHECK } from "../inngest/client";
+import { topicToCheck } from "../services/proactive";
 
 /** Only agents this user can use may lead or join a channel. */
 const checkAgents = async (ids: (string | null | undefined)[]) => {
@@ -200,6 +202,10 @@ export const channelsApi = new Hono()
       }
     }
     const routed = await deliverPost(post);
+    // Home and DMs: check in the background whether this starts a new subject (a hint, never a switch).
+    if ((ch.kind === "home" || ch.kind === "dm") && b.text.trim() && (await topicToCheck(post.id).catch(() => null))) {
+      void send({ name: TOPIC_CHECK, data: { postId: post.id }, id: `topic-check-${post.id}` }).catch(() => undefined);
+    }
     return c.json({ post, ...routed });
   })
   .post("/channels/:id/new-topic", async (c) => {
