@@ -6,7 +6,7 @@ import { db, schema } from "../db/client";
 import { mine, owned, tenant } from "../db/scope";
 import { newId } from "../lib/ids";
 import { configAt, createAgent, defaultAgentRow, updateAgentConfig } from "../services/agents";
-import { seedConnectors } from "../services/connectors";
+import { getPackageRow, seedConnectors } from "../services/connectors";
 import { seedSkills } from "../services/skills";
 import { createDoc } from "../services/docs";
 import { createRoutineRow } from "../services/routines";
@@ -153,6 +153,7 @@ export const seed = async () => {
   await updateSettings(await getSettings());
 
   let home = await defaultAgentRow();
+  const newWorkspace = !home;
   if (!home) {
     await createAgent({
       name: CHIEF.name,
@@ -229,5 +230,12 @@ export const seed = async () => {
   }
 
   await seedConnectors().catch((err) => console.warn("[seed] connectors:", (err as Error).message));
+  // A new workspace's Chief of Staff starts with Composio, so "connect my Gmail" works from the first
+  // chat, and the Chief can give it to other agents (it only hands out connectors it has).
+  if (newWorkspace) {
+    const composio = await getPackageRow("composio");
+    const cfg = composio?.activeHash ? await configAt(home.id, home.configVersion) : null;
+    if (composio && cfg && !cfg.toolScope.packages.includes(composio.id)) await updateAgentConfig(home.id, { toolScope: { ...cfg.toolScope, packages: [...cfg.toolScope.packages, composio.id] } });
+  }
   await seedSkills().catch((err) => console.warn("[seed] skills:", (err as Error).message));
 };

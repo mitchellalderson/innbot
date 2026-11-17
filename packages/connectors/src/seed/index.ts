@@ -8,6 +8,7 @@ import { analyticsSeeds } from "./analytics";
 import { contentSeeds } from "./content";
 import { socialSeeds } from "./social";
 import { teamSeeds } from "./team";
+import { integrationSeeds } from "./integrations";
 
 export interface SeedPackage {
   manifest: ConnectorManifest;
@@ -333,7 +334,7 @@ const communitySeeds: SeedEntry[] = [
 ];
 
 /** Every seed, grouped: community and news, social, CRM, analytics, content and publishing, team. */
-const ALL_SEEDS: SeedEntry[] = [...communitySeeds, ...socialSeeds, ...crmSeeds, ...analyticsSeeds, ...contentSeeds, ...teamSeeds];
+const ALL_SEEDS: SeedEntry[] = [...communitySeeds, ...socialSeeds, ...crmSeeds, ...analyticsSeeds, ...contentSeeds, ...teamSeeds, ...integrationSeeds];
 
 const WATCH_EXAMPLES: Record<string, NonNullable<SeedPackage["watchExamples"]>> = {
   hackernews: [{ watch: "new_stories", params: { query: "inngest" } }],

@@ -1,0 +1,18 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://backend.composio.dev/api/v3.1/tools?limit=2&query=send%20an%20email&toolkit_slug=gmail",
+      "headers": {},
+      "credential": "COMPOSIO_API_KEY"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"slug\":\"GMAIL_SEND_EMAIL\",\"name\":\"Send email\",\"description\":\"Send an email from the connected Gmail account.\",\"toolkit\":{\"slug\":\"gmail\",\"name\":\"Gmail\",\"logo\":\"\"},\"input_parameters\":{\"type\":\"object\",\"properties\":{\"recipient_email\":{\"type\":\"string\"},\"subject\":{\"type\":\"string\"},\"body\":{\"type\":\"string\"}},\"required\":[\"recipient_email\",\"body\"]},\"no_auth\":false,\"tags\":[\"important\"],\"is_deprecated\":false},{\"slug\":\"GMAIL_FETCH_EMAILS\",\"name\":\"Fetch emails\",\"description\":\"Fetch recent emails, optionally matching a Gmail search query.\",\"toolkit\":{\"slug\":\"gmail\",\"name\":\"Gmail\",\"logo\":\"\"},\"input_parameters\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"max_results\":{\"type\":\"integer\"}}},\"no_auth\":false,\"tags\":[\"important\",\"readOnlyHint\"],\"is_deprecated\":false}],\"next_cursor\":null}",
+      "truncated": false
+    }
+  }
+]

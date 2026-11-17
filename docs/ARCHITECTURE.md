@@ -119,10 +119,26 @@ content, credentials, money) are closed by code, not by prompts.
 
 ## Connectors: agents build their own tools
 
-A connector is a small **Lua package**: a manifest plus one file per tool. 28 ship built in (Hacker
+A connector is a small **Lua package**: a manifest plus one file per tool. 29 ship built in (Hacker
 News, X, LinkedIn, Bluesky, YouTube, Meta, Attio, HubSpot, Clay, Hex, Buffer, Notion, Slack,
-Google Analytics and more). An agent can write a new one for any API, test it and put it to use in
-the same conversation.
+Google Analytics, Composio and more). An agent can write a new one for any API, test it and put it
+to use in the same conversation.
+
+**Composio: hundreds of apps without writing a connector.** The built-in Composio connector reaches
+every app Composio supports (Gmail, Slack, Linear, Salesforce …) with one key. Composio holds each
+app's sign-in; an agent finds a tool with `search_tools`, gets the user a sign-in link with
+`connect_app`, and runs the tool. It's an ordinary Lua connector, so it runs in a sandbox behind the
+bridge like every other, and our effect rules still apply. Composio tags each tool with hints, and
+the connector checks them before running anything:
+
+- `run_read_tool` never asks, and only runs tools Composio marks read-only;
+- `run_tool` asks first, and refuses tools that delete;
+- `run_destructive_tool` asks every time;
+- payment toolkits (Stripe, PayPal …) only read.
+
+Composio's hints are best effort. A tool wrongly marked read-only would run without asking, the
+same trust we give MCP servers' own hints. A new workspace's Chief of Staff starts with Composio and
+can give it to other agents. Each person uses their own Composio key, so connected apps stay theirs.
 
 **The manifest declares everything up front:**
 
@@ -268,5 +284,7 @@ as a single-user local app.
    narrower retry.
 8. **Plug in an MCP server.** Add a server from chat: it lists its tools and their effects, a
    read-only tool runs straight away, and an unmarked one asks first.
-9. **"What did you just do?"** The agent inspects its own run and answers with the real steps and
+9. **"Connect my Gmail."** The Chief asks for a Composio key in a private card, sends a sign-in
+   link, then reads the inbox without asking, but asks before it sends anything.
+10. **"What did you just do?"** The agent inspects its own run and answers with the real steps and
    timings.

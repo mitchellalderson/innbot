@@ -3,7 +3,8 @@
 A workspace where you and a team of AI agents work together, built on **Inngest Agents** and
 **Inngest Sandboxes**. Agents chat with you, hand work to each other, run routines on a schedule or
 when something happens, build their own connectors in Lua, and keep durable memory and living docs.
-Plug in MCP servers and skills, and share agents with teammates.
+Plug in MCP servers and skills, reach hundreds more apps through the built-in Composio connector,
+and share agents with teammates.
 It ships set up as a marketing team that watches Hacker News, X and the web and builds your
 positioning and audience insight over time.
 
@@ -54,7 +55,7 @@ Open http://localhost:5173. The Chief of Staff welcomes you and introduces the t
 apps/server         Hono API, Inngest Connect worker, agents, tools, routines
 apps/web            React + Vite app
 packages/shared     The contract: API routes, live events and Inngest events (Zod)
-packages/connectors Lua connector runtime, sandbox and WASM drivers, 28 built-in connectors
+packages/connectors Lua connector runtime, sandbox and WASM drivers, 29 built-in connectors
 design-system/      Inngest-branded tokens and component rules
 docs/               Architecture, research notes, vendored Inngest docs
 ```
