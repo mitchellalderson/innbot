@@ -11,6 +11,7 @@ import { hooksApi, routinesApi } from "./api/routines";
 import { liveApi } from "./api/live";
 import { workApi } from "./api/work";
 import { webhooksApi } from "./api/webhooks";
+import { membersApi } from "./api/members";
 import { env } from "./env";
 import { authMiddleware, clerkVerifier, isPublicPath, type ResolveActor, type Verifier } from "./lib/auth";
 import { resolveActorFrom } from "./services/accounts";
@@ -67,6 +68,7 @@ export const createApp = ({ serveInngest = false, authMode = env.authMode, verif
   app.route("/api", filesApi);
   app.route("/api", miscApi);
   app.route("/api", liveApi());
+  app.route("/api", membersApi({ authMode }));
   app.route("/api/hooks", hooksApi);
   return app;
 };

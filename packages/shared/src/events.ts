@@ -56,7 +56,7 @@ export const StreamEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("doc.updated"), doc: Doc }),
   z.object({
     type: z.literal("notify"),
-    kind: z.enum(["run_finished", "approval", "secret", "signin", "routine"]),
+    kind: z.enum(["run_finished", "approval", "secret", "signin", "routine", "mention"]),
     title: z.string(),
     body: z.string(),
     channelId: z.string().nullable(),

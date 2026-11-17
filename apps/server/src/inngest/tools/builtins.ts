@@ -3,7 +3,8 @@ import { step } from "inngest";
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../../db/client";
-import { inWs, mine as mineOf, tenant } from "../../db/scope";
+import { inWs, mine as mineOf, tenant, visible } from "../../db/scope";
+import { mentionableAgents } from "../../services/agents";
 import { eventActor, me } from "../../lib/tenant";
 import { bus } from "../../lib/bus";
 import { newId, truncate } from "../../lib/ids";
@@ -33,7 +34,8 @@ export const accessibleChannels = async (ctx: RunCtx) => {
   const d = db();
   const memberships = await d.select().from(schema.channelMembers).where(inWs(schema.channelMembers, eq(schema.channelMembers.agentId, ctx.agent.id)));
   const ids = new Set([...memberships.map((m) => m.channelId), ctx.agent.dmChannelId, ctx.channel.id]);
-  return d.select().from(schema.channels).where(mineOf(schema.channels, inArray(schema.channels.id, [...ids])));
+  // Only channels the initiator can see too: a shared agent never reaches its owner's channels for someone else.
+  return d.select().from(schema.channels).where(visible(schema.channels, inArray(schema.channels.id, [...ids])));
 };
 
 const resolveChannel = async (ctx: RunCtx, ref: string | undefined) => {
@@ -68,8 +70,7 @@ export const postToChannel: ToolSpec<{ channel?: string; text: string; needsYou?
     if (!ch) return toolError(`You can't post in ${input.channel}. You can post only in channels you belong to.`);
     const run = await getRunRow(c.runId);
     if ((run?.postsCount ?? 0) >= MAX_POSTS_PER_RUN) return toolError(`Posting limit reached (${MAX_POSTS_PER_RUN} per run).`);
-    const agents = await db().select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents).where(mineOf(schema.agents));
-    const mentions = parseMentions(input.text, agents);
+    const mentions = parseMentions(input.text, await mentionableAgents());
     const isChild = !!ctx.data.parent;
     const post = await createPost({
       channelId: ch.id,

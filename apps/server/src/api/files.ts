@@ -5,7 +5,7 @@ import { EV, FILE_LIMITS } from "@innbot/shared";
 import { fileStore } from "../lib/fileStore";
 import { currentOrgId, currentUserId } from "../lib/currentUser";
 import { send } from "../inngest/client";
-import { createUpload, FileError, getFileRow, READ_SPAN, readText, toFileRef } from "../services/files";
+import { createUpload, FileError, getFileRow, readableFileRow, READ_SPAN, readText, toFileRef } from "../services/files";
 import { bad, HttpError, notFound } from "./http";
 
 const asHttp = (e: unknown) => (e instanceof FileError ? new HttpError(e.status, e.status === 413 ? "too_large" : e.status === 415 ? "unsupported" : e.status === 404 ? "not_found" : "bad_request", e.message) : e);
@@ -37,12 +37,12 @@ export const filesApi = new Hono()
     },
   )
   .get("/files/:id", async (c) => {
-    const row = await getFileRow(c.req.param("id"), currentUserId());
+    const row = await readableFileRow(c.req.param("id"));
     if (!row) throw notFound("File");
     return c.json(toFileRef(row));
   })
   .get("/files/:id/content", async (c) => {
-    const row = await getFileRow(c.req.param("id"), currentUserId());
+    const row = await readableFileRow(c.req.param("id"));
     if (!row) throw notFound("File");
     const bytes = await fileStore().get(row.blobKey);
     if (!bytes) throw notFound("File");
@@ -61,7 +61,7 @@ export const filesApi = new Hono()
     });
   })
   .get("/files/:id/text", async (c) => {
-    const row = await getFileRow(c.req.param("id"), currentUserId());
+    const row = await readableFileRow(c.req.param("id"));
     if (!row) throw notFound("File");
     const from = Number(c.req.query("from") ?? 0) || 0;
     const to = c.req.query("to") !== undefined ? Number(c.req.query("to")) || 0 : from + READ_SPAN;

@@ -2,13 +2,13 @@
 import { inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../db/client";
-import { mine } from "../db/scope";
+import { usable } from "../db/scope";
 import { oneShot } from "../inngest/models";
 import { configAt } from "./agents";
 
 export const routeWithModel = async (text: string, memberIds: string[]): Promise<string[] | null> => {
   if (memberIds.length === 0) return null;
-  const rows = await db().select().from(schema.agents).where(mine(schema.agents, inArray(schema.agents.id, memberIds)));
+  const rows = await db().select().from(schema.agents).where(usable(schema.agents, inArray(schema.agents.id, memberIds)));
   const roster = await Promise.all(
     rows
       .filter((r) => !r.archived && !r.deleted)

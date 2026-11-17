@@ -7,8 +7,8 @@ import { eventActor } from "../lib/tenant";
 import { newId } from "../lib/ids";
 import { decideRecipients, type RoutingPost } from "../lib/routing";
 import { send } from "../inngest/client";
-import { defaultAgentRow, getAgentRow } from "./agents";
-import { getChannelRow, joinChannel, memberIds, systemNote } from "./channels";
+import { defaultAgentRow, dmChannelFor, getAgentRow } from "./agents";
+import { getChannelRow, joinChannel, memberIds, peopleIn, systemNote } from "./channels";
 import { channelConversation, createRun, finishRun, getRunRow, taintRun } from "./runs";
 import { modelReady } from "../inngest/models";
 import { routeWithModel } from "./router";
@@ -101,6 +101,7 @@ export const startAgentWork = async (w: StartWork): Promise<{ runId: string; que
 const messageFiles = async (post: Post): Promise<NonNullable<MessageEventData["files"]>> => {
   const ids = post.attachments.flatMap((a) => (a.type === "file" ? [a.fileId] : []));
   if (!ids.length) return [];
+  // Files sent in a shared channel are readable by the run of whoever sent them (the initiator).
   const rows = await db().select().from(schema.files).where(mine(schema.files, inArray(schema.files.id, ids)));
   return ids.flatMap((id) => {
     const r = rows.find((x) => x.id === id);
@@ -118,6 +119,7 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
   if (!ch || !home) return { queuedFor: [], startedRuns: [] };
   const members = await memberIds(ch.id);
   const from = fromOf(post);
+  const people = ch.kind === "topic" ? ((await peopleIn([ch])).get(ch.id) ?? []).length : 1;
 
   const d = db();
   const [{ n: wakesLastHour } = { n: 0 }] = await d
@@ -132,7 +134,7 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
   }
 
   let routerPick: string[] | null = null;
-  if (from === "user" && ch.kind === "topic" && ch.letAgentsDecide && post.mentions.length === 0 && !quotedAgentId) {
+  if (from === "user" && ch.kind === "topic" && people <= 1 && ch.letAgentsDecide && post.mentions.length === 0 && !quotedAgentId) {
     routerPick = await routeWithModel(post.text, members).catch(() => null);
   }
 
@@ -145,15 +147,24 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
       memberIds: members,
       agentWakes: ch.agentWakes,
       letAgentsDecide: ch.letAgentsDecide,
+      people,
     },
     { from, authorAgentId: post.authorAgentId, mentions: post.mentions, hops: opts.hops ?? 0, quotedAgentId },
     wakesLastHour,
     routerPick,
   );
 
+  // An agent wakes only for someone who may use it (the run acts for them, §3).
+  const allowed: typeof decision.wake = [];
+  for (const w of decision.wake) {
+    if (await getAgentRow(w.agentId)) allowed.push(w);
+    else decision.blocked.push({ agentId: w.agentId, reason: "it isn't shared with you" });
+  }
+  decision.wake = allowed;
+  decision.joins = decision.joins.filter((id) => allowed.some((w) => w.agentId === id));
   for (const id of decision.joins) await joinChannel(ch.id, id);
   for (const b of decision.blocked) {
-    const a = await getAgentRow(b.agentId);
+    const [a] = await d.select({ slug: schema.agents.slug }).from(schema.agents).where(inWs(schema.agents, eq(schema.agents.id, b.agentId)));
     await systemNote(ch.id, `Didn't wake @${a?.slug ?? "agent"}: ${b.reason}.`);
   }
   if (decision.routed) {
@@ -187,7 +198,7 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
     }
     const res = await startAgentWork({
       agentId: w.agentId,
-      channelId: elsewhere ? elsewhere.dmChannelId : ch.id,
+      channelId: elsewhere ? await dmChannelFor(elsewhere) : ch.id,
       ...(elsewhere ? { replyTo: { channelId: ch.id, agentId: from === "user" ? null : post.authorAgentId } } : {}),
       text,
       postId: post.id,

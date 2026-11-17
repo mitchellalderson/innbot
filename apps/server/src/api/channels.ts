@@ -6,18 +6,27 @@ import { db, schema } from "../db/client";
 import { inWs, mine, owned, tenant } from "../db/scope";
 import { newId } from "../lib/ids";
 import { parseMentions } from "../lib/routing";
-import { defaultAgentRow } from "../services/agents";
+import { defaultAgentRow, getAgentRow, mentionableAgents } from "../services/agents";
 import {
   ACTIVE_RUN,
   activeRunsIn,
+  addPeople,
   createPost,
   getChannel,
   getChannelRow,
+  getOwnChannelRow,
   joinChannel,
   listChannels,
+  peopleIn,
   publishChannel,
+  removePerson,
+  systemNote,
   timelinePosts,
 } from "../services/channels";
+import { isMember, listPeople, namesOf, parsePeopleMentions } from "../services/people";
+import { bus } from "../lib/bus";
+import { actor, me } from "../lib/tenant";
+import { truncate } from "../lib/ids";
 import { deliverPost } from "../services/dispatch";
 import { toApproval, toBatch, toOutbox, toPost, toSecretRequest, toWait, toWorkCard } from "../services/map";
 import { createConversation } from "../services/runs";
@@ -42,15 +51,20 @@ export const channelsApi = new Hono()
     await db().insert(schema.channels).values({ ...owned(), id, kind: "topic", slug: b.slug, title: b.title, instructions: b.instructions ?? null, leadAgentId: b.leadAgentId ?? home?.id ?? null });
     // The default agent is always present.
     const members = new Set([home?.id, b.leadAgentId, ...(b.memberAgentIds ?? [])].filter((x): x is string => !!x));
-    for (const m of members) await db().insert(schema.channelMembers).values({ ...tenant(), channelId: id, agentId: m }).onConflictDoNothing();
+    for (const m of members) {
+      if (m !== home?.id && !(await getAgentRow(m))) continue; // only agents you can use
+      await db().insert(schema.channelMembers).values({ ...tenant(), channelId: id, agentId: m }).onConflictDoNothing();
+    }
+    if (b.memberUserIds?.length) await invite(id, b.memberUserIds);
     await publishChannel(id);
     return c.json(await getChannel(id));
   })
   .patch("/channels/:id", async (c) => {
     const id = c.req.param("id");
     const b = await body(c, UpdateChannelBody);
-    const ch = await getChannelRow(id);
-    if (!ch) throw notFound("Channel");
+    // Settings are the creator's; members invite people and agents (POST …/people, …/members).
+    const ch = await getOwnChannelRow(id);
+    if (!ch) throw (await getChannelRow(id)) ? new HttpError(403, "forbidden", "Only the person who made this channel can change it.") : notFound("Channel");
     if (b.slug && ch.kind === "topic") await ensureUniqueSlug(b.slug, id);
     await db()
       .update(schema.channels)
@@ -67,7 +81,8 @@ export const channelsApi = new Hono()
       .where(mine(schema.channels, eq(schema.channels.id, id)));
     // Making an agent lead makes it join.
     if (b.leadAgentId) await joinChannel(id, b.leadAgentId);
-    for (const m of b.memberAgentIds ?? []) await joinChannel(id, m);
+    for (const m of b.memberAgentIds ?? []) if (await getAgentRow(m)) await joinChannel(id, m);
+    if (b.memberUserIds?.length) await invite(id, b.memberUserIds);
     await publishChannel(id);
     return c.json(await getChannel(id));
   })
@@ -75,8 +90,37 @@ export const channelsApi = new Hono()
     const id = c.req.param("id");
     const b = await body(c, z.object({ agentIds: z.array(z.string()) }));
     if (!(await getChannelRow(id))) throw notFound("Channel");
-    for (const a of b.agentIds) await joinChannel(id, a);
+    for (const a of b.agentIds) {
+      if (!(await getAgentRow(a))) throw bad("Add only agents you can use.");
+      await joinChannel(id, a);
+    }
     return c.json(await getChannel(id));
+  })
+  .get("/people", async (c) => c.json(await listPeople()))
+  .post("/channels/:id/people", async (c) => {
+    const id = c.req.param("id");
+    const b = await body(c, z.object({ userIds: z.array(z.string()).min(1) }));
+    const ch = await getChannelRow(id);
+    if (!ch) throw notFound("Channel");
+    if (ch.kind !== "topic") throw bad("Only channels hold several people. Home and DMs are yours alone.");
+    await invite(id, b.userIds);
+    await publishChannel(id);
+    return c.json(await getChannel(id));
+  })
+  .delete("/channels/:id/people/:userId", async (c) => {
+    const id = c.req.param("id");
+    const userId = c.req.param("userId");
+    const ch = await getChannelRow(id);
+    if (!ch || ch.kind !== "topic") throw notFound("Channel");
+    if (userId === ch.ownerUserId) throw bad("The person who made a channel can't leave it. Archive it instead.");
+    if (userId !== me() && ch.ownerUserId !== me()) throw new HttpError(403, "forbidden", "Only the channel's creator can remove someone else.");
+    // Tell them before they lose sight of it.
+    await publishChannel(id);
+    await removePerson(id, userId);
+    const names = await namesOf([userId, me()]);
+    await systemNote(id, userId === me() ? `${names.get(userId)} left` : `${names.get(me())} removed ${names.get(userId)}`);
+    await publishChannel(id);
+    return c.json({ ok: true });
   })
   .get("/channels/:id/timeline", async (c) => {
     const id = c.req.param("id");
@@ -95,8 +139,8 @@ export const channelsApi = new Hono()
     }
     const batches = await d.select().from(schema.subagentBatches).where(inWs(schema.subagentBatches, eq(schema.subagentBatches.channelId, id), gte(schema.subagentBatches.createdAt, since)));
     const approvals = await d.select().from(schema.approvals).where(inWs(schema.approvals, eq(schema.approvals.channelId, id), or(eq(schema.approvals.status, "pending"), gte(schema.approvals.createdAt, since))));
-    const secretRequests = await d.select().from(schema.secretRequests).where(inWs(schema.secretRequests, eq(schema.secretRequests.channelId, id), or(eq(schema.secretRequests.status, "pending"), gte(schema.secretRequests.createdAt, since))));
-    const outbox = await d.select().from(schema.outbox).where(inWs(schema.outbox, eq(schema.outbox.channelId, id), eq(schema.outbox.status, "queued")));
+    const secretRequests = await d.select().from(schema.secretRequests).where(inWs(schema.secretRequests, eq(schema.secretRequests.channelId, id), eq(schema.secretRequests.initiatorUserId, me()), or(eq(schema.secretRequests.status, "pending"), gte(schema.secretRequests.createdAt, since))));
+    const outbox = await d.select().from(schema.outbox).where(inWs(schema.outbox, eq(schema.outbox.channelId, id), eq(schema.outbox.initiatorUserId, me()), eq(schema.outbox.status, "queued")));
     const convs = await d.select({ id: schema.conversations.id }).from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.channelId, id)));
     const waits = convs.length ? await d.select().from(schema.waits).where(inWs(schema.waits, inArray(schema.waits.conversationId, convs.map((x) => x.id)), eq(schema.waits.status, "waiting"))) : [];
     return c.json({
@@ -124,17 +168,29 @@ export const channelsApi = new Hono()
     const files = await filesForMessage(b.fileIds ?? [], currentUserId()).catch((e) => {
       throw e instanceof FileError ? new HttpError(e.status, e.status === 404 ? "not_found" : e.status === 413 ? "too_large" : "bad_request", e.message) : e;
     });
-    const agents = await db().select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents).where(mine(schema.agents, eq(schema.agents.deleted, false)));
+    // @agent wakes it only if you can use it; @person notifies someone in this channel (nothing wakes).
+    const agents = await mentionableAgents();
+    const inChannel = new Set((await peopleIn([ch])).get(ch.id) ?? []);
+    const people = (await listPeople()).filter((p) => inChannel.has(p.id) && !p.isYou);
+    const mentionUserIds = parsePeopleMentions(b.text, people);
     const post = await createPost({
       channelId: id,
       kind: "user",
       text: b.text,
+      mentionUserIds,
       mentions: parseMentions(b.text, agents),
       quotePostId: b.quotePostId ?? null,
       clientId: b.clientId,
       attachments: files.map((f) => ({ type: "file" as const, fileId: f.id, name: f.name, mime: f.mime, size: f.size, kind: f.kind })),
     });
     if (files.length) await recordUses(files.map((f) => f.id), id, post.id);
+    if (mentionUserIds.length) {
+      const from = (await namesOf([me()])).get(me());
+      const where = ch.kind === "topic" ? `#${ch.slug}` : ch.title;
+      for (const userId of mentionUserIds) {
+        bus.publishTo({ orgId: actor().orgId, userId }, { type: "notify", kind: "mention", title: `${from} mentioned you in ${where}`, body: truncate(b.text, 140), channelId: id, refId: post.id });
+      }
+    }
     const routed = await deliverPost(post);
     return c.json({ post, ...routed });
   })
@@ -225,4 +281,20 @@ export const moveConversation = async (convId: string, toChannelId: string) => {
     tainted, // taint travels with moved conversations
     attachments: [{ type: "pointer", channelId: conv.channelId, label: "Where it started" }],
   });
+};
+
+/** Invites workspace members to a topic channel, with a note and a notification for each. */
+const invite = async (channelId: string, userIds: string[]) => {
+  const ch = await getChannelRow(channelId);
+  if (!ch) throw notFound("Channel");
+  const already = new Set((await peopleIn([ch])).get(ch.id) ?? []);
+  const fresh = [...new Set(userIds)].filter((u) => !already.has(u));
+  for (const u of fresh) if (!(await isMember(u))) throw bad("Invite only people in this workspace.");
+  if (!fresh.length) return;
+  await addPeople(channelId, fresh);
+  const names = await namesOf([me(), ...fresh]);
+  await systemNote(channelId, `${names.get(me())} added ${fresh.map((u) => names.get(u)).join(", ")}`);
+  for (const userId of fresh) {
+    bus.publishTo({ orgId: actor().orgId, userId }, { type: "notify", kind: "mention", title: `${names.get(me())} added you to #${ch.slug}`, body: ch.title, channelId, refId: null });
+  }
 };

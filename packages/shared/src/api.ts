@@ -2,6 +2,8 @@
 // The web client and the server both import these schemas; the server validates bodies with them.
 import { z } from "zod";
 import {
+  AgentSharing,
+  Person,
   FileRef,
   ActivationPlan,
   Agent,
@@ -92,6 +94,8 @@ export const CreateChannelBody = z.object({
   instructions: z.string().nullable().optional(),
   leadAgentId: z.string().optional(),
   memberAgentIds: z.array(z.string()).optional(),
+  /** Accounts phase 2 (additive): people to invite (members of the workspace). */
+  memberUserIds: z.array(z.string()).optional(),
 });
 export const UpdateChannelBody = CreateChannelBody.partial().extend({
   agentWakes: z.boolean().optional(),
@@ -219,6 +223,13 @@ export const routes = {
   newTopic: { method: "POST", path: "/channels/:id/new-topic", res: z.object({ ok: z.boolean() }) },
   markRead: { method: "POST", path: "/channels/:id/read", res: z.object({ ok: z.boolean() }) },
   answerSuggestion: { method: "POST", path: "/channel-suggestions/:id", body: z.object({ accept: z.boolean(), move: z.array(z.string()).default([]) }), res: z.object({ channel: Channel.nullable() }) },
+  // Accounts phase 2 (additive)
+  people: { method: "GET", path: "/people", res: z.array(Person) },
+  addPeople: { method: "POST", path: "/channels/:id/people", body: z.object({ userIds: z.array(z.string()) }), res: Channel },
+  removePerson: { method: "DELETE", path: "/channels/:id/people/:userId", res: z.object({ ok: z.boolean() }) },
+  agentSharing: { method: "GET", path: "/agents/:id/sharing", res: AgentSharing },
+  setAgentSharing: { method: "PUT", path: "/agents/:id/sharing", body: AgentSharing, res: AgentSharing },
+  removeMember: { method: "POST", path: "/members/:userId/remove", res: z.object({ ok: z.boolean(), agents: z.number(), routines: z.number(), files: z.number(), secrets: z.number(), channels: z.number() }) },
   moveConversation: { method: "POST", path: "/conversations/:id/move", body: z.object({ toChannelId: z.string() }), res: z.object({ ok: z.boolean() }) },
 
   getRun: { method: "GET", path: "/runs/:id", res: RunDetail },

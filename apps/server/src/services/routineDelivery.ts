@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Initiative } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { inWs, mine, tenant } from "../db/scope";
+import { mentionableAgents } from "./agents";
 import { bus } from "../lib/bus";
 import { newId, truncate } from "../lib/ids";
 import { parseMentions } from "../lib/routing";
@@ -81,8 +82,7 @@ export const deliverRoutineResult = async (r: { routineId: string; runId: string
     return;
   }
 
-  const agentRows = await d.select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents).where(mine(schema.agents));
-  const mentions = r.failed ? [] : parseMentions(body, agentRows).filter((id) => id !== routine.agentId);
+  const mentions = r.failed ? [] : parseMentions(body, await mentionableAgents()).filter((id) => id !== routine.agentId);
   const quietOutbox = await d.select({ n: sql<number>`count(*)::int` }).from(schema.outbox).where(inWs(schema.outbox, eq(schema.outbox.runId, r.runId), eq(schema.outbox.status, "queued")));
   const waiting = quietOutbox[0]?.n ?? 0;
   const post = await createPost({

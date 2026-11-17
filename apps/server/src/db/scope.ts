@@ -6,14 +6,19 @@
 //   db().insert(t.posts).values({ ...tenant(), ...row })                      // stamps orgId
 //
 // `mine()` is for tables with an owner column (agents, channels, routines, docs, secrets, providers,
-// settings, memories, files, spend): in phase 1 only the owner sees them. Phase 2 widens it with
-// agentAccess and channel members, in these helpers rather than at every call site.
+// settings, memories, files, spend): only the owner. It is what every write and every config read uses.
+//
+// Phase 2 (sharing) widens reads in two helpers, not at every call site:
+// - `usable(t.agents)`: agents I own, plus agents shared with me or with the whole workspace for use
+//   (agent_access). Someone with use access can talk to it, never see or change its config (§13).
+// - `visible(t.channels)`: channels I own, plus topic channels I'm a person in (channel_people).
 //
 // Tests install a query guard (installQueryGuard) that records any SQL touching a tenant table
 // without an "org_id" in it, unless it ran inside asSystem().
-import { and, eq, type SQL } from "drizzle-orm";
+import { and, eq, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { isSystem, me, ws } from "../lib/tenant";
+import type { agents as agentsT, channels as channelsT } from "./schema";
 
 type Cond = SQL | undefined;
 
@@ -26,6 +31,35 @@ const ownerCol = (t: Owned): AnyPgColumn => ("ownerUserId" in t ? t.ownerUserId 
 
 /** Rows of the current workspace that the current user owns. */
 export const mine = (t: Owned, ...conds: Cond[]): SQL => and(eq(t.orgId, ws()), eq(ownerCol(t), me()), ...conds)!;
+
+/**
+ * Agents the current user may use: their own, or shared with them (or with everyone in the workspace)
+ * and not archived. Reads only: config, archive and delete stay on `mine()`.
+ */
+export const usable = (t: typeof agentsT, ...conds: Cond[]): SQL =>
+  and(
+    eq(t.orgId, ws()),
+    or(
+      eq(t.ownerUserId, me()),
+      and(
+        eq(t.archived, false),
+        eq(t.deleted, false),
+        sql`exists (select 1 from "agent_access" aa where aa."org_id" = ${t.orgId} and aa."agent_id" = ${t.id} and ((aa."principal_type" = 'user' and aa."principal_id" = ${me()}) or aa."principal_type" = 'org'))`,
+      ),
+    ),
+    ...conds,
+  )!;
+
+/** Channels the current user can see: their own (Home, DMs, topics they made) and topics they are a person in. */
+export const visible = (t: typeof channelsT, ...conds: Cond[]): SQL =>
+  and(
+    eq(t.orgId, ws()),
+    or(
+      eq(t.ownerUserId, me()),
+      sql`exists (select 1 from "channel_people" cp where cp."org_id" = ${t.orgId} and cp."channel_id" = ${t.id} and cp."user_id" = ${me()})`,
+    ),
+    ...conds,
+  )!;
 
 /** Values to spread into an insert: the current workspace. */
 export const tenant = () => ({ orgId: ws() });

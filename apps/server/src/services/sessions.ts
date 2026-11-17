@@ -76,7 +76,7 @@ export const summarizeTopic = async (channelId: string, sessionIds: string[]): P
   const divider = await latestDivider(channelId);
   if (!divider) return "";
   const posts = await previousTopicPosts(channelId, divider);
-  const agents = await d.select({ id: schema.agents.id, name: schema.agents.name }).from(schema.agents).where(mine(schema.agents));
+  const agents = await d.select({ id: schema.agents.id, name: schema.agents.name }).from(schema.agents).where(inWs(schema.agents));
   const names = new Map(agents.map((a) => [a.id, a.name]));
 
   let carry: string;

@@ -22,6 +22,7 @@ import type {
   Settings,
   Trigger,
 } from "@innbot/shared";
+import { sql } from "drizzle-orm";
 import type { z } from "zod";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
@@ -51,6 +52,25 @@ export const agents = pgTable("agents", {
   createdAt: createdAt(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 }, (t) => [uniqueIndex("agents_org_owner_slug").on(t.orgId, t.ownerUserId, t.slug)]);
+
+/**
+ * Who else may use an agent (accounts §3, decided §13): "use" only. Someone it is shared with can talk
+ * to it, @mention it and delegate to it, never see its config, persona, tools, connectors or memory.
+ * `principalType` "org" shares with every member of the workspace (`principalId` is then the orgId).
+ */
+export const agentAccess = pgTable(
+  "agent_access",
+  {
+    orgId: orgCol(),
+    agentId: text("agent_id").notNull(),
+    principalType: text("principal_type").$type<"user" | "org">().notNull(),
+    principalId: text("principal_id").notNull(),
+    level: text("level").$type<"use">().notNull().default("use"),
+    grantedByUserId: text("granted_by_user_id").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ name: "agent_access_pk", columns: [t.orgId, t.agentId, t.principalType, t.principalId] })],
+);
 
 /** Immutable: one row per config version. Runs freeze the version they started with. */
 export const agentConfigVersions = pgTable(
@@ -83,7 +103,24 @@ export const channels = pgTable("channels", {
   workingFolder: text("working_folder"),
   archived: boolean("archived").notNull().default(false),
   createdAt: createdAt(),
-});
+}, (t) => [
+  // A DM is keyed by (agent, user): someone talking to a shared agent gets their own (accounts §5).
+  uniqueIndex("channels_dm_per_user").on(t.orgId, t.ownerUserId, t.agentId).where(sql`kind = 'dm'`),
+]);
+
+/** People in a topic channel (accounts §5). The creator is the owner; members are invited by members. */
+export const channelPeople = pgTable(
+  "channel_people",
+  {
+    orgId: orgCol(),
+    channelId: text("channel_id").notNull(),
+    userId: text("user_id").notNull(),
+    role: text("role").$type<"owner" | "member">().notNull().default("member"),
+    invitedByUserId: text("invited_by_user_id"),
+    joinedAt: createdAt(),
+  },
+  (t) => [primaryKey({ name: "channel_people_pk", columns: [t.orgId, t.channelId, t.userId] }), index("channel_people_user").on(t.orgId, t.userId)],
+);
 
 /** Unread is per user (accounts): the newest post each user has seen in a channel. */
 export const channelReads = pgTable(
@@ -169,9 +206,13 @@ export const posts = pgTable(
     sessionId: text("session_id"),
     kind: text("kind").notNull(),
     authorAgentId: text("author_agent_id"),
+    /** The person who wrote a user post (channels hold several people). */
+    authorUserId: text("author_user_id"),
     authorLabel: text("author_label"),
     text: text("text").notNull(),
     mentions: jsonb("mentions").$type<string[]>().notNull().default([]),
+    /** People @mentioned (they are notified; nothing wakes). */
+    mentionUserIds: jsonb("mention_user_ids").$type<string[]>().notNull().default([]),
     quotePostId: text("quote_post_id"),
     runId: text("run_id"),
     tainted: boolean("tainted").notNull().default(false),
@@ -676,6 +717,8 @@ export const files = pgTable(
     channelId: text("channel_id"),
     conversationId: text("conversation_id"),
     deletedAt: ts("deleted_at"),
+    /** Its owner left the workspace (§13): kept readable only where it was already shared. */
+    archivedAt: ts("archived_at"),
     createdAt: createdAt(),
   },
   (t) => [index("files_owner_sha").on(t.orgId, t.ownerUserId, t.sha256)],

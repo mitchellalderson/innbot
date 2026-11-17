@@ -280,7 +280,7 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
   });
 };
 
-const agentName = async (id: string) => (await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, id))))[0]?.name;
+const agentName = async (id: string) => (await db().select().from(schema.agents).where(inWs(schema.agents, eq(schema.agents.id, id))))[0]?.name;
 
 /** Builds a tool.step / tool.group from a spec, bound to this run. */
 export const makeTool = <I>(spec: ToolSpec<I>, run: RunCtx) => {
