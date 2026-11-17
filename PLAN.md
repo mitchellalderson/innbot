@@ -90,7 +90,21 @@ Research and decisions: `docs/research/accounts-and-orgs.md`.
   - Per-user live channels.
   - Clerk sign-in, a workspace switcher and sign-out on the web.
   - Phase 1 keeps everything a user makes private to them inside a workspace.
-- **Next (phase 2):** sharing agents for use only, people in channels (mentions-only), per-channel live topics, a KMS key-encryption key with per-scope data keys, and S3 ACLs.
+- **Phase 2 built** (branch `claude/accounts-phase-2-*`, migration `0011_sharing`):
+  - `agent_access`: share an agent with named members or the whole workspace, for use only. `usable()` in
+    `db/scope.ts` widens agent reads; config, memory, tools, sharing, archive and delete stay on `mine()`.
+    Each person gets their own DM with a shared agent (`dmChannelFor`).
+  - Runs act for the initiator: their model keys, secrets (missing ones go through `request_secret`, never the
+    owner's), the lower ceiling, their spend, their memory scope. Approvals answer only to the initiator.
+  - `channel_people`: invites, `@person` notifies, mentions-only with two or more people, per-person unread,
+    the digest names who said what. Other members' posts don't taint; they're framed as attributed context.
+  - Live events about a shared channel fan out to its people's own channels (tokens stay per user).
+  - Leaving (Clerk webhook or `POST /api/members/:id/remove`) archives agents, routines and files, deletes
+    secrets and model keys, and removes the member from channels and shares.
+  - Files posted in a channel are readable by its people (download only; agents still read only the
+    initiator's own files).
+- **Next (phase 3):** a KMS key-encryption key with per-scope data keys, S3 file ACLs, org secrets, custom
+  permissions, an admin console, RLS.
 - Decided, still to build: users own agents and can share them; channels hold both people and agents.
   - Decided 2026-11-17: shared agents can be talked to, never configured; no credential lending
     (everyone brings their own keys; the owner keeps the agent and its connectors); model keys are

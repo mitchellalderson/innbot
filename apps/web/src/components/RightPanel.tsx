@@ -104,17 +104,21 @@ function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void
   const [memory, setMemory] = useState<Memory[] | null>(null);
   const [usage, setUsage] = useState<RouteRes<"usage"> | null>(null);
   const [role, setRole] = useState<string | null>(null);
+  // Shared with me for use only (accounts §13): its setup, tools and memory are its owner's.
+  const own = a?.access !== "use";
 
   useEffect(() => {
     setRuns(null);
     callGap("listRuns", { query: { agentId } }).then(setRuns).catch(() => setRunsHidden(true));
-    api.agentRecentWork({ params: { id: agentId } }).then(setRecent).catch(() => setRecent([]));
-    api.agentTools({ params: { id: agentId } }).then(setTools).catch(() => setTools([]));
-    api.agentMemory({ params: { id: agentId } }).then(setMemory).catch(() => setMemory([]));
+    if (own) {
+      api.agentRecentWork({ params: { id: agentId } }).then(setRecent).catch(() => setRecent([]));
+      api.agentTools({ params: { id: agentId } }).then(setTools).catch(() => setTools([]));
+      api.agentMemory({ params: { id: agentId } }).then(setMemory).catch(() => setMemory([]));
+    }
     api.usage().then(setUsage).catch(() => undefined);
     api.getAgent({ params: { id: agentId } }).then((x) => setRole(x.config.role)).catch(() => undefined);
     void loadRoutines({ agentId }).catch(() => undefined);
-  }, [agentId]);
+  }, [agentId, own]);
 
   if (!a) return null;
   const spend = usage?.byAgent.find((x) => x.agentId === agentId)?.usdToday;
@@ -128,10 +132,11 @@ function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void
           <div className="min-w-0 flex-1">
             <p className="font-medium text-text">{a.name}</p>
             <p className="font-mono text-xs text-subtle">@{a.slug}</p>
+            {!own && <p className="text-sm text-muted">Shared by {a.ownerName ?? "a teammate"}</p>}
             <Status status={a.status} className="mt-1 text-sm" />
           </div>
-          <Button size="sm" variant="secondary" icon={<Pencil size={14} strokeWidth={1.75} />} onClick={() => useUI.setState({ agentSheet: { mode: "edit", agentId } })}>
-            Edit
+          <Button size="sm" variant="secondary" icon={own ? <Pencil size={14} strokeWidth={1.75} /> : undefined} onClick={() => useUI.setState({ agentSheet: { mode: "edit", agentId } })}>
+            {own ? "Edit" : "About"}
           </Button>
         </div>
         {role && <p className="border-b border-subtle px-4 py-3 text-sm text-muted">{role}</p>}
@@ -158,7 +163,7 @@ function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void
           </Section>
         )}
 
-        <Section title="Recent work" count={recent?.length}>
+        {own && <Section title="Recent work" count={recent?.length}>
           {!recent ? (
             <Spinner />
           ) : recent.length === 0 ? (
@@ -176,7 +181,7 @@ function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void
               ))}
             </ul>
           )}
-        </Section>
+        </Section>}
 
         <Section
           title="Routines"
@@ -197,7 +202,7 @@ function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void
           </p>
         </Section>
 
-        <Section title="Tools" count={tools?.length} defaultOpen={false}>
+        {own && <Section title="Tools" count={tools?.length} defaultOpen={false}>
           <ul>
             {(tools ?? []).map((t) => (
               <li key={`${t.source}-${t.name}`} className="flex flex-col py-1.5">
@@ -210,11 +215,11 @@ function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void
               </li>
             ))}
           </ul>
-        </Section>
+        </Section>}
 
-        <Section title="Memory" count={memory?.length} defaultOpen={false}>
+        {own && <Section title="Memory" count={memory?.length} defaultOpen={false}>
           <MemoryList agentId={agentId} />
-        </Section>
+        </Section>}
       </div>
     </>
   );

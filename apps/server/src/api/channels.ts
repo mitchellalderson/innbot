@@ -293,7 +293,11 @@ const invite = async (channelId: string, userIds: string[]) => {
   if (!fresh.length) return;
   await addPeople(channelId, fresh);
   const names = await namesOf([me(), ...fresh]);
-  await systemNote(channelId, `${names.get(me())} added ${fresh.map((u) => names.get(u)).join(", ")}`);
+  const solo = already.size <= 1;
+  await systemNote(
+    channelId,
+    `${names.get(me())} added ${fresh.map((u) => names.get(u)).join(", ")}${solo ? ". With more than one person here, agents answer only when @mentioned." : ""}`,
+  );
   for (const userId of fresh) {
     bus.publishTo({ orgId: actor().orgId, userId }, { type: "notify", kind: "mention", title: `${names.get(me())} added you to #${ch.slug}`, body: ch.title, channelId, refId: null });
   }

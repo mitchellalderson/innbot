@@ -120,6 +120,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               </Tooltip>
             }
             label={a.name}
+            hint={a.access === "use" ? `Shared by ${a.ownerName ?? "a teammate"}` : a.shared ? "Shared" : undefined}
             sub={a.status === "working" || a.status === "needs_you" ? STATUS_WORD[a.status] : undefined}
             waiting={a.waitingCount}
             unread={a.unread}
@@ -222,6 +223,7 @@ function Row({
   onClick,
   icon,
   label,
+  hint,
   sub,
   waiting,
   unread,
@@ -231,6 +233,8 @@ function Row({
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
+  /** Quiet second word after the name, e.g. "Shared by Alice". */
+  hint?: string;
   sub?: string;
   waiting?: number;
   unread?: boolean;
@@ -248,7 +252,10 @@ function Row({
     >
       {selected && <span aria-hidden className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-full bg-accent-text" />}
       {icon}
-      <span className={cx("min-w-0 flex-1 truncate", unread && !waiting ? "font-medium text-text" : "text-text")}>{label}</span>
+      <span className={cx("min-w-0 flex-1 truncate", unread && !waiting ? "font-medium text-text" : "text-text")}>
+        {label}
+        {hint && <span className="ml-1.5 text-xs font-normal text-subtle">{hint}</span>}
+      </span>
       {sub && <span className="sr-only">{sub}</span>}
       {working && !waiting && (
         <span title="Working" aria-label="Working" className="inline-flex">
