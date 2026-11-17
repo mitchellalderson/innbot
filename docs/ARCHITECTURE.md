@@ -161,9 +161,13 @@ connect. Moving credentials to the host closes that for good.
   once and reused. The sandbox's only way out to the network is a shim program (`innbot-http`) on
   its `PATH`, and the shim's handler runs on our server: that's the bridge above.
 - Sandbox operations are durable steps, so a retry doesn't recreate the machine or repeat a call.
-- Locally (Dev Server, no Cloud plan) the same Lua runs in a WebAssembly interpreter (`wasmoon`)
-  with the same bridge, so behaviour is identical. With `inngest login`, the Dev Server proxies
-  sandboxes to your Cloud account.
+- **On Inngest Cloud, sandboxes only.** Every connector call, test and watch runs in a sandbox, and
+  there is no fallback: a call that can't get one fails rather than run in-process. The Test button
+  runs its test as an Inngest function so it gets a sandbox too, and the activation card shows the
+  result.
+- **On the Dev Server** (which can't run sandboxes) the same Lua runs in a WebAssembly interpreter
+  (`wasmoon`) inside the server, with the same bridge and the same restrictions: no direct network,
+  no files, no credentials. With `inngest login`, the Dev Server can proxy real sandboxes instead.
 
 **Why sandboxes:** agent-written code is untrusted by definition. An isolated machine with no
 direct network and no credentials means a bad connector can waste time, but it can't leak a key or

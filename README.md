@@ -43,7 +43,7 @@ Open http://localhost:5173. The Chief of Staff welcomes you and introduces the t
 | Variable | What it does |
 |---|---|
 | `INNGEST_TRANSPORT` | `connect` (default): the server opens an outbound Connect worker. `serve`: mount `/api/inngest` instead. |
-| `CONNECTOR_DRIVER` | `auto` (WASM locally, Inngest Sandboxes with a signing key), `wasm` or `inngest-sandbox`. For Cloud sandboxes from your Mac, run `npx inngest-cli@latest login`, then set `inngest-sandbox`. |
+| `CONNECTOR_DRIVER` | Dev Server only: `auto`/`wasm` run connectors in WASM, `inngest-sandbox` uses Cloud sandboxes after `npx inngest-cli@latest login`. On Inngest Cloud connectors always run in sandboxes. |
 | `AUTH_MODE` | `none` (default): no sign-in, one owner. `clerk`: sign-in and workspaces; set the `CLERK_*` keys. |
 | `DATABASE_URL` | Postgres. Blank uses a local PGlite file in `.data/`. |
 | `FILE_STORE` | `local` (default) or `s3` for uploads. |

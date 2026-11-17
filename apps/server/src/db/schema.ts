@@ -543,6 +543,8 @@ export const connectorTestRuns = pgTable(
     replayed: boolean("replayed").notNull(),
     durationMs: integer("duration_ms").notNull(),
     by: text("by").notNull(),
+    /** False while a sandboxed test is still running; the card shows finished ones. */
+    finished: boolean("finished").notNull().default(true),
     createdAt: createdAt(),
   },
   (t) => [index("ctr_pkg_hash").on(t.packageId, t.hash)],

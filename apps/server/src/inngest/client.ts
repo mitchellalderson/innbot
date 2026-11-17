@@ -3,7 +3,7 @@ import { env } from "../env";
 import { sandboxMiddleware } from "inngest/experimental";
 import { createAgents } from "inngest/experimental/agents";
 import { z } from "zod";
-import { ApprovalAnsweredData, EV, EventActor, MessageEventData, RoutineFireData, WatchPollData } from "@innbot/shared";
+import { ApprovalAnsweredData, EV, EventActor, MessageEventData, RoutineFireData, WatchPollData, ConnectorTestData } from "@innbot/shared";
 import { TenantMiddleware } from "./tenantMiddleware";
 
 // sandboxMiddleware() adds step.sandbox, which the Lua connector driver uses (spec §3, PLAN.md).
@@ -21,6 +21,7 @@ export const secretAnswered = eventType(EV.secretAnswered, {
 });
 export const routineFire = eventType(EV.routineFire, { schema: RoutineFireData });
 export const watchPoll = eventType(EV.watchPoll, { schema: WatchPollData });
+export const connectorTestEvent = eventType(EV.connectorTest, { schema: ConnectorTestData });
 export const waitCreated = eventType(EV.waitCreated, { schema: z.object({ actor, waitId: z.string() }) });
 export const waitCancelled = eventType(EV.waitCancelled, { schema: z.object({ actor, waitId: z.string() }) });
 export const runStop = eventType(EV.runStop, { schema: z.object({ actor, runId: z.string(), conversationId: z.string() }) });

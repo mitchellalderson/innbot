@@ -31,7 +31,7 @@ on your laptop, see the [README](../README.md).
 
 | Service | What for | What you need from it |
 |---|---|---|
-| **Inngest Cloud** | Runs every agent run, routine and step; Realtime for live updates; Sandboxes for connectors | An app environment (Production, or a branch environment for staging). Its **event key** and **signing key**. Sandboxes need a plan that includes them; check the environment's sandbox concurrency limit (we hit it earlier in the demo org). |
+| **Inngest Cloud** | Runs every agent run, routine and step; Realtime for live updates; Sandboxes for connectors | An app environment (Production, or a branch environment for staging). Its **event key** and **signing key**. **Sandboxes are required**: on Cloud every connector runs in one, so you need a plan that includes them and enough sandbox concurrency (we hit the limit earlier in the demo org). |
 | **Postgres** | All state | A database URL. Postgres 15+. Neon, Supabase, RDS or Fly Postgres all work. |
 | **S3-compatible storage** | Uploaded files | A private bucket and an access key limited to it. AWS S3, Cloudflare R2 or MinIO. |
 | **Clerk** | Sign-in and organisations (workspaces) | An application, with **Organizations turned on** for shared workspaces. Publishable key, secret key, and optionally the JWT public key and a webhook. |
@@ -183,7 +183,7 @@ Live updates don't go through your proxy: the browser gets a short-lived token f
 | `S3_PREFIX` | none | Folder inside the bucket |
 | `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | none | Server-wide model keys. With accounts they're used **only** if `SHARED_MODEL_KEYS=1`; otherwise each person adds their own. |
 | `SHARED_MODEL_KEYS` | off | `1` lets every user run on the server's model keys (you pay for everyone). |
-| `CONNECTOR_DRIVER` | `auto` | `auto` uses Inngest Sandboxes when a signing key is set. `wasm` runs Lua in-process instead, e.g. if your plan has no sandboxes or you hit the concurrency limit. |
+| `CONNECTOR_DRIVER` | `auto` | Ignored on Inngest Cloud: there every connector runs in an Inngest Sandbox, with no in-process fallback. Only matters on the Dev Server. |
 | `INNGEST_ENV` | none | Inngest branch environment name |
 | `INNGEST_TRANSPORT` | `connect` | `serve` mounts `/api/inngest` for Inngest to call instead; you then register that URL in the dashboard. |
 | `WEB_DIST` | `apps/web/dist` | Where the built web app is. `off` stops the server serving it. |
@@ -202,8 +202,8 @@ Live updates don't go through your proxy: the browser gets a short-lived token f
 3. Add a model key in Settings and send a message: the reply streams in.
 4. Upload a file and download it again (checks S3).
 5. Run a built-in connector tool, e.g. ask Scout for today's Hacker News stories. In the Inngest
-   dashboard the run should show sandbox steps (checks Sandboxes; switch to
-   `CONNECTOR_DRIVER=wasm` if it fails on limits).
+   dashboard the run should show sandbox steps. On Cloud connectors only run in sandboxes, so if
+   this fails on limits, raise the environment's sandbox concurrency; there is no fallback.
 6. Press Stop on a running reply: the run shows as cancelled in Inngest.
 7. Invite a second person to the organisation and share an agent with them.
 8. If you use MCP servers with OAuth: add one and sign in (checks `PUBLIC_URL`).

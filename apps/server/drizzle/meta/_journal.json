@@ -99,6 +99,13 @@
       "when": 1794927696271,
       "tag": "0013_connector_test_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1794928275673,
+      "tag": "0014_connector_test_finished",
+      "breakpoints": true
     }
   ]
 }

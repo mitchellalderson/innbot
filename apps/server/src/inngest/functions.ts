@@ -19,8 +19,8 @@ import { finishRun, getConversation, getRunRow } from "../services/runs";
 
 const STALE_RUN_MS = 3 * 3600_000;
 const STALE_WAITING_MS = 12 * 3600_000;
-import { fileUploaded, inngest, messageSent, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
-import { driverKind, runConnectorWatch } from "../services/connectors";
+import { connectorTestEvent, fileUploaded, inngest, messageSent, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
+import { driverKind, runConnectorTool, runConnectorWatch } from "../services/connectors";
 import { dueWatchPolls, planWatchPoll, recordWatchPoll } from "../services/watches";
 import { extractAndStore, markFailed } from "../services/files";
 import { summarizeTopic } from "../services/sessions";
@@ -412,6 +412,23 @@ export const queuedWatchdog = inngest.createFunction(
   },
 );
 
-export const functions = [routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog];
+/**
+ * A connector test from the Test button, run where connectors really run: in an Inngest Sandbox when
+ * that's the driver (always on Cloud). The API waits on the test row it named; tests don't retry.
+ */
+export const connectorTestRun = inngest.createFunction(
+  { id: "connector-test", name: "Connector test", triggers: [connectorTestEvent], retries: 0, idempotency: "event.data.testRunId" },
+  async ({ event, step }) => {
+    const d = event.data;
+    const args = { packageId: d.packageId, hash: d.hash, tool: d.tool, input: d.input, account: d.account, mode: "test" as const, testRunId: d.testRunId };
+    const res =
+      driverKind() === "inngest-sandbox"
+        ? await runConnectorTool({ ...args, sandbox: { step } })
+        : await step.run("test", () => runConnectorTool(args));
+    return { ok: res.ok, driver: res.driver };
+  },
+);
+
+export const functions = [connectorTestRun, routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog];
 
 

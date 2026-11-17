@@ -3,7 +3,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { seedPackages } from "@innbot/connectors";
 import { initDb } from "../src/db/client";
-import { activationPlan, runConnectorTool, saveDraft } from "../src/services/connectors";
+import { env } from "../src/env";
+import { activationPlan, driverKind, NO_SANDBOX, runConnectorTool, saveDraft } from "../src/services/connectors";
 
 vi.mock("../src/inngest/client", async (orig) => ({ ...(await orig<object>()), send: vi.fn(async () => {}) }));
 
@@ -50,5 +51,29 @@ describe("connector test evidence", () => {
     expect(run).toMatchObject({ ok: false, by: "You" });
     expect(run!.calls[0]).toMatchObject({ status: 0 });
     expect(run!.calls[0]!.url).toContain("evil.example");
+  });
+
+  it("records a sandboxed test in steps, so replays don't lose or repeat it", async () => {
+    const { packageId, hash } = await draft("hn-steps", hn.files);
+    const run = vi.fn(async (_id: string, fn: () => Promise<unknown>) => fn());
+    await runConnectorTool({ packageId, hash, tool: "search_stories", input: { query: "a" }, mode: "test", sandbox: { step: { run } } });
+    expect(run.mock.calls.map((c) => c[0])).toEqual(["connector-test-start", "connector-test-finish"]);
+    const [t] = (await activationPlan(packageId))!.tests!;
+    expect(t).toMatchObject({ ok: true });
+    expect(t!.calls).toHaveLength(1);
+  });
+
+  it("on Cloud, never runs a connector outside a sandbox", async () => {
+    const { packageId, hash } = await draft("hn-cloud", hn.files);
+    env.sandboxOnly = true;
+    try {
+      expect(driverKind()).toBe("inngest-sandbox");
+      const calls = fetchMock.mock.calls.length;
+      const res = await runConnectorTool({ packageId, hash, tool: "search_stories", input: { query: "a" }, mode: "call" });
+      expect(res).toMatchObject({ ok: false, error: NO_SANDBOX, driver: "inngest-sandbox" });
+      expect(fetchMock.mock.calls.length).toBe(calls);
+    } finally {
+      env.sandboxOnly = false;
+    }
   });
 });

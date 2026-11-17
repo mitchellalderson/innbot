@@ -126,10 +126,18 @@ export const connectorTest: ToolSpec<z.infer<typeof TestInput>> = {
     const decl = v?.manifest.tools.find((t) => t.name === input.tool);
     if (!pkg || !v || !decl) return toolError(`No draft tool ${input.package}.${input.tool}.`);
     if (decl.movesMoney) return toolError("Money-moving tools can't be tested.");
-    const res = await step.run("connector-test", async () => {
-      if (decl.untrusted) await taint(c);
-      return runConnectorTool({ packageId: pkg.id, hash: hash!, tool: input.tool, input: input.input, mode: "test", by: c.run.agent.name });
-    });
+    const args = { packageId: pkg.id, hash: hash!, tool: input.tool, input: input.input, mode: "test" as const, by: c.run.agent.name };
+    // In a sandbox (always on Cloud) the driver's own steps are the durable record, as for calls.
+    const res =
+      driverKind() === "inngest-sandbox"
+        ? await (async () => {
+            if (decl.untrusted) await step.run("connector-test-taint", () => taint(c));
+            return runConnectorTool({ ...args, sandbox: { step } });
+          })()
+        : await step.run("connector-test", async () => {
+            if (decl.untrusted) await taint(c);
+            return runConnectorTool(args);
+          });
     return { ok: res.ok, output: res.output, error: res.error, replayed: res.replayed, driver: res.driver, logs: res.logs.slice(-20) };
   },
 };

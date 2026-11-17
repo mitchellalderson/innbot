@@ -1,0 +1,1 @@
+ALTER TABLE "connector_test_runs" ADD COLUMN "finished" boolean DEFAULT true NOT NULL;

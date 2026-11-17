@@ -14,7 +14,7 @@ import { envKeys, modelReady } from "../inngest/models";
 import { workspaceInfo } from "../services/accounts";
 import { agentSummaries, defaultAgentRow } from "../services/agents";
 import { ACTIVE_RUN, listChannels } from "../services/channels";
-import { activate, activationPlan, driverKind, getPackageRow, runConnectorTool, saveDraft, toConnector } from "../services/connectors";
+import { activate, activationPlan, driverKind, getPackageRow, runConnectorTool, saveDraft, testInSandbox, toConnector } from "../services/connectors";
 import { toMemory } from "../services/map";
 import { setSecret } from "../services/secrets";
 import { getSettings, updateSettings } from "../services/settings";
@@ -66,6 +66,9 @@ export const connectorsApi = new Hono()
     const hash = row?.draftHash ?? row?.activeHash;
     if (!row || !hash) throw notFound("Connector");
     const started = Date.now();
+    // Sandboxes need an Inngest run, so with that driver (always on Cloud) the test runs as one and
+    // this waits for its result. Otherwise (Dev Server) it runs here in WASM.
+    if (driverKind() === "inngest-sandbox") return c.json(await testInSandbox(row.id, hash, b));
     const res = await runConnectorTool({ packageId: row.id, hash, tool: b.tool, input: b.input, account: b.account, mode: "test" });
     return c.json({
       tool: b.tool,

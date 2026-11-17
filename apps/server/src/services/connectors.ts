@@ -1,9 +1,11 @@
 // Server side of Lua connectors (spec §3). Calls @innbot/connectors through its types.ts contract.
 // Until that package ships its runtime, a stub driver returns "connectors runtime not installed".
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import * as connectorsPkg from "@innbot/connectors";
 import type { BridgeResponse, ConnectorDriver, ConnectorRunResult, HttpBridge, BridgeOptions, SandboxStepContext, WatchRunResult } from "@innbot/connectors";
-import { ConnectorManifest, type ActivationPlan, type ConnectorPackage, type ConnectorTestRun } from "@innbot/shared";
+import { ConnectorManifest, EV, type ActivationPlan, type ConnectorPackage, type ConnectorTestResult, type ConnectorTestRun } from "@innbot/shared";
+import { send } from "../inngest/client";
+import { eventActor } from "../lib/tenant";
 import { db, schema } from "../db/client";
 import { inWs, tenant } from "../db/scope";
 import { canonical, redact, sha256 } from "../lib/crypto";
@@ -26,6 +28,7 @@ const rt = connectorsPkg as unknown as Runtime;
 export const runtimeInstalled = () => !!(rt.selectDriver || rt.wasmDriver || rt.inngestSandboxDriver);
 
 export const driverKind = (): "inngest-sandbox" | "wasm" => {
+  if (env.sandboxOnly) return "inngest-sandbox";
   if (env.connectorDriver === "wasm") return "wasm";
   if (env.connectorDriver === "inngest-sandbox") return "inngest-sandbox";
   return env.signingKey && rt.inngestSandboxDriver ? "inngest-sandbox" : "wasm";
@@ -45,11 +48,21 @@ const stubDriver = (kind: "inngest-sandbox" | "wasm"): ConnectorDriver => ({
 });
 
 export const getDriver = (): ConnectorDriver => {
+  if (env.sandboxOnly) return rt.inngestSandboxDriver ?? stubDriver("inngest-sandbox");
   if (rt.selectDriver) return rt.selectDriver(process.env);
   const kind = driverKind();
   const d = kind === "inngest-sandbox" ? rt.inngestSandboxDriver : rt.wasmDriver;
   return d ?? stubDriver(kind);
 };
+
+/** Sandboxes need an Inngest step. Without one: WASM on the Dev Server, refused on Cloud. */
+const pickDriver = (sandbox: SandboxStepContext | undefined): ConnectorDriver | null => {
+  const driver = getDriver();
+  if (driver.kind !== "inngest-sandbox" || sandbox) return driver;
+  if (env.sandboxOnly) return null;
+  return rt.wasmDriver ?? driver;
+};
+export const NO_SANDBOX = "On Inngest Cloud, connectors run only in an Inngest Sandbox, and this call didn't come from an Inngest run.";
 
 export interface Validation {
   ok: boolean;
@@ -181,7 +194,7 @@ export const activationPlan = async (packageId: string): Promise<ActivationPlan 
   const tests = await db()
     .select()
     .from(schema.connectorTestRuns)
-    .where(inWs(schema.connectorTestRuns, and(eq(schema.connectorTestRuns.packageId, pkg.id), eq(schema.connectorTestRuns.hash, hash))))
+    .where(inWs(schema.connectorTestRuns, and(eq(schema.connectorTestRuns.packageId, pkg.id), eq(schema.connectorTestRuns.hash, hash), eq(schema.connectorTestRuns.finished, true))))
     .orderBy(desc(schema.connectorTestRuns.createdAt))
     .limit(20);
   const reach: string[] = [];
@@ -271,6 +284,7 @@ const recorder = (packageId: string, mode: "record" | "replay" | "off") => ({
 });
 
 const TEST_OUTPUT_MAX = 20_000;
+const redactDeep = (x: unknown, secrets: { name: string; value: string }[]) => JSON.parse(redact(JSON.stringify(x ?? null), secrets));
 
 /** Runs one connector tool. Credentials attach host-side; output is redacted. */
 export const runConnectorTool = async (opts: {
@@ -283,13 +297,27 @@ export const runConnectorTool = async (opts: {
   sandbox?: SandboxStepContext;
   /** Tests: who ran it, shown on the activation card ("You" or the agent's name). */
   by?: string;
+  /** Tests: the row id to record under (the API waits on it). */
+  testRunId?: string;
 }): Promise<ConnectorRunResult & { replayed: boolean }> => {
   const pkg = await getPackageRow(opts.packageId);
   const v = pkg ? await getVersion(pkg.id, opts.hash) : null;
   if (!pkg || !v) throw new Error("Connector version not found");
-  // Sandboxes need an Inngest step. Calls from outside a function (the Test button) use WASM.
-  let driver = getDriver();
-  if (driver.kind === "inngest-sandbox" && !opts.sandbox && rt.wasmDriver) driver = rt.wasmDriver;
+  const driver = pickDriver(opts.sandbox);
+  // In a sandbox the body runs across several Inngest steps and earlier ones replay from memory, so
+  // anything written once goes in a step of its own. Without one it's all inside the caller's step.
+  const once = <T>(id: string, fn: () => Promise<T>): Promise<T> => (opts.sandbox ? opts.sandbox.step.run(id, fn) : fn());
+  const testId =
+    opts.mode === "test"
+      ? await once("connector-test-start", async () => {
+          const id = opts.testRunId ?? newId("ctr");
+          await db()
+            .insert(schema.connectorTestRuns)
+            .values({ ...tenant(), id, packageId: pkg.id, hash: opts.hash, tool: opts.tool, input: redactDeep(opts.input, await allSecretValues()), ok: false, output: "", logs: [], calls: [], driver: driver?.kind ?? "inngest-sandbox", replayed: false, durationMs: 0, by: opts.by ?? "You", finished: false })
+            .onConflictDoNothing();
+          return id;
+        })
+      : null;
   let replayed = false;
   const rec = recorder(pkg.id, opts.mode === "test" ? "record" : "off");
   const bridge: HttpBridge = rt.createHttpBridge
@@ -307,27 +335,31 @@ export const runConnectorTool = async (opts: {
         },
       })
     : async () => ({ status: 503, headers: {}, body: "connectors runtime not installed", truncated: false });
-  // Tests keep a log of every HTTP call for the activation card. The URL is what the Lua asked for;
-  // credentials attach later, host-side, and everything is redacted again below.
-  const calls: ConnectorTestRun["calls"] = [];
-  const watched: HttpBridge =
-    opts.mode === "test"
-      ? async (req) => {
-          try {
-            const res = await bridge(req);
-            calls.push({ method: req.method, url: req.url, status: res.status, ...(res.replayed ? { replayed: true } : {}) });
-            return res;
-          } catch (err) {
-            calls.push({ method: req.method, url: req.url, status: 0, error: err instanceof Error ? err.message : String(err) });
-            throw err;
-          }
+  // Tests log every HTTP call for the activation card as it happens (a call runs once, even in a
+  // sandbox). The URL is what the Lua asked for; credentials attach later, host-side; redacted anyway.
+  const logCall = async (call: ConnectorTestRun["calls"][number]) => {
+    if (!testId) return;
+    const [clean] = redactDeep([call], await allSecretValues()) as ConnectorTestRun["calls"];
+    await db()
+      .update(schema.connectorTestRuns)
+      .set({ calls: sql`case when jsonb_array_length(${schema.connectorTestRuns.calls}) < 50 then ${schema.connectorTestRuns.calls} || ${JSON.stringify([clean])}::jsonb else ${schema.connectorTestRuns.calls} end` })
+      .where(inWs(schema.connectorTestRuns, eq(schema.connectorTestRuns.id, testId)));
+  };
+  const watched: HttpBridge = testId
+    ? async (req) => {
+        try {
+          const res = await bridge(req);
+          await logCall({ method: req.method, url: req.url, status: res.status, ...(res.replayed ? { replayed: true } : {}) });
+          return res;
+        } catch (err) {
+          await logCall({ method: req.method, url: req.url, status: 0, error: err instanceof Error ? err.message : String(err) });
+          throw err;
         }
-      : bridge;
-  const result = await driver.run(
-    { manifest: v.manifest, files: v.files, tool: opts.tool, input: opts.input, storage: pkg.storage },
-    watched,
-    opts.sandbox,
-  );
+      }
+    : bridge;
+  const result: ConnectorRunResult = driver
+    ? await driver.run({ manifest: v.manifest, files: v.files, tool: opts.tool, input: opts.input, storage: pkg.storage }, watched, opts.sandbox)
+    : { ok: false, output: null, error: NO_SANDBOX, logs: [], storage: pkg.storage, driver: "inngest-sandbox", durationMs: 0 };
   const secrets = await allSecretValues();
   const clean = (x: unknown) => JSON.parse(redact(JSON.stringify(x ?? null), secrets));
   await db()
@@ -335,28 +367,43 @@ export const runConnectorTool = async (opts: {
     .set({ lastDriver: result.driver, storage: result.storage ?? pkg.storage, updatedAt: new Date() })
     .where(inWs(schema.connectorPackages, eq(schema.connectorPackages.id, pkg.id)));
   const out = { ...result, output: clean(result.output), error: result.error ? redact(result.error, secrets) : null, logs: result.logs.map((l) => redact(l, secrets)), replayed };
-  if (opts.mode === "test") {
+  if (testId) {
     const text = out.ok ? JSON.stringify(out.output, null, 2) : out.error ?? "Failed";
-    await db()
-      .insert(schema.connectorTestRuns)
-      .values({
-        ...tenant(),
-        id: newId("ctr"),
-        packageId: pkg.id,
-        hash: opts.hash,
-        tool: opts.tool,
-        input: clean(opts.input),
-        ok: out.ok,
-        output: text.length > TEST_OUTPUT_MAX ? `${text.slice(0, TEST_OUTPUT_MAX)}\n… (${text.length - TEST_OUTPUT_MAX} more characters)` : text,
-        logs: out.logs.slice(-50),
-        calls: clean(calls.slice(0, 50)) as ConnectorTestRun["calls"],
-        driver: out.driver,
-        replayed,
-        durationMs: Math.round(out.durationMs),
-        by: opts.by ?? "You",
-      });
+    await once("connector-test-finish", () =>
+      db()
+        .update(schema.connectorTestRuns)
+        .set({
+          ok: out.ok,
+          output: text.length > TEST_OUTPUT_MAX ? `${text.slice(0, TEST_OUTPUT_MAX)}\n… (${text.length - TEST_OUTPUT_MAX} more characters)` : text,
+          logs: out.logs.slice(-50),
+          driver: out.driver,
+          replayed: replayed || !!result.replayed,
+          durationMs: Math.round(out.durationMs),
+          finished: true,
+        })
+        .where(inWs(schema.connectorTestRuns, eq(schema.connectorTestRuns.id, testId))),
+    );
   }
   return out;
+};
+
+/**
+ * The Test button where connectors run in sandboxes: the test runs as an Inngest function (sandboxes
+ * need a run) and this waits for its row. A slow one keeps going and lands on the activation card.
+ */
+export const testInSandbox = async (packageId: string, hash: string, b: { tool: string; input: unknown; account?: string }, waitMs = 90_000): Promise<ConnectorTestResult> => {
+  const testRunId = newId("ctr");
+  const started = Date.now();
+  await send({ name: EV.connectorTest, data: { actor: eventActor(), testRunId, packageId, hash, tool: b.tool, input: b.input, ...(b.account ? { account: b.account } : {}) } });
+  while (Date.now() - started < waitMs) {
+    await new Promise((r) => setTimeout(r, 500));
+    const [row] = await db()
+      .select()
+      .from(schema.connectorTestRuns)
+      .where(inWs(schema.connectorTestRuns, eq(schema.connectorTestRuns.id, testRunId), eq(schema.connectorTestRuns.finished, true)));
+    if (row) return { tool: b.tool, ok: row.ok, output: row.output, replayed: row.replayed, driver: row.driver, durationMs: row.durationMs || Date.now() - started };
+  }
+  return { tool: b.tool, ok: false, output: "Still running in the sandbox. The result will show on the activation card when it finishes.", replayed: false, driver: "inngest-sandbox", durationMs: Date.now() - started };
 };
 
 /**
@@ -417,8 +464,8 @@ export const runConnectorWatch = async (opts: {
   const pkg = await getPackageRow(opts.packageId);
   const v = pkg ? await getVersion(pkg.id, opts.hash) : null;
   if (!pkg || !v) throw new Error("Connector version not found");
-  let driver = getDriver();
-  if (driver.kind === "inngest-sandbox" && !opts.sandbox && rt.wasmDriver) driver = rt.wasmDriver;
+  const driver = pickDriver(opts.sandbox);
+  if (!driver) return { ok: false, events: [], state: opts.state, error: NO_SANDBOX, logs: [], driver: "inngest-sandbox", durationMs: 0 };
   if (!driver.runWatch || !rt.createHttpBridge) {
     return { ok: false, events: [], state: opts.state, error: "This server can't poll connector watches.", logs: [], driver: driver.kind, durationMs: 0 };
   }

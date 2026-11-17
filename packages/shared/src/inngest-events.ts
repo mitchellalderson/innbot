@@ -16,6 +16,8 @@ export const EV = {
   fileUploaded: "innbot/file.uploaded",
   /** Added: poll one routine's connector watch (server-internal). */
   watchPoll: "innbot/watch.poll",
+  /** Added: run a connector test in an Inngest Sandbox (the Test button on Cloud; server-internal). */
+  connectorTest: "innbot/connector.test",
 } as const;
 
 /**
@@ -102,3 +104,14 @@ export const RoutineFireData = z.object({
 
 /** Added: poll a routine's watch. `slot` makes the poll idempotent (routineId:slot). */
 export const WatchPollData = z.object({ actor: EventActor.optional(), routineId: z.string(), slot: z.string() });
+
+/** Added: one connector test. `testRunId` is the row the API waits on. */
+export const ConnectorTestData = z.object({
+  actor: EventActor.optional(),
+  testRunId: z.string(),
+  packageId: z.string(),
+  hash: z.string(),
+  tool: z.string(),
+  input: z.unknown(),
+  account: z.string().optional(),
+});

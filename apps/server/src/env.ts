@@ -22,6 +22,11 @@ export const env = {
   /** Realtime base URL handed to the browser, if it differs from the server's (e.g. a remote browser). */
   realtimePublicUrl: process.env.INNGEST_REALTIME_PUBLIC_URL || "",
   connectorDriver: (process.env.CONNECTOR_DRIVER || "auto") as "auto" | "wasm" | "inngest-sandbox",
+  /**
+   * On Inngest Cloud every connector runs in an Inngest Sandbox, never in-process: CONNECTOR_DRIVER is
+   * ignored and nothing falls back to WASM. The Dev Server can't run sandboxes, so WASM is fine there.
+   */
+  sandboxOnly: process.env.INNGEST_DEV !== "1" && !!process.env.INNGEST_SIGNING_KEY,
   braveKey: process.env.BRAVE_SEARCH_API_KEY || "",
   exaKey: process.env.EXA_API_KEY || "",
   /**
