@@ -1,0 +1,227 @@
+# innbot: how it works and why
+
+innbot is a workspace where you and a team of AI agents work together. It is built on
+**Inngest Agents** (durable agents), **Inngest Sandboxes** (isolated machines for code) and
+**Inngest Realtime** (live updates). This doc covers what it can do, how the pieces fit, and why
+we made the choices we did. The product spec it rebuilds is `inngest-rebuild-feature-spec.md`.
+
+## The shape of it
+
+```
+ Browser (React)  ──REST──▶  Hono API  ──▶  Postgres (all state)
+        ▲                       │
+        │ Realtime              │ events
+        │                       ▼
+ Inngest Realtime ◀──publish── Inngest Connect worker ──▶ Inngest Sandboxes (Lua connectors)
+                                │                          │
+                                └── models (OpenRouter, Anthropic, OpenAI) ◀── host-side HTTP bridge
+```
+
+- **The server owns all state.** The app holds nothing: close the window mid-run and the work
+  carries on; reopen it and everything is where it was.
+- **Every agent run is an Inngest function.** Each model call and tool call is a durable step, so a
+  crash or deploy never repeats a finished step, and a run picks up where it stopped.
+- **Connect, not a public endpoint.** The server opens an outbound connection to Inngest
+  (`inngest/connect`). Nothing has to be exposed to the internet, and it works the same on a laptop
+  and in the cloud.
+- **Realtime for the UI.** Every change (a post, a run phase, streaming text, an approval) is
+  published to an Inngest Realtime channel scoped to the workspace. The browser subscribes with a
+  short-lived token.
+
+## Durable agents on Inngest Agents
+
+- **One agent definition, many agents.** Users create agents at runtime, so innbot defines a single
+  Inngest agent (`worker`) whose model, system prompt and tools are resolved per run from the
+  agent's saved config. A run freezes the config version it started with; edits apply to the next
+  run.
+- **A conversation is a thread.** One Inngest thread per agent per channel holds the history.
+  Sending while an agent works lands in its inbox and reaches the very next model call: you can
+  correct it mid-task without stopping it.
+- **Long conversations stay usable.** Near a model's real context window (per model, not a fixed
+  number) older turns are summarised. New topic starts a fresh thread with a short carry-over:
+  what was discussed, what's still open, the last two exchanges.
+- **Stop really stops.** Stop cancels the Inngest runs themselves (the run and everything it
+  started), and a stopped run can never flip back to running.
+
+**Why:** we didn't want to write an agent loop, retries, resumability or a job queue. Inngest gives
+all of that, plus a trace of every step for free.
+
+## Agents working together
+
+The default agent is the **Chief of Staff**. It plans, hands work to specialists and brings back
+one answer. Agents have five ways to work together, each for a different job:
+
+| Tool | Use it when | What the caller gets |
+|---|---|---|
+| `delegate` | A specialist should do the work | A report (capped), in the same turn |
+| `spawn_subagents` | Independent pieces in parallel | One report per child, within a shared budget |
+| `brief_team` | Everyone needs to know a decision | Nothing to wait for; each agent reads it next run |
+| @mention | Ask someone in a conversation | Their answer, as a "Message from …" card |
+| `create_routine` | Something should keep happening | A routine owned by the right agent |
+
+- **Every agent works in its own chat.** Ask Analyst from Scout's chat and Analyst works in its
+  own DM; Scout's chat shows "Sent to Analyst" and later a "Message from Analyst" card. Nothing
+  spills into someone else's conversation.
+- **Each agent spends its own context.** A hand-off runs on the delegate's own thread; the caller
+  gets the brief and the report, not the delegate's tool output. Fan-out reports share a 24k
+  budget so twelve sub-agents can't flood the caller; `read_report` fetches the rest on demand.
+- **Proactive briefing.** When you set direction, the Chief checks what's planned and briefs the
+  affected agents in the same turn ("Messaged Analyst, Scout, Strategist"). Any agent tells its
+  teammates when you change a plan that affects them.
+- **When a hand-off doesn't finish,** the caller is told why (you pressed Stop, or the error), what
+  the child got done, and what to do: after a stop it asks you; after a failure it tries once
+  differently or explains.
+- **Agents can look at their own work.** `inspect_work` shows what a run did step by step, timings,
+  failures, hand-offs, models and spend, plus Inngest's own status. Ask "why was that slow?" and
+  the agent answers from the record instead of guessing.
+- **Managing the team from chat.** The Chief can create, edit and delete agents, channels and
+  routines. A new agent writes its starting role from its name and refines it as you talk.
+
+**Limits that keep it safe:** at most 2 agent-to-agent hops from your message, a cap on
+agent-started runs per hour, one level of sub-agents, and reach that only narrows: a delegate,
+sub-agent or new agent never gets a higher autonomy ceiling, a tool or a connector its creator
+doesn't have.
+
+## The safety model
+
+The rule: **the host decides, not the model.** Everything below is enforced in code outside the
+model.
+
+- **Every tool has an effect.** Reads never ask. Writes ask unless you granted them (once, for this
+  run, this conversation, or always). Destructive actions ask every time. Anything that moves money
+  is refused outright.
+- **Approvals sit with the work.** The card appears in the conversation where the work is, with a
+  pointer in Home. A write nobody answers within 2 minutes goes to the outbox instead of failing;
+  approve it later and it runs exactly once.
+- **Taint.** A run that reads untrusted content (web text, connector output, uploaded files, event
+  payloads) is marked for the rest of the run. Its writes always ask and "always allow" isn't
+  offered. Taint travels: a post written by a tainted run carries a shield, and reading it taints
+  the reader.
+  - **Deliberate exceptions**, to avoid approval fatigue: the structured web reader (`web_read`
+    returns headings, tables and links via a separate tool-less model, so it doesn't taint), memory
+    saves (stored as unverified), doc updates (versions marked unverified) and coordination
+    between agents.
+- **Secrets are write-only.** You paste a key into a private card; agents only learn "set" or
+  "skipped". Values are encrypted at rest and bound to their workspace, owner and name, so a copied
+  row won't decrypt. They're redacted from logs, tool results and reports.
+- **Per user.** Model keys, secrets, spend, memory about you, files and unread state belong to each
+  person. Runs act for whoever started them.
+
+**Why:** the biggest lesson from the original app was that approval fatigue is real. So the model
+is: fewer things ask, the ones that do are scoped and batched, and the dangerous edges (untrusted
+content, credentials, money) are closed by code, not by prompts.
+
+## Connectors: agents build their own tools
+
+A connector is a small **Lua package**: a manifest plus one file per tool. 28 ship built in (Hacker
+News, X, LinkedIn, Bluesky, YouTube, Meta, Attio, HubSpot, Clay, Hex, Buffer, Notion, Slack,
+Google Analytics and more). An agent can write a new one for any API, test it and put it to use in
+the same conversation.
+
+**The manifest declares everything up front:**
+
+- the exact hosts it may call (no wildcards; every request and redirect is checked);
+- the credentials it uses, by name, and how each is attached (header, bearer, query, basic, or an
+  OAuth client-credentials flow);
+- a rate limit for the whole package;
+- for each tool: its effect, whether it returns third-party text, whether it's safe to repeat, and
+  whether it moves money.
+
+**Credentials never reach the connector.** Lua calls `innbot.http.request{ credential = "X_TOKEN" }`.
+The request goes to a host-side bridge, which checks the host against the manifest, attaches the
+credential, enforces the rate limit, follows redirects only to allowed hosts, and removes secret
+values from the response and errors before the Lua code sees it.
+
+**Lifecycle of an agent-built connector:**
+
+1. The agent drafts it (a draft can't do anything).
+2. It asks you for the key with a private secret card.
+3. It tests a tool. The first real call is recorded, so the same test later replays offline.
+4. You see an activation card listing every host, credential, rate and tool effect, and approve
+   it. Approval is bound to a hash of the exact content and reach; change anything and it needs
+   approval again.
+
+Built-in connectors are reviewed by us and ship pre-approved: active from the start, needing only
+their key.
+
+**Why Lua:** it's tiny, easy for a model to write, has no package ecosystem to pull in, and runs
+the same in a WebAssembly interpreter or a Linux sandbox. **Why the bridge:** an earlier design let
+tools read secrets themselves, which meant a tool could send them anywhere it was allowed to
+connect. Moving credentials to the host closes that for good.
+
+## Running in Inngest Sandboxes
+
+- Each connector call runs `lua5.4` inside an **Inngest Sandbox**: a microVM per package, created
+  once and reused. The sandbox's only way out to the network is a shim program (`innbot-http`) on
+  its `PATH`, and the shim's handler runs on our server: that's the bridge above.
+- Sandbox operations are durable steps, so a retry doesn't recreate the machine or repeat a call.
+- Locally (Dev Server, no Cloud plan) the same Lua runs in a WebAssembly interpreter (`wasmoon`)
+  with the same bridge, so behaviour is identical. With `inngest login`, the Dev Server proxies
+  sandboxes to your Cloud account.
+
+**Why sandboxes:** agent-written code is untrusted by definition. An isolated machine with no
+direct network and no credentials means a bad connector can waste time, but it can't leak a key or
+reach a host you didn't approve.
+
+## Routines and events
+
+- A routine is a prompt plus a trigger, owned by one agent, run in its own private conversation,
+  and posted to a channel. Each run gets the previous report, so "what changed since last time"
+  just works.
+- **Triggers:** a schedule in your local time, once at a date and time, a webhook, or **On events**.
+- **On events** polls a connector's watch (e.g. new Hacker News stories matching a query). The
+  first poll only records what's there. Nothing new means no model call, so quiet watches cost
+  nothing. New items wake the agent once, as one batch, and the run is treated as tainted.
+- **How loud:** silent, a morning and evening digest (the default), notify, or interrupt. Quiet
+  hours hold the delivery, not the run. Caps on runs, spend and tokens pause a routine with one
+  notice.
+
+## Memory, docs and context
+
+- **Proactive memory.** Agents save lasting facts as they learn them. After each of your messages,
+  a fast model checks for anything they missed and saves up to three new facts, without
+  duplicates. Notes about you are shared by all your agents.
+- **Living docs.** The Positioning brief and Audience insights are documents the team maintains.
+  Agents update one section at a time, citing sources; every save is a version you can revert.
+- **Context you can see.** The header shows how much of the model's context the current topic
+  uses. Prompt caching keeps the system prompt identical between runs, so follow-ups are mostly
+  read from cache (we measured 99% and about 13× cheaper).
+
+## The live experience
+
+- Replies stream in, and the model's **thinking** sits behind a chevron you can open to watch it
+  think; afterwards "Thought for 4s" still opens the saved reasoning.
+- One activity line shows what's happening ("Running web_read · 12s", "Waiting on 3 agents").
+- **New since you left** marks where you were, and opens there when there's a lot to catch up on.
+- A reader who has scrolled up is never moved.
+
+## Models
+
+OpenRouter, Anthropic or OpenAI-compatible endpoints, each with a fallback chain (overload or
+timeout moves the same call to the next model; refusals never do). A separate **fast model** handles
+background work: routing, page reading, summaries and memory.
+
+## Accounts
+
+Clerk sign-in with organisations as workspaces. Every record carries its workspace, and every query
+goes through a tenant-scoped layer, so nothing reads across workspaces. Without Clerk keys it runs
+as a single-user local app.
+
+## Demo moments worth filming
+
+1. **Agents build a connector live.** Ask an agent to connect to a service with no connector. Watch
+   it draft the Lua, ask for the key in a private card, test, and show the activation card with
+   hosts and effects.
+2. **The key never leaves the server.** Show the Lua asking for `credential = "X_TOKEN"`, the
+   bridge attaching it, and the redacted response.
+3. **Chief of Staff runs the team.** Set a direction ("our brand thread is …") and watch it check
+   the plan and brief everyone; open an agent's chat to see the briefing waiting.
+4. **Event wakes.** An "On events" routine on Hacker News: quiet polls cost nothing, and a new story
+   wakes Scout, who posts a digest to #marketing.
+5. **Taint in action.** An agent reads a web page, then tries a write: it asks every time, and the
+   post wears a shield.
+6. **Durability.** Kill the server mid-run, restart it, and watch the run pick up where it stopped.
+7. **Stop and recover.** Stop a long hand-off; the caller explains what got done and offers a
+   narrower retry.
+8. **"What did you just do?"** The agent inspects its own run and answers with the real steps and
+   timings.

@@ -102,6 +102,7 @@ That is about 7–9 weeks for one engineer, or about 5 with two (server and app 
 - **Realtime on React Native is unverified.** The SSE bridge is the fallback, at about 2 days.
 - **iOS notification actions in the background.** Expo documents the background task for Android only. iOS may foreground the app for Approve. That is acceptable, but test it.
 - **Approving from the lock screen is a security choice.** The proposal: once-only scope, an unlocked device for Approve, single-use short tokens, and every answer in the ledger. Should approvals from tainted runs be push-viewable but never approvable from the notification?
+  **Decided (product owner, 2026-11-17): yes, approving from the notification is allowed for tainted runs too**, with the safeguards above (once-only scope, unlocked device, single-use short token, ledgered).
 - **App Store review.** Agents that act on the user's behalf need a clear privacy policy and AI disclosure. Sign in with Apple is required if other social logins are offered.
 - **Fonts.** Circular and Whyte aren't licensed for innbot (`tokens.css`), so the native app needs a licensed or substitute face.
 - **Self-hosted and `AUTH_MODE=none`.** A phone can't reach a loopback-only server. Is mobile Clerk-only, or do we add device pairing (spec "paired devices" is stubbed)?
