@@ -1,11 +1,8 @@
 // Accounts on the web side. With VITE_CLERK_PUBLISHABLE_KEY set the app signs in with Clerk and every
 // API call carries the session token; without it (AUTH_MODE=none on the server) nothing changes.
-// Mock mode (?mock=1) never uses Clerk.
 export const CLERK_PUBLISHABLE_KEY: string = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY ?? "";
 
-export const isMockRequested = () => import.meta.env.VITE_MOCK === "1" || new URLSearchParams(location.search).has("mock");
-
-export const clerkEnabled = () => !!CLERK_PUBLISHABLE_KEY && !isMockRequested();
+export const clerkEnabled = () => !!CLERK_PUBLISHABLE_KEY;
 
 type TokenGetter = () => Promise<string | null>;
 let getToken: TokenGetter | null = null;
