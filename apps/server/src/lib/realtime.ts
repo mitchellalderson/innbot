@@ -19,8 +19,15 @@ export type LiveTopic = (typeof LIVE_TOPICS)[number];
 
 const topic = { schema: staticSchema<Record<string, unknown>>() };
 
+/**
+ * Accounts: one channel per (workspace, user), `innbot:<server>:<orgId>:<userId>`. In phase 1 everything a
+ * user sees is theirs, so their channel carries all of it; workspace-wide changes are fanned out to
+ * each member's channel. The token route only ever issues for the signed-in user's own channel.
+ */
+export const liveChannelName = (server: string, orgId: string, userId: string) => `innbot:${server}:${orgId}:${userId}`;
+
 export const liveChannel = realtime.channel({
-  name: (workspaceId: string) => `innbot:${workspaceId}`,
+  name: (name: string) => name,
   topics: { posts: topic, runs: topic, stream: topic, inbox: topic, workspace: topic, ping: topic },
 });
 

@@ -12,6 +12,7 @@ import {
 import { toJSONSchema as zodJsonSchema, type z } from "zod";
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
+import { mine } from "../db/scope";
 import { env } from "../env";
 import { readSecret } from "../services/secrets";
 import { getSettings } from "../services/settings";
@@ -42,12 +43,22 @@ export interface ResolvedProvider {
   baseUrl: string | null;
 }
 
-/** Finds the key for a provider prefix: env first, then a saved provider. */
+/**
+ * Server env model keys. Model keys are per user (§13), so with accounts they apply only when the
+ * operator opts in (SHARED_MODEL_KEYS=1); a single-user install (AUTH_MODE=none) always uses them.
+ */
+export const envKeys = () =>
+  env.authMode === "none" || env.sharedModelKeys
+    ? { anthropicKey: env.anthropicKey, openaiKey: env.openaiKey, openrouterKey: env.openrouterKey }
+    : { anthropicKey: "", openaiKey: "", openrouterKey: "" };
+
+/** Finds the key for a provider prefix, for the user the run acts for: env first, then their saved provider. */
 export const resolveProvider = async (prefix: string): Promise<ResolvedProvider | null> => {
+  const env = envKeys();
   if (prefix === "anthropic" && env.anthropicKey) return { kind: "anthropic", apiKey: env.anthropicKey, baseUrl: null };
   if (prefix === "openai" && env.openaiKey) return { kind: "openai", apiKey: env.openaiKey, baseUrl: "https://api.openai.com/v1" };
   if (prefix === "openrouter" && env.openrouterKey) return { kind: "openrouter", apiKey: env.openrouterKey, baseUrl: OPENROUTER_BASE };
-  const rows = await db().select().from(schema.providers);
+  const rows = await db().select().from(schema.providers).where(mine(schema.providers));
   const row = rows.find((r) => r.id === prefix) ?? rows.find((r) => r.kind === prefix);
   if (!row) return null;
   const key = row.secretName ? await readSecret(row.secretName) : null;
@@ -61,8 +72,9 @@ export const resolveProvider = async (prefix: string): Promise<ResolvedProvider 
 
 /** True when at least one provider has a key (bootstrap.modelReady). */
 export const modelReady = async () => {
+  const env = envKeys();
   if (env.anthropicKey || env.openaiKey || env.openrouterKey) return true;
-  const rows = await db().select().from(schema.providers);
+  const rows = await db().select().from(schema.providers).where(mine(schema.providers));
   return rows.some((r) => !!r.secretName || r.kind === "openai_compatible");
 };
 
@@ -226,7 +238,7 @@ const openRouterContextWindows = async (): Promise<Map<string, number>> => {
 
 /** The context window, in tokens, of the model a spec ("provider:model") resolves to. */
 export const contextWindowFor = async (spec: string): Promise<number> => {
-  const rows = await db().select({ models: schema.providers.models }).from(schema.providers);
+  const rows = await db().select({ models: schema.providers.models }).from(schema.providers).where(mine(schema.providers));
   for (const r of rows) {
     const hit = r.models.find((m) => m.id === spec && m.contextWindow);
     if (hit?.contextWindow) return hit.contextWindow;

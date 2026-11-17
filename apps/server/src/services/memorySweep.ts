@@ -5,6 +5,8 @@
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../db/client";
+import { mine, tenant } from "../db/scope";
+import { me } from "../lib/tenant";
 import { newId, truncate } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
 import { oneShot } from "../inngest/models";
@@ -35,9 +37,12 @@ export const sweepMemories = async (opts: {
     .select({ text: schema.memories.text })
     .from(schema.memories)
     .where(
-      or(
-        inArray(schema.memories.scope, ["user_profile", "shared"]),
-        and(eq(schema.memories.scope, "agent_private"), eq(schema.memories.agentId, opts.agent.id)),
+      mine(
+        schema.memories,
+        or(
+          inArray(schema.memories.scope, ["user_profile", "shared"]),
+          and(eq(schema.memories.scope, "agent_private"), eq(schema.memories.agentId, opts.agent.id)),
+        ),
       ),
     )
     .orderBy(desc(schema.memories.updatedAt))
@@ -55,20 +60,20 @@ export const sweepMemories = async (opts: {
   for (const f of facts) {
     let id: string;
     if (f.about === "user") {
-      const [profile] = await d.select().from(schema.memories).where(eq(schema.memories.scope, "user_profile"));
+      const [profile] = await d.select().from(schema.memories).where(mine(schema.memories, eq(schema.memories.scope, "user_profile")));
       const text = profile ? `${profile.text}\n${f.text}` : f.text;
       if (text.length > PROFILE_MAX) continue; // the profile note is full; the user tidies it up
       if (profile) {
-        await d.update(schema.memories).set({ text, unverified: profile.unverified || opts.tainted, updatedAt: new Date() }).where(eq(schema.memories.id, profile.id));
+        await d.update(schema.memories).set({ text, unverified: profile.unverified || opts.tainted, updatedAt: new Date() }).where(mine(schema.memories, eq(schema.memories.id, profile.id)));
         id = profile.id;
       } else {
         id = newId("mem");
-        await d.insert(schema.memories).values({ id, scope: "user_profile", text, unverified: opts.tainted });
+        await d.insert(schema.memories).values({ ...tenant(), userId: me(), id, scope: "user_profile", text, unverified: opts.tainted });
       }
     } else {
       id = newId("mem");
       const scope = opts.memoryMode === "shared" ? "shared" : "agent_private";
-      await d.insert(schema.memories).values({ id, scope, agentId: opts.agent.id, text: f.text, unverified: opts.tainted });
+      await d.insert(schema.memories).values({ ...tenant(), userId: me(), id, scope, agentId: opts.agent.id, text: f.text, unverified: opts.tainted });
     }
     await appendLedger({
       kind: "memory_write",

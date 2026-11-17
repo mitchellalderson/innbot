@@ -10,10 +10,11 @@
 // - Every change goes through our own REST routes (internalApi), so agents get exactly the checks
 //   the app has: slug rules, delete impact, what happens to an agent's routines.
 import { NonRetriableError } from "inngest";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { AUTONOMY_ORDER, Autonomy, minAutonomy, type AgentConfig } from "@innbot/shared";
 import { db, schema } from "../../db/client";
+import { inWs, mine } from "../../db/scope";
 import { isValidCron } from "../../lib/schedule";
 import { ALWAYS_TOOLS, BUILTIN_TOOLS, updateAgentConfig } from "../../services/agents";
 import { appendLedger } from "../../lib/ledger";
@@ -45,7 +46,7 @@ function refuse(message: string): never {
 
 const agentBySlug = async (ref: string) => {
   const slug = ref.replace(/^@/, "").toLowerCase();
-  const [a] = await db().select().from(schema.agents).where(and(eq(schema.agents.slug, slug), eq(schema.agents.deleted, false)));
+  const [a] = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.slug, slug), eq(schema.agents.deleted, false)));
   return a ?? null;
 };
 
@@ -53,12 +54,12 @@ const channelByRef = async (ref: string, run: RunCtx) => {
   const r = ref.trim().toLowerCase();
   if (r === "here") return run.channel;
   const slug = r.replace(/^#/, "");
-  const [ch] = await db().select().from(schema.channels).where(and(eq(schema.channels.slug, slug), eq(schema.channels.kind, "topic")));
+  const [ch] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.slug, slug), eq(schema.channels.kind, "topic")));
   return ch ?? null;
 };
 
 const routineByRef = async (ref: string) => {
-  const rows = await db().select().from(schema.routines).where(eq(schema.routines.deleted, false));
+  const rows = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.deleted, false)));
   const r = ref.trim().toLowerCase();
   return rows.find((x) => x.id === ref) ?? rows.find((x) => x.name.toLowerCase() === r) ?? rows.find((x) => x.name.toLowerCase().includes(r)) ?? null;
 };
@@ -83,7 +84,7 @@ const narrowConfig = async (
   if (want.connectors) {
     const ids: string[] = [];
     for (const name of want.connectors) {
-      const [pkg] = await db().select().from(schema.connectorPackages).where(eq(schema.connectorPackages.name, name.toLowerCase()));
+      const [pkg] = await db().select().from(schema.connectorPackages).where(inWs(schema.connectorPackages, eq(schema.connectorPackages.name, name.toLowerCase())));
       if (!pkg || !mine.toolScope.packages.includes(pkg.id)) refuse(`You can't give the connector "${name}": you don't have it.`);
       ids.push(pkg.id);
     }
@@ -269,7 +270,7 @@ export const archiveChannelTool: ToolSpec<z.infer<typeof ArchiveChannel>> = {
   execute: async (input, c) => {
     const ch = await channelByRef(input.channel, c.run);
     if (!ch || ch.kind !== "topic") refuse(`No topic channel ${input.channel}.`);
-    const running = await db().select({ id: schema.runs.id }).from(schema.runs).where(and(eq(schema.runs.channelId, ch.id), eq(schema.runs.status, "running")));
+    const running = await db().select({ id: schema.runs.id }).from(schema.runs).where(inWs(schema.runs, eq(schema.runs.channelId, ch.id), eq(schema.runs.status, "running")));
     if (running.some((r) => r.id !== c.runId)) refuse(`Work is running in #${ch.slug}. Try again when it's done.`);
     await api("PATCH", `/channels/${ch.id}`, { archived: true });
     await note(c, `Archived #${ch.slug}`);
@@ -386,11 +387,11 @@ export const listWorkspaceTool: ToolSpec<Record<string, never>> = {
   summary: () => "List agents, channels and routines",
   run: async () => {
     const d = db();
-    const agents = await d.select().from(schema.agents).where(eq(schema.agents.deleted, false));
+    const agents = await d.select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.deleted, false)));
     const slug = new Map(agents.map((a) => [a.id, a.slug]));
-    const channels = await d.select().from(schema.channels).where(and(eq(schema.channels.kind, "topic"), eq(schema.channels.archived, false)));
-    const members = await d.select().from(schema.channelMembers);
-    const routines = await d.select().from(schema.routines).where(eq(schema.routines.deleted, false));
+    const channels = await d.select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.kind, "topic"), eq(schema.channels.archived, false)));
+    const members = await d.select().from(schema.channelMembers).where(inWs(schema.channelMembers));
+    const routines = await d.select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.deleted, false)));
     return {
       agents: agents.map((a) => ({ agent: `@${a.slug}`, name: a.name, description: a.description, archived: a.archived, isChiefOfStaff: a.isDefault })),
       channels: channels.map((ch) => ({

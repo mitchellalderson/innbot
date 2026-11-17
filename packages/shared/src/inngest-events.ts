@@ -18,7 +18,20 @@ export const EV = {
   watchPoll: "innbot/watch.poll",
 } as const;
 
+/**
+ * Added (accounts): who a run acts for. Set by the server from the request or the parent run, never by a
+ * client. Child runs, delegates, wakes and routine fires copy it. Optional only so events sent before
+ * accounts still parse; the server treats a missing actor as the pre-accounts local owner.
+ */
+export const EventActor = z.object({
+  orgId: z.string(),
+  initiatorUserId: z.string(),
+  role: z.enum(["owner", "admin", "member"]).optional(),
+});
+export type EventActor = z.infer<typeof EventActor>;
+
 export const MessageEventData = z.object({
+  actor: EventActor.optional(),
   conversationId: z.string(),
   agentId: z.string(),
   configVersion: z.number().int(),
@@ -64,6 +77,7 @@ export const MessageEventData = z.object({
 export type MessageEventData = z.infer<typeof MessageEventData>;
 
 export const ApprovalAnsweredData = z.object({
+  actor: EventActor.optional(),
   approvalId: z.string(),
   decision: z.enum(["approve", "deny"]),
   scope: z.string().nullable(),
@@ -71,6 +85,7 @@ export const ApprovalAnsweredData = z.object({
 });
 
 export const RoutineFireData = z.object({
+  actor: EventActor.optional(),
   routineId: z.string(),
   slot: z.string(), // ISO minute; idempotency key routineId:slot
   manual: z.boolean(),
@@ -80,4 +95,4 @@ export const RoutineFireData = z.object({
 });
 
 /** Added: poll a routine's watch. `slot` makes the poll idempotent (routineId:slot). */
-export const WatchPollData = z.object({ routineId: z.string(), slot: z.string() });
+export const WatchPollData = z.object({ actor: EventActor.optional(), routineId: z.string(), slot: z.string() });

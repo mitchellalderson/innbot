@@ -4,6 +4,7 @@
 import { and, asc, desc, eq, gt, inArray, lt } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../db/client";
+import { inWs, mine } from "../db/scope";
 import { truncate } from "../lib/ids";
 import { oneShot } from "../inngest/models";
 import { updatePost } from "./channels";
@@ -18,7 +19,7 @@ const latestDivider = async (channelId: string, before?: Date) => {
   const [row] = await db()
     .select()
     .from(schema.posts)
-    .where(and(eq(schema.posts.channelId, channelId), eq(schema.posts.kind, "session_divider"), before ? lt(schema.posts.createdAt, before) : undefined))
+    .where(inWs(schema.posts, eq(schema.posts.channelId, channelId), eq(schema.posts.kind, "session_divider"), before ? lt(schema.posts.createdAt, before) : undefined))
     .orderBy(desc(schema.posts.id))
     .limit(1);
   return row ?? null;
@@ -31,7 +32,8 @@ const previousTopicPosts = async (channelId: string, divider: PostRow): Promise<
     .select()
     .from(schema.posts)
     .where(
-      and(
+      inWs(
+        schema.posts,
         eq(schema.posts.channelId, channelId),
         inArray(schema.posts.kind, [...TALK_KINDS]),
         lt(schema.posts.id, divider.id),
@@ -67,14 +69,14 @@ export const lastTwoExchanges = <T extends { kind: string }>(posts: T[]): T[] =>
  */
 export const summarizeTopic = async (channelId: string, sessionIds: string[]): Promise<string> => {
   const d = db();
-  const sessions = sessionIds.length ? await d.select().from(schema.sessions).where(inArray(schema.sessions.id, sessionIds)) : [];
+  const sessions = sessionIds.length ? await d.select().from(schema.sessions).where(inWs(schema.sessions, inArray(schema.sessions.id, sessionIds))) : [];
   const done = sessions.find((s) => s.summary);
   if (done && sessions.every((s) => s.summary)) return done.summary!;
 
   const divider = await latestDivider(channelId);
   if (!divider) return "";
   const posts = await previousTopicPosts(channelId, divider);
-  const agents = await d.select({ id: schema.agents.id, name: schema.agents.name }).from(schema.agents);
+  const agents = await d.select({ id: schema.agents.id, name: schema.agents.name }).from(schema.agents).where(mine(schema.agents));
   const names = new Map(agents.map((a) => [a.id, a.name]));
 
   let carry: string;
@@ -97,7 +99,7 @@ export const summarizeTopic = async (channelId: string, sessionIds: string[]): P
       : formatCarryOver("The summary couldn't be written, so only the last exchanges were carried over.", [], last);
   }
 
-  if (sessionIds.length) await d.update(schema.sessions).set({ summary: carry }).where(inArray(schema.sessions.id, sessionIds));
+  if (sessionIds.length) await d.update(schema.sessions).set({ summary: carry }).where(inWs(schema.sessions, inArray(schema.sessions.id, sessionIds)));
   const reason = divider.text.split("\n")[0] || "New topic";
   await updatePost(divider.id, { text: `${reason}\n\n${carry}` });
   return carry;
@@ -110,12 +112,12 @@ export const summarizeTopic = async (channelId: string, sessionIds: string[]): P
 export const carryOverFor = async (conv: { id: string; channelId: string; currentSessionId: string | null }): Promise<string | null> => {
   if (!conv.currentSessionId) return null;
   const d = db();
-  const [session] = await d.select().from(schema.sessions).where(eq(schema.sessions.id, conv.currentSessionId));
+  const [session] = await d.select().from(schema.sessions).where(inWs(schema.sessions, eq(schema.sessions.id, conv.currentSessionId)));
   if (!session || session.reason !== "new_topic") return null;
   const [earlier] = await d
     .select({ id: schema.runs.id })
     .from(schema.runs)
-    .where(and(eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, ["completed", "failed", "stopped", "interrupted"])))
+    .where(inWs(schema.runs, eq(schema.runs.conversationId, conv.id), inArray(schema.runs.status, ["completed", "failed", "stopped", "interrupted"])))
     .orderBy(asc(schema.runs.startedAt))
     .limit(1);
   if (earlier) return null; // only the session's first run gets it; later runs have the thread's history

@@ -10,8 +10,10 @@ import { z } from "zod";
 import type { ConnectorWatchDecl, Trigger, WatchEvent } from "@innbot/shared";
 import type { WatchRunResult } from "@innbot/connectors";
 import { db, schema } from "../db/client";
+import { inWs, mine, tenant } from "../db/scope";
 import { canonical } from "../lib/crypto";
 import { slotOf } from "../lib/schedule";
+import { asSystem, withActor } from "../lib/tenant";
 import { configAt, getAgentRow } from "./agents";
 import { getPackageRow, getVersion } from "./connectors";
 
@@ -142,6 +144,7 @@ export const eventsMessage = (r: { name: string; prompt: string }, source: strin
 
 // ---------- Scheduling and recording polls ----------
 
+/** Every workspace's events routines: a cross-workspace scan, so call it inside asSystem. */
 const eventsRoutines = async () => {
   const rows = await db()
     .select()
@@ -150,33 +153,43 @@ const eventsRoutines = async () => {
   return rows.filter((r): r is typeof r & { trigger: EventsTrigger } => r.trigger.type === "events");
 };
 
-/** Routines whose watch is due now. Each is pushed to its next poll time as it is returned. */
-export const dueWatchPolls = async (now = new Date()): Promise<{ routineId: string; slot: string }[]> => {
-  const routines = await eventsRoutines();
+/**
+ * Routines whose watch is due now. Each is pushed to its next poll time as it is returned. The scan
+ * crosses workspaces; each routine is then handled as its owner, and the returned `actor` goes on the poll event.
+ */
+export const dueWatchPolls = async (
+  now = new Date(),
+): Promise<{ routineId: string; slot: string; actor: { orgId: string; initiatorUserId: string } }[]> => {
+  const { routines, rows } = await asSystem(async () => {
+    const routines = await eventsRoutines();
+    const rows = routines.length ? await db().select().from(schema.routineWatches).where(inArray(schema.routineWatches.routineId, routines.map((r) => r.id))) : [];
+    return { routines, rows };
+  });
   if (!routines.length) return [];
   const d = db();
-  const rows = await d.select().from(schema.routineWatches).where(inArray(schema.routineWatches.routineId, routines.map((r) => r.id)));
-  const out: { routineId: string; slot: string }[] = [];
+  const out: { routineId: string; slot: string; actor: { orgId: string; initiatorUserId: string } }[] = [];
   for (const r of routines) {
     const key = watchKey(r.trigger);
     const row = rows.find((w) => w.routineId === r.id);
     if (row && row.key === key && row.nextPollAt > now) continue;
-    const res = await resolveWatch(r.trigger.packageId, r.trigger.watch);
-    // An inactive connector or a watch it no longer has: look again in a minute.
-    const next = new Date(now.getTime() + ("error" in res ? 60 : intervalSeconds(res.decl)) * 1000);
-    if (!row || row.key !== key) {
-      // New or changed trigger: start over (the next poll sets the baseline).
-      await d
-        .insert(schema.routineWatches)
-        .values({ routineId: r.id, key, nextPollAt: next, lastError: "error" in res ? res.error : null })
-        .onConflictDoUpdate({
-          target: schema.routineWatches.routineId,
-          set: { key, state: {}, seen: [], baselined: false, nextPollAt: next, lastPollAt: null, lastEventsAt: null, lastError: "error" in res ? res.error : null },
-        });
-    } else {
-      await d.update(schema.routineWatches).set({ nextPollAt: next, ...("error" in res ? { lastError: res.error } : {}) }).where(eq(schema.routineWatches.routineId, r.id));
-    }
-    if (!("error" in res)) out.push({ routineId: r.id, slot: slotOf(now) });
+    await withActor({ orgId: r.orgId, userId: r.ownerUserId, role: "member" }, async () => {
+      const res = await resolveWatch(r.trigger.packageId, r.trigger.watch);
+      // An inactive connector or a watch it no longer has: look again in a minute.
+      const next = new Date(now.getTime() + ("error" in res ? 60 : intervalSeconds(res.decl)) * 1000);
+      if (!row || row.key !== key) {
+        // New or changed trigger: start over (the next poll sets the baseline).
+        await d
+          .insert(schema.routineWatches)
+          .values({ ...tenant(), routineId: r.id, key, nextPollAt: next, lastError: "error" in res ? res.error : null })
+          .onConflictDoUpdate({
+            target: schema.routineWatches.routineId,
+            set: { key, state: {}, seen: [], baselined: false, nextPollAt: next, lastPollAt: null, lastEventsAt: null, lastError: "error" in res ? res.error : null },
+          });
+      } else {
+        await d.update(schema.routineWatches).set({ nextPollAt: next, ...("error" in res ? { lastError: res.error } : {}) }).where(inWs(schema.routineWatches, eq(schema.routineWatches.routineId, r.id)));
+      }
+      if (!("error" in res)) out.push({ routineId: r.id, slot: slotOf(now), actor: { orgId: r.orgId, initiatorUserId: r.ownerUserId } });
+    });
   }
   return out;
 };
@@ -187,7 +200,7 @@ export type PollPlan =
 
 /** What to poll for a routine, or why not (gone, paused, not an events routine, connector inactive). */
 export const planWatchPoll = async (routineId: string): Promise<PollPlan> => {
-  const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, routineId));
+  const [r] = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, routineId)));
   if (!r || r.deleted) return { go: false, why: "gone" };
   if (r.paused) return { go: false, why: "paused" };
   if (r.trigger.type !== "events") return { go: false, why: "not an events routine" };
@@ -195,12 +208,12 @@ export const planWatchPoll = async (routineId: string): Promise<PollPlan> => {
   const res = await resolveWatch(t.packageId, t.watch);
   if ("error" in res) return { go: false, why: res.error };
   const key = watchKey(t);
-  const [row] = await db().select().from(schema.routineWatches).where(eq(schema.routineWatches.routineId, r.id));
+  const [row] = await db().select().from(schema.routineWatches).where(inWs(schema.routineWatches, eq(schema.routineWatches.routineId, r.id)));
   const fresh = !row || row.key !== key;
   if (fresh) {
     await db()
       .insert(schema.routineWatches)
-      .values({ routineId: r.id, key })
+      .values({ ...tenant(), routineId: r.id, key })
       .onConflictDoUpdate({ target: schema.routineWatches.routineId, set: { key, state: {}, seen: [], baselined: false, lastError: null } });
   }
   return {
@@ -225,17 +238,17 @@ export const recordWatchPoll = async (
   result: Pick<WatchRunResult, "ok" | "events" | "state" | "error">,
   now = new Date(),
 ): Promise<{ status: "error" | "baseline" | "quiet" | "events" | "stale"; events: WatchEvent[]; more: number }> => {
-  const [row] = await db().select().from(schema.routineWatches).where(eq(schema.routineWatches.routineId, routineId));
+  const [row] = await db().select().from(schema.routineWatches).where(inWs(schema.routineWatches, eq(schema.routineWatches.routineId, routineId)));
   if (!row || row.key !== key) return { status: "stale", events: [], more: 0 };
   if (!result.ok) {
-    await db().update(schema.routineWatches).set({ lastPollAt: now, lastError: result.error ?? "The watch failed." }).where(eq(schema.routineWatches.routineId, routineId));
+    await db().update(schema.routineWatches).set({ lastPollAt: now, lastError: result.error ?? "The watch failed." }).where(inWs(schema.routineWatches, eq(schema.routineWatches.routineId, routineId)));
     return { status: "error", events: [], more: 0 };
   }
   const { fresh, seen } = diffEvents(row, result.events);
   await db()
     .update(schema.routineWatches)
     .set({ state: result.state, seen, baselined: true, lastPollAt: now, lastError: null, ...(fresh.length ? { lastEventsAt: now } : {}) })
-    .where(eq(schema.routineWatches.routineId, routineId));
+    .where(inWs(schema.routineWatches, eq(schema.routineWatches.routineId, routineId)));
   if (!row.baselined) return { status: "baseline", events: [], more: 0 };
   if (!fresh.length) return { status: "quiet", events: [], more: 0 };
   return { status: "events", ...batchEvents(fresh) };
@@ -243,7 +256,7 @@ export const recordWatchPoll = async (
 
 /** Forget a routine's watch: the next poll sets a new baseline (resume, trigger change, delete). */
 export const resetWatch = async (routineId: string) => {
-  await db().delete(schema.routineWatches).where(eq(schema.routineWatches.routineId, routineId));
+  await db().delete(schema.routineWatches).where(inWs(schema.routineWatches, eq(schema.routineWatches.routineId, routineId)));
 };
 
 // ---------- For agents ----------

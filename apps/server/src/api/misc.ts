@@ -1,14 +1,17 @@
 import { Hono } from "hono";
 import { maybeWelcome } from "../services/onboarding";
-import { and, desc, eq, gt, inArray, isNotNull } from "drizzle-orm";
+import { desc, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { ConnectorDraftBody, ConnectorTestBody, ModelProvider, Settings, type TaskItem } from "@innbot/shared";
 import { z } from "zod";
 import { db, schema } from "../db/client";
+import { inWs, mine, tenant } from "../db/scope";
 import { slugify } from "../lib/ids";
+import { actor, me } from "../lib/tenant";
 import { appendLedger, readLedger } from "../lib/ledger";
 import { localDay } from "../lib/schedule";
 import { env, SERVER_VERSION } from "../env";
-import { modelReady } from "../inngest/models";
+import { envKeys, modelReady } from "../inngest/models";
+import { workspaceInfo } from "../services/accounts";
 import { agentSummaries, defaultAgentRow } from "../services/agents";
 import { ACTIVE_RUN, listChannels } from "../services/channels";
 import { activate, activationPlan, driverKind, getPackageRow, runConnectorTool, saveDraft, toConnector } from "../services/connectors";
@@ -22,8 +25,11 @@ export const bootstrapApi = new Hono().get("/bootstrap", async (c) => {
   const [spend] = await db()
     .select()
     .from(schema.spend)
-    .where(and(eq(schema.spend.day, localDay(new Date(), settings.timezone)), eq(schema.spend.key, "total")));
+    .where(mine(schema.spend, eq(schema.spend.day, localDay(new Date(), settings.timezone)), eq(schema.spend.key, "total")));
+  const a = actor();
+  const wsInfo = await workspaceInfo(a.orgId);
   return c.json({
+    account: { authMode: env.authMode, userId: a.userId, workspaceId: a.orgId, workspaceName: wsInfo.name, personal: wsInfo.personal, role: a.role },
     serverVersion: SERVER_VERSION,
     settings,
     agents,
@@ -41,7 +47,7 @@ export const bootstrapApi = new Hono().get("/bootstrap", async (c) => {
 
 export const connectorsApi = new Hono()
   .get("/connectors", async (c) => {
-    const rows = await db().select().from(schema.connectorPackages).orderBy(schema.connectorPackages.name);
+    const rows = await db().select().from(schema.connectorPackages).where(inWs(schema.connectorPackages)).orderBy(schema.connectorPackages.name);
     return c.json(await Promise.all(rows.filter((r) => r.status !== "removed").map(toConnector)));
   })
   .get("/connectors/:id", async (c) => {
@@ -87,23 +93,23 @@ export const connectorsApi = new Hono()
   .delete("/connectors/:id", async (c) => {
     const row = await getPackageRow(c.req.param("id"));
     if (!row) throw notFound("Connector");
-    await db().update(schema.connectorPackages).set({ status: "removed", activeHash: null, updatedAt: new Date() }).where(eq(schema.connectorPackages.id, row.id));
+    await db().update(schema.connectorPackages).set({ status: "removed", activeHash: null, updatedAt: new Date() }).where(inWs(schema.connectorPackages, eq(schema.connectorPackages.id, row.id)));
     await appendLedger({ kind: "activation", summary: `Removed connector ${row.name}`, actor: "user", ref: { type: "connector", id: row.id } });
     return c.json({ ok: true });
   });
 
 export const memoryApi = new Hono()
-  .get("/memory", async (c) => c.json((await db().select().from(schema.memories).orderBy(desc(schema.memories.updatedAt))).map(toMemory)))
+  .get("/memory", async (c) => c.json((await db().select().from(schema.memories).where(mine(schema.memories)).orderBy(desc(schema.memories.updatedAt))).map(toMemory)))
   .patch("/memory/:id", async (c) => {
     const b = await body(c, z.object({ text: z.string() }));
     // The user's edit is verified by definition.
-    const [row] = await db().update(schema.memories).set({ text: b.text, unverified: false, updatedAt: new Date() }).where(eq(schema.memories.id, c.req.param("id"))).returning();
+    const [row] = await db().update(schema.memories).set({ text: b.text, unverified: false, updatedAt: new Date() }).where(mine(schema.memories, eq(schema.memories.id, c.req.param("id")))).returning();
     if (!row) throw notFound("Memory");
     await appendLedger({ kind: "memory_write", summary: "Edited a memory", actor: "user", ref: { type: "memory", id: row.id } });
     return c.json(toMemory(row));
   })
   .delete("/memory/:id", async (c) => {
-    const rows = await db().delete(schema.memories).where(eq(schema.memories.id, c.req.param("id"))).returning();
+    const rows = await db().delete(schema.memories).where(mine(schema.memories, eq(schema.memories.id, c.req.param("id")))).returning();
     if (rows.length) await appendLedger({ kind: "memory_write", summary: "Deleted a memory", actor: "user", ref: { type: "memory", id: c.req.param("id") } });
     return c.json({ ok: rows.length > 0 });
   });
@@ -112,21 +118,21 @@ export const buildTasks = async (): Promise<TaskItem[]> => {
   const d = db();
   const out: TaskItem[] = [];
   const dayAgo = new Date(Date.now() - 24 * 3600_000);
-  for (const a of await d.select().from(schema.approvals).where(eq(schema.approvals.status, "pending")))
+  for (const a of await d.select().from(schema.approvals).where(inWs(schema.approvals, eq(schema.approvals.initiatorUserId, me()), eq(schema.approvals.status, "pending"))))
     out.push({ id: `apr:${a.id}`, group: "needs_you", title: `${a.askingLabel} wants to run ${a.tool}`, agentId: a.askingAgentId, channelId: a.channelId, ref: { type: "approval", id: a.id }, at: a.createdAt.toISOString() });
-  for (const s of await d.select().from(schema.secretRequests).where(eq(schema.secretRequests.status, "pending")))
+  for (const s of await d.select().from(schema.secretRequests).where(inWs(schema.secretRequests, eq(schema.secretRequests.initiatorUserId, me()), eq(schema.secretRequests.status, "pending"))))
     out.push({ id: `sec:${s.id}`, group: "needs_you", title: `Secret requested: ${s.name}`, agentId: s.agentId, channelId: s.channelId, ref: { type: "secret_request", id: s.id }, at: s.createdAt.toISOString() });
-  for (const s of await d.select().from(schema.channelSuggestions).where(eq(schema.channelSuggestions.status, "pending")))
+  for (const s of await d.select().from(schema.channelSuggestions).where(inWs(schema.channelSuggestions, eq(schema.channelSuggestions.status, "pending"))))
     out.push({ id: `sug:${s.id}`, group: "needs_you", title: `Channel suggested: #${s.slug}`, agentId: s.agentId, channelId: s.fromChannelId, ref: { type: "channel_suggestion", id: s.id }, at: s.createdAt.toISOString() });
-  for (const r of await d.select().from(schema.runs).where(inArray(schema.runs.status, ACTIVE_RUN)))
+  for (const r of await d.select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.initiatorUserId, me()), inArray(schema.runs.status, ACTIVE_RUN))))
     out.push({ id: `run:${r.id}`, group: r.status === "queued" ? "queued" : "running", title: r.phaseDetail ?? (r.status === "queued" ? "Queued" : "Working"), agentId: r.agentId, channelId: r.channelId, ref: { type: "run", id: r.id }, at: r.startedAt.toISOString() });
-  for (const o of await d.select().from(schema.outbox).where(eq(schema.outbox.status, "queued")))
+  for (const o of await d.select().from(schema.outbox).where(inWs(schema.outbox, eq(schema.outbox.initiatorUserId, me()), eq(schema.outbox.status, "queued"))))
     out.push({ id: `obx:${o.id}`, group: "held", title: `Waiting in outbox: ${o.summary}`, agentId: o.agentId, channelId: o.channelId, ref: { type: "outbox", id: o.id }, at: o.createdAt.toISOString() });
-  for (const r of await d.select().from(schema.routines).where(and(eq(schema.routines.deleted, false), eq(schema.routines.paused, false), isNotNull(schema.routines.nextRunAt))))
+  for (const r of await d.select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.deleted, false), eq(schema.routines.paused, false), isNotNull(schema.routines.nextRunAt))))
     out.push({ id: `rtn:${r.id}`, group: "scheduled", title: r.name, agentId: r.agentId, channelId: r.postToChannelId, ref: { type: "routine", id: r.id }, at: r.nextRunAt!.toISOString() });
-  for (const w of await d.select().from(schema.waits).where(eq(schema.waits.status, "waiting")))
+  for (const w of await d.select().from(schema.waits).where(inWs(schema.waits, eq(schema.waits.status, "waiting"))))
     out.push({ id: `wait:${w.id}`, group: "waiting", title: `Waiting: ${w.description}`, agentId: w.agentId, channelId: w.channelId, ref: { type: "wait", id: w.id }, at: w.expiresAt.toISOString() });
-  for (const r of await d.select().from(schema.runs).where(and(eq(schema.runs.status, "failed"), gt(schema.runs.endedAt, dayAgo))))
+  for (const r of await d.select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.initiatorUserId, me()), eq(schema.runs.status, "failed"), gt(schema.runs.endedAt, dayAgo))))
     out.push({ id: `fail:${r.id}`, group: "failed", title: r.error ? `Failed: ${r.error.slice(0, 80)}` : "Failed", agentId: r.agentId, channelId: r.channelId, ref: { type: "run", id: r.id }, at: (r.endedAt ?? r.startedAt).toISOString() });
   return out;
 };
@@ -135,9 +141,9 @@ export const miscApi = new Hono()
   .get("/tasks", async (c) => c.json(await buildTasks()))
   .get("/usage", async (c) => {
     const settings = await getSettings();
-    const rows = await db().select().from(schema.spend).where(eq(schema.spend.day, localDay(new Date(), settings.timezone)));
+    const rows = await db().select().from(schema.spend).where(mine(schema.spend, eq(schema.spend.day, localDay(new Date(), settings.timezone))));
     const total = rows.find((r) => r.key === "total");
-    const routines = await db().select().from(schema.routines).where(eq(schema.routines.deleted, false));
+    const routines = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.deleted, false)));
     return c.json({
       today: {
         usd: total?.usd ?? 0,
@@ -161,8 +167,9 @@ export const miscApi = new Hono()
     return c.json(next);
   })
   .get("/providers", async (c) => {
-    const rows = await db().select().from(schema.providers);
+    const rows = await db().select().from(schema.providers).where(mine(schema.providers));
     const out: z.infer<typeof ModelProvider>[] = rows.map((r) => ({ id: r.id, kind: r.kind, label: r.label, baseUrl: r.baseUrl, keySet: !!r.secretName, models: r.models }));
+    const env = envKeys();
     if (env.anthropicKey && !rows.some((r) => r.kind === "anthropic")) {
       out.unshift({ id: "anthropic", kind: "anthropic", label: "Anthropic (environment)", baseUrl: null, keySet: true, models: ANTHROPIC_MODELS });
     }
@@ -185,8 +192,8 @@ export const miscApi = new Hono()
     if (secretName) await setSecret(secretName, b.apiKey);
     await db()
       .insert(schema.providers)
-      .values({ id, kind: b.kind, label: b.label, baseUrl: b.baseUrl, secretName, models: check.models })
-      .onConflictDoUpdate({ target: schema.providers.id, set: { label: b.label, baseUrl: b.baseUrl, secretName, models: check.models } });
+      .values({ ...tenant(), userId: me(), id, kind: b.kind, label: b.label, baseUrl: b.baseUrl, secretName, models: check.models })
+      .onConflictDoUpdate({ target: [schema.providers.orgId, schema.providers.userId, schema.providers.id], set: { label: b.label, baseUrl: b.baseUrl, secretName, models: check.models } });
     await appendLedger({ kind: "connection", summary: `Model provider saved: ${b.label}`, actor: "user", ref: { type: "provider", id } });
     // First model connected on a fresh install: the Chief of Staff says hello in Home.
     void maybeWelcome().catch(() => undefined);
@@ -203,7 +210,7 @@ const ANTHROPIC_MODELS = [
 let envOpenRouterCache: { at: number; result: Awaited<ReturnType<typeof checkKey>> } | null = null;
 const cachedEnvOpenRouter = async () => {
   if (envOpenRouterCache && Date.now() - envOpenRouterCache.at < 600_000) return envOpenRouterCache.result;
-  const result = await checkKey("openrouter", null, env.openrouterKey, "openrouter");
+  const result = await checkKey("openrouter", null, envKeys().openrouterKey, "openrouter");
   envOpenRouterCache = { at: Date.now(), result };
   return result;
 };

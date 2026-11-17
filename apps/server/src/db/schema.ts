@@ -6,6 +6,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -25,12 +26,17 @@ import type { z } from "zod";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 const createdAt = () => ts("created_at").notNull().defaultNow();
+/** Our workspace id (never a Clerk id). Every domain table has it; every query filters on it (db/scope.ts). */
+const orgCol = () => text("org_id").notNull();
 
 // ---------- Agents ----------
 
 export const agents = pgTable("agents", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
-  slug: text("slug").notNull().unique(),
+  /** Who owns it. Only the owner sees or configures it (phase 2 adds sharing for use only, §13). */
+  ownerUserId: text("owner_user_id").notNull(),
+  slug: text("slug").notNull(),
   name: text("name").notNull(),
   description: text("description"),
   avatar: jsonb("avatar").$type<{ seed: string; color: string }>().notNull(),
@@ -44,12 +50,13 @@ export const agents = pgTable("agents", {
   roleMessages: integer("role_messages").notNull().default(0),
   createdAt: createdAt(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
-});
+}, (t) => [uniqueIndex("agents_org_owner_slug").on(t.orgId, t.ownerUserId, t.slug)]);
 
 /** Immutable: one row per config version. Runs freeze the version they started with. */
 export const agentConfigVersions = pgTable(
   "agent_config_versions",
   {
+  orgId: orgCol(),
     agentId: text("agent_id").notNull(),
     version: integer("version").notNull(),
     config: jsonb("config").$type<AgentConfig>().notNull(),
@@ -61,8 +68,11 @@ export const agentConfigVersions = pgTable(
 // ---------- Channels ----------
 
 export const channels = pgTable("channels", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
   kind: text("kind").$type<"home" | "dm" | "topic">().notNull(),
+  /** Home and DMs belong to one user; topic channels to their creator until channels hold people (phase 2). */
+  ownerUserId: text("owner_user_id").notNull(),
   slug: text("slug"),
   title: text("title").notNull(),
   instructions: text("instructions"),
@@ -79,6 +89,7 @@ export const channels = pgTable("channels", {
 export const channelMembers = pgTable(
   "channel_members",
   {
+  orgId: orgCol(),
     channelId: text("channel_id").notNull(),
     agentId: text("agent_id").notNull(),
     joinedAt: createdAt(),
@@ -87,6 +98,7 @@ export const channelMembers = pgTable(
 );
 
 export const channelSuggestions = pgTable("channel_suggestions", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
   fromChannelId: text("from_channel_id").notNull(),
   agentId: text("agent_id").notNull(),
@@ -104,6 +116,7 @@ export const channelSuggestions = pgTable("channel_suggestions", {
 export const conversations = pgTable(
   "conversations",
   {
+  orgId: orgCol(),
     id: text("id").primaryKey(),
     channelId: text("channel_id").notNull(),
     agentId: text("agent_id").notNull(),
@@ -126,6 +139,7 @@ export const conversations = pgTable(
 );
 
 export const sessions = pgTable("sessions", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
   conversationId: text("conversation_id").notNull(),
   reason: text("reason").$type<"start" | "idle" | "new_day" | "new_topic">().notNull(),
@@ -136,6 +150,7 @@ export const sessions = pgTable("sessions", {
 export const posts = pgTable(
   "posts",
   {
+  orgId: orgCol(),
     id: text("id").primaryKey(),
     channelId: text("channel_id").notNull(),
     conversationId: text("conversation_id"),
@@ -168,6 +183,7 @@ export type RunUsage = { inputTokens: number; outputTokens: number; cacheRead: n
 export const runs = pgTable(
   "runs",
   {
+  orgId: orgCol(),
     id: text("id").primaryKey(),
     conversationId: text("conversation_id").notNull(),
     channelId: text("channel_id").notNull(),
@@ -175,6 +191,8 @@ export const runs = pgTable(
     configVersion: integer("config_version").notNull(),
     parentRunId: text("parent_run_id"),
     routineId: text("routine_id"),
+    /** The human the run acts for: their keys, ceiling, approvals and spend. */
+    initiatorUserId: text("initiator_user_id").notNull(),
     inngestRunId: text("inngest_run_id"),
     status: text("status").notNull().default("queued"),
     phase: text("phase").notNull().default("idle"),
@@ -201,6 +219,7 @@ export const runs = pgTable(
 export const toolCalls = pgTable(
   "tool_calls",
   {
+  orgId: orgCol(),
     id: text("id").primaryKey(),
     runId: text("run_id").notNull(),
     workCardId: text("work_card_id").notNull(),
@@ -219,6 +238,7 @@ export const toolCalls = pgTable(
 );
 
 export const workCards = pgTable("work_cards", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
   runId: text("run_id").notNull(),
   channelId: text("channel_id").notNull(),
@@ -228,6 +248,7 @@ export const workCards = pgTable("work_cards", {
 });
 
 export const subagentBatches = pgTable("subagent_batches", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
   parentRunId: text("parent_run_id").notNull(),
   channelId: text("channel_id").notNull(),
@@ -239,7 +260,9 @@ export const subagentBatches = pgTable("subagent_batches", {
 // ---------- Approvals, grants, outbox, secrets ----------
 
 export const approvals = pgTable("approvals", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
+  initiatorUserId: text("initiator_user_id").notNull(),
   runId: text("run_id").notNull(),
   conversationId: text("conversation_id").notNull(),
   channelId: text("channel_id").notNull(),
@@ -262,7 +285,10 @@ export const approvals = pgTable("approvals", {
 });
 
 export const grants = pgTable("grants", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
+  /** Grants are bound to the approver, so they never cover another initiator. */
+  grantedByUserId: text("granted_by_user_id").notNull(),
   scope: text("scope").$type<"run" | "conversation" | "always">().notNull(),
   /** run id or conversation id; null for "always". */
   scopeRef: text("scope_ref"),
@@ -276,7 +302,9 @@ export const grants = pgTable("grants", {
 });
 
 export const outbox = pgTable("outbox", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
+  initiatorUserId: text("initiator_user_id").notNull(),
   approvalId: text("approval_id").notNull(),
   runId: text("run_id").notNull(),
   agentId: text("agent_id").notNull(),
@@ -293,7 +321,9 @@ export const outbox = pgTable("outbox", {
 });
 
 export const secretRequests = pgTable("secret_requests", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
+  initiatorUserId: text("initiator_user_id").notNull(),
   runId: text("run_id").notNull(),
   channelId: text("channel_id").notNull(),
   agentId: text("agent_id").notNull(),
@@ -303,18 +333,30 @@ export const secretRequests = pgTable("secret_requests", {
   createdAt: createdAt(),
 });
 
-/** Encrypted with SECRETS_KEY (AES-256-GCM). Never returned by the API. */
-export const secrets = pgTable("secrets", {
-  name: text("name").primaryKey(),
-  ciphertext: text("ciphertext").notNull(),
-  createdAt: createdAt(),
-  updatedAt: ts("updated_at").notNull().defaultNow(),
-});
+/**
+ * Per-user secrets (§13: everyone brings their own keys). AES-256-GCM, bound to its row with AAD
+ * (lib/crypto.ts, format v2). Never returned by the API.
+ */
+export const secrets = pgTable(
+  "secrets",
+  {
+    orgId: orgCol(),
+    ownerUserId: text("owner_user_id").notNull(),
+    name: text("name").notNull(),
+    ciphertext: text("ciphertext").notNull(),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "secrets_pk", columns: [t.orgId, t.ownerUserId, t.name] })],
+);
 
 // ---------- Routines and waits ----------
 
 export const routines = pgTable("routines", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
+  /** Runs as this user (§3): their keys, ceiling and spend. */
+  ownerUserId: text("owner_user_id").notNull(),
   agentId: text("agent_id").notNull(),
   createdByAgentId: text("created_by_agent_id"),
   name: text("name").notNull(),
@@ -354,6 +396,7 @@ export const routines = pgTable("routines", {
  * and when to poll next. `key` is the package, watch and params; when the trigger changes it starts over.
  */
 export const routineWatches = pgTable("routine_watches", {
+  orgId: orgCol(),
   routineId: text("routine_id").primaryKey(),
   key: text("key").notNull(),
   state: jsonb("state").$type<Record<string, unknown>>().notNull().default({}),
@@ -369,6 +412,7 @@ export const routineWatches = pgTable("routine_watches", {
 
 /** Deliveries held by quiet hours or batched for a digest. */
 export const deliveries = pgTable("deliveries", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
   routineId: text("routine_id").notNull(),
   postId: text("post_id").notNull(),
@@ -379,6 +423,7 @@ export const deliveries = pgTable("deliveries", {
 });
 
 export const waits = pgTable("waits", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
   agentId: text("agent_id").notNull(),
   conversationId: text("conversation_id").notNull(),
@@ -394,8 +439,9 @@ export const waits = pgTable("waits", {
 // ---------- Connectors ----------
 
 export const connectorPackages = pgTable("connector_packages", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
-  name: text("name").notNull().unique(),
+  name: text("name").notNull(),
   status: text("status").$type<"draft" | "active" | "needs_reapproval" | "removed">().notNull().default("draft"),
   activeHash: text("active_hash"),
   draftHash: text("draft_hash"),
@@ -407,12 +453,13 @@ export const connectorPackages = pgTable("connector_packages", {
   builtin: boolean("builtin").notNull().default(false),
   createdAt: createdAt(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
-});
+}, (t) => [uniqueIndex("cp_org_name").on(t.orgId, t.name)]);
 
 /** Content-addressed: one row per hash. */
 export const connectorVersions = pgTable(
   "connector_versions",
   {
+  orgId: orgCol(),
     packageId: text("package_id").notNull(),
     hash: text("hash").notNull(),
     manifest: jsonb("manifest").$type<ConnectorManifest>().notNull(),
@@ -422,18 +469,26 @@ export const connectorVersions = pgTable(
   (t) => [uniqueIndex("cv_pkg_hash").on(t.packageId, t.hash)],
 );
 
-export const connectorRecordings = pgTable("connector_recordings", {
-  key: text("key").primaryKey(),
-  packageId: text("package_id").notNull(),
-  response: jsonb("response").notNull(),
-  createdAt: createdAt(),
-});
+export const connectorRecordings = pgTable(
+  "connector_recordings",
+  {
+    orgId: orgCol(),
+    key: text("key").notNull(),
+    packageId: text("package_id").notNull(),
+    response: jsonb("response").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ name: "connector_recordings_pk", columns: [t.orgId, t.key] })],
+);
 
 // ---------- Memory, ledger, settings, providers ----------
 
 export const memories = pgTable("memories", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
   scope: text("scope").$type<"user_profile" | "agent_profile" | "agent_private" | "shared">().notNull(),
+  /** Whose memory it is. The user profile is per user; agent memory follows the agent's owner until sharing (phase 2). */
+  userId: text("user_id").notNull(),
   agentId: text("agent_id"),
   text: text("text").notNull(),
   unverified: boolean("unverified").notNull().default(false),
@@ -441,27 +496,51 @@ export const memories = pgTable("memories", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
-/** Append-only. Each row's hash = sha256(prevHash + canonical(entry)). */
+/**
+ * Append-only. One hash chain per workspace (seq per org). Each row's hash = sha256(prevHash +
+ * canonical(entry)). Format 1 rows (before accounts) hash without the user columns; format 2 includes them.
+ */
 export const ledger = pgTable("ledger", {
-  seq: integer("seq").primaryKey(),
-  id: text("id").notNull().unique(),
+  orgId: orgCol(),
+  seq: integer("seq").notNull(),
+  id: text("id").primaryKey(),
+  format: integer("format").notNull().default(2),
   kind: text("kind").notNull(),
   summary: text("summary").notNull(),
   actor: text("actor").notNull(),
+  /** Who did it (a human), and on whose behalf. Null on format 1 rows and system entries. */
+  actorUserId: text("actor_user_id"),
+  initiatorUserId: text("initiator_user_id"),
+  agentId: text("agent_id"),
   ref: jsonb("ref").$type<{ type: string; id: string } | null>(),
   data: jsonb("data"),
   prevHash: text("prev_hash").notNull(),
   hash: text("hash").notNull(),
   createdAt: text("created_at").notNull(),
-});
+}, (t) => [uniqueIndex("ledger_org_seq").on(t.orgId, t.seq)]);
 
-export const settings = pgTable("settings", {
+/** Before accounts: one row (id 1). Copied into user_settings by migration 0009; kept read-only, to drop later. */
+export const legacySettings = pgTable("settings", {
   id: integer("id").primaryKey(),
   value: jsonb("value").$type<Settings>().notNull(),
 });
 
+/** Settings per user per workspace (autonomy, quiet hours, spend cap, models). */
+export const settings = pgTable(
+  "user_settings",
+  {
+    orgId: orgCol(),
+    userId: text("user_id").notNull(),
+    value: jsonb("value").$type<Settings>().notNull(),
+  },
+  (t) => [primaryKey({ name: "user_settings_pk", columns: [t.orgId, t.userId] })],
+);
+
+/** Model providers are per user (§13): each person's runs use their own keys. */
 export const providers = pgTable("providers", {
-  id: text("id").primaryKey(),
+  orgId: orgCol(),
+  userId: text("user_id").notNull(),
+  id: text("id").notNull(),
   kind: text("kind").$type<"anthropic" | "openai" | "openai_compatible" | "openrouter">().notNull(),
   label: text("label").notNull(),
   baseUrl: text("base_url"),
@@ -469,12 +548,15 @@ export const providers = pgTable("providers", {
   secretName: text("secret_name"),
   models: jsonb("models").$type<{ id: string; label: string; contextWindow: number | null }[]>().notNull().default([]),
   createdAt: createdAt(),
-});
+}, (t) => [primaryKey({ name: "providers_pk", columns: [t.orgId, t.userId, t.id] })]);
 
 /** Daily spend per routine/agent, for caps and usage. */
 export const spend = pgTable(
   "spend",
   {
+  orgId: orgCol(),
+    /** Spend is per user (§13). */
+    userId: text("user_id").notNull(),
     day: text("day").notNull(),
     key: text("key").notNull(), // "total" | "agent:<id>" | "routine:<id>"
     usd: real("usd").notNull().default(0),
@@ -483,11 +565,12 @@ export const spend = pgTable(
     cacheRead: integer("cache_read").notNull().default(0),
     runs: integer("runs").notNull().default(0),
   },
-  (t) => [uniqueIndex("spend_day_key").on(t.day, t.key)],
+  (t) => [uniqueIndex("spend_org_user_day_key").on(t.orgId, t.userId, t.day, t.key)],
 );
 
 /** Agent-started runs, for the 6-per-hour wake limit. */
 export const wakeLog = pgTable("wake_log", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
   channelId: text("channel_id").notNull(),
   agentId: text("agent_id").notNull(),
@@ -499,8 +582,10 @@ export const wakeLog = pgTable("wake_log", {
 
 /** Workspace documents the agents maintain. `body` is markdown split into `## ` sections. */
 export const docs = pgTable("docs", {
+  orgId: orgCol(),
   id: text("id").primaryKey(),
-  slug: text("slug").notNull().unique(),
+  ownerUserId: text("owner_user_id").notNull(),
+  slug: text("slug").notNull(),
   title: text("title").notNull(),
   body: text("body").notNull(),
   ownerAgentId: text("owner_agent_id"),
@@ -513,12 +598,13 @@ export const docs = pgTable("docs", {
   /** Deleted by the user. Kept as a tombstone so the seed doesn't bring a seeded doc back. */
   deletedAt: ts("deleted_at"),
   createdAt: createdAt(),
-});
+}, (t) => [uniqueIndex("docs_org_owner_slug").on(t.orgId, t.ownerUserId, t.slug)]);
 
 /** One row per save; `body` is the doc after that save, so the previous body is the row before. */
 export const docVersions = pgTable(
   "doc_versions",
   {
+  orgId: orgCol(),
     id: text("id").primaryKey(),
     docId: text("doc_id").notNull(),
     version: integer("version").notNull(),
@@ -554,6 +640,7 @@ export interface FileMeta {
 export const files = pgTable(
   "files",
   {
+  orgId: orgCol(),
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     mime: text("mime").notNull(),
@@ -563,12 +650,10 @@ export const files = pgTable(
     error: text("error"),
     pages: integer("pages"),
     textChars: integer("text_chars"),
-    /** Who uploaded it. Until accounts exist, the implicit local user (lib/currentUser.ts). */
+    /** Who uploaded it. */
     ownerUserId: text("owner_user_id").notNull(),
-    /** The owner's org, when there are orgs. */
-    orgId: text("org_id"),
     sha256: text("sha256").notNull(),
-    /** Store key of the bytes: `users/<ownerUserId>/<sha256>`. Deduped per user, never across users. */
+    /** Store key of the bytes: `orgs/<orgId>/users/<ownerUserId>/<sha256>` (older rows: `users/local/<sha256>`). Deduped per (org, user), never across. */
     blobKey: text("blob_key").notNull(),
     /** Store key of the extracted text, when there is text. */
     textKey: text("text_key"),
@@ -581,13 +666,14 @@ export const files = pgTable(
     deletedAt: ts("deleted_at"),
     createdAt: createdAt(),
   },
-  (t) => [index("files_owner_sha").on(t.ownerUserId, t.sha256)],
+  (t) => [index("files_owner_sha").on(t.orgId, t.ownerUserId, t.sha256)],
 );
 
 /** Where a file was sent: agents reach a file only from a channel or conversation it was sent in. */
 export const fileUses = pgTable(
   "file_uses",
   {
+  orgId: orgCol(),
     fileId: text("file_id").notNull(),
     channelId: text("channel_id").notNull(),
     postId: text("post_id"),
@@ -600,10 +686,50 @@ export const fileUses = pgTable(
 export const fileChunks = pgTable(
   "file_chunks",
   {
+  orgId: orgCol(),
     fileId: text("file_id").notNull(),
     idx: integer("idx").notNull(),
     start: integer("start").notNull(),
     text: text("text").notNull(),
   },
   (t) => [uniqueIndex("file_chunks_pk").on(t.fileId, t.idx)],
+);
+
+// ---------- Accounts (docs/research/accounts-and-orgs.md) ----------
+
+/** Our users. `clerkUserId` maps a Clerk user to ours; the implicit local user (`usr_local`) has none until claimed. */
+export const users = pgTable("users", {
+  id: text("id").primaryKey(),
+  clerkUserId: text("clerk_user_id").unique(),
+  email: text("email"),
+  name: text("name"),
+  imageUrl: text("image_url"),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Tenants. A Clerk org maps to one workspace; each user also has a personal workspace. */
+export const workspaces = pgTable("workspaces", {
+  id: text("id").primaryKey(),
+  clerkOrgId: text("clerk_org_id").unique(),
+  /** Set for a personal workspace: its one user. */
+  personalUserId: text("personal_user_id").unique(),
+  name: text("name").notNull(),
+  createdAt: createdAt(),
+});
+
+/** Who belongs to which workspace (a cache of Clerk memberships, refreshed from each token). */
+export const memberships = pgTable(
+  "memberships",
+  {
+    workspaceId: text("workspace_id").notNull(),
+    userId: text("user_id").notNull(),
+    role: text("role").$type<"owner" | "admin" | "member">().notNull(),
+    /** When this member's starter team was seeded (onboarding runs once per member). */
+    seededAt: ts("seeded_at"),
+    /** Set when they left: their agents and routines were archived (§13). */
+    leftAt: ts("left_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ name: "memberships_pk", columns: [t.workspaceId, t.userId] })],
 );

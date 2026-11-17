@@ -1,55 +1,87 @@
 // Secrets are write-only (§5.4): stored encrypted, never returned by the API, never logged.
-import { eq } from "drizzle-orm";
+// Per user (§13: everyone brings their own keys): each row belongs to (workspace, owner, name), and its
+// ciphertext is bound to exactly that row (lib/crypto.ts, v2 with AAD).
+import { eq, like } from "drizzle-orm";
 import type { SecretMeta } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { decrypt, encrypt } from "../lib/crypto";
+import { inWs, mine } from "../db/scope";
+import { decrypt, decryptLegacy, encrypt, isLegacy, type SecretScope } from "../lib/crypto";
 import { appendLedger } from "../lib/ledger";
+import { asSystem, me, ws } from "../lib/tenant";
+
+const t = schema.secrets;
+type Row = typeof t.$inferSelect;
+const scopeOf = (r: Pick<Row, "orgId" | "ownerUserId" | "name">): SecretScope => ({ orgId: r.orgId, scope: "user", ownerUserId: r.ownerUserId, name: r.name });
+const open = (r: Row): string | null => {
+  try {
+    return decrypt(r.ciphertext, scopeOf(r));
+  } catch {
+    return null;
+  }
+};
 
 export const listSecrets = async (): Promise<SecretMeta[]> =>
-  (await db().select().from(schema.secrets).orderBy(schema.secrets.name)).map((s) => ({
+  (await db().select().from(t).where(mine(t)).orderBy(t.name)).map((s) => ({
     name: s.name,
     createdAt: s.createdAt.toISOString(),
     updatedAt: s.updatedAt.toISOString(),
   }));
 
 export const setSecret = async (name: string, value: string, actor = "user"): Promise<SecretMeta> => {
-  const ciphertext = encrypt(value);
+  const key = { orgId: ws(), ownerUserId: me(), name };
+  const ciphertext = encrypt(value, { ...key, scope: "user" });
   const [row] = await db()
-    .insert(schema.secrets)
-    .values({ name, ciphertext })
-    .onConflictDoUpdate({ target: schema.secrets.name, set: { ciphertext, updatedAt: new Date() } })
+    .insert(t)
+    .values({ ...key, ciphertext })
+    .onConflictDoUpdate({ target: [t.orgId, t.ownerUserId, t.name], set: { ciphertext, updatedAt: new Date() } })
     .returning();
   await appendLedger({ kind: "secret", summary: `Secret ${name} set`, actor, ref: { type: "secret", id: name } });
   return { name: row!.name, createdAt: row!.createdAt.toISOString(), updatedAt: row!.updatedAt.toISOString() };
 };
 
 export const deleteSecret = async (name: string) => {
-  const rows = await db().delete(schema.secrets).where(eq(schema.secrets.name, name)).returning();
+  const rows = await db().delete(t).where(mine(t, eq(t.name, name))).returning();
   if (rows.length) await appendLedger({ kind: "secret", summary: `Secret ${name} removed`, actor: "user", ref: { type: "secret", id: name } });
   return rows.length > 0;
 };
 
-/** Host-side only. Never pass the result to a model, a log or an API response. */
+/** Host-side only. The initiator's own secret. Never pass the result to a model, a log or an API response. */
 export const readSecret = async (name: string): Promise<string | null> => {
-  const [row] = await db().select().from(schema.secrets).where(eq(schema.secrets.name, name));
-  if (!row) return null;
-  try {
-    return decrypt(row.ciphertext);
-  } catch {
-    return null;
-  }
+  const [row] = await db().select().from(t).where(mine(t, eq(t.name, name)));
+  return row ? open(row) : null;
 };
 
-/** Every stored secret value, for redaction. */
+/** Every secret value in the workspace, for redaction (§7: redaction covers the whole workspace). */
 export const allSecretValues = async () => {
-  const rows = await db().select().from(schema.secrets);
+  const rows = await db().select().from(t).where(inWs(t));
   const out: { name: string; value: string }[] = [];
   for (const r of rows) {
-    try {
-      out.push({ name: r.name, value: decrypt(r.ciphertext) });
-    } catch {
-      /* skip */
-    }
+    const value = open(r);
+    if (value !== null) out.push({ name: r.name, value });
   }
   return out;
 };
+
+/**
+ * One-time upgrade at boot: rows written before accounts (v1, no AAD) are re-encrypted as v2, bound to
+ * the row they sit in (migration 0009 put them in ws_local / usr_local). Returns how many changed.
+ */
+export const reencryptLegacySecrets = () =>
+  asSystem(async () => {
+    const rows = await db().select().from(t).where(like(t.ciphertext, "v1:%"));
+    let n = 0;
+    for (const r of rows) {
+      if (!isLegacy(r.ciphertext)) continue;
+      let plain: string;
+      try {
+        plain = decryptLegacy(r.ciphertext);
+      } catch {
+        console.warn(`[secrets] ${r.name}: can't read the old value (was SECRETS_KEY changed?); leaving it`);
+        continue;
+      }
+      const ciphertext = encrypt(plain, scopeOf(r));
+      await db().update(t).set({ ciphertext }).where(eq(t.ciphertext, r.ciphertext));
+      n++;
+    }
+    return n;
+  });

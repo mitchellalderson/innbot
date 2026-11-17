@@ -3,10 +3,12 @@
 import { step } from "inngest";
 import { tool } from "inngest/experimental";
 import { agent } from "inngest/experimental/agents";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { desc, eq, isNull } from "drizzle-orm";
 import type { Effect } from "@innbot/shared";
 import type { z } from "zod";
 import { db, schema } from "../../db/client";
+import { inWs, mine, tenant } from "../../db/scope";
+import { me } from "../../lib/tenant";
 import { bus } from "../../lib/bus";
 import { sha256 } from "../../lib/crypto";
 import { newId, truncate } from "../../lib/ids";
@@ -76,12 +78,12 @@ const openWorkCard = async (runId: string, channelId: string) => {
   const [card] = await db()
     .select()
     .from(schema.workCards)
-    .where(and(eq(schema.workCards.runId, runId), isNull(schema.workCards.endedAt)))
+    .where(inWs(schema.workCards, eq(schema.workCards.runId, runId), isNull(schema.workCards.endedAt)))
     .orderBy(desc(schema.workCards.startedAt))
     .limit(1);
   if (card) return card.id;
   const id = newId("wc");
-  await db().insert(schema.workCards).values({ id, runId, channelId });
+  await db().insert(schema.workCards).values({ ...tenant(), id, runId, channelId });
   return id;
 };
 
@@ -90,6 +92,7 @@ export const recordStart = async (c: ToolRunCtx, name: string, input: unknown, e
   const [row] = await db()
     .insert(schema.toolCalls)
     .values({
+      ...tenant(),
       id: c.callId,
       runId: c.runId,
       workCardId,
@@ -111,7 +114,7 @@ export const recordEnd = async (c: ToolRunCtx, status: "ok" | "error" | "denied"
   const [row] = await db()
     .update(schema.toolCalls)
     .set({ status, output: display(output), endedAt: new Date() })
-    .where(eq(schema.toolCalls.id, c.callId))
+    .where(inWs(schema.toolCalls, eq(schema.toolCalls.id, c.callId)))
     .returning();
   if (row) bus.publish({ type: "toolcall.updated", call: toToolCall(row), channelId: c.run.channel.id, workCardId: row.workCardId });
   await setPhase(c.runId, "thinking", null);
@@ -127,7 +130,7 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
   const info = spec.gate ? await spec.gate(input, c) : {};
   const decided = await step.run("approval-check", async () => {
     const run = await getRunRow(c.runId);
-    const grants = await db().select().from(schema.grants).where(eq(schema.grants.agentId, c.run.agent.id));
+    const grants = await db().select().from(schema.grants).where(inWs(schema.grants, eq(schema.grants.agentId, c.run.agent.id), eq(schema.grants.grantedByUserId, me())));
     const decision = decideApproval(
       {
         tool: spec.name,
@@ -162,7 +165,7 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
     // A routine in quiet hours does not ping: its writes go straight to the outbox (§4.4).
     let quiet = false;
     if (c.run.data.routineId) {
-      const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, c.run.data.routineId));
+      const [r] = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, c.run.data.routineId)));
       quiet = inQuietHours(new Date(), settings.timezone, r?.quietHours ?? settings.quietHours) && !r?.urgent;
     }
     const label = c.run.data.parent ? `${(await agentName(c.run.data.parent.agentId)) ?? "Agent"}/${c.run.conv.label ?? c.run.agent.slug}` : c.run.agent.name;
@@ -170,6 +173,8 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
     const [row] = await db()
       .insert(schema.approvals)
       .values({
+        ...tenant(),
+        initiatorUserId: me(),
         id,
         runId,
         conversationId,
@@ -199,7 +204,7 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
         runId: c.runId,
       });
       let pointer: string | null = null;
-      const [home] = await db().select().from(schema.channels).where(eq(schema.channels.kind, "home"));
+      const [home] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.kind, "home")));
       if (home && home.id !== channelId) {
         pointer = (
           await createPost({
@@ -214,7 +219,7 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
           })
         ).id;
       }
-      await db().update(schema.approvals).set({ postId: post.id, homePointerPostId: pointer }).where(eq(schema.approvals.id, id));
+      await db().update(schema.approvals).set({ postId: post.id, homePointerPostId: pointer }).where(inWs(schema.approvals, eq(schema.approvals.id, id)));
       await updateRun(c.runId, { status: "waiting_approval", phase: "tool", phaseDetail: `Waiting for approval: ${spec.name}` });
       bus.publish({ type: "approval.updated", approval: toApproval(row!) });
       bus.publish({ type: "notify", kind: "approval", title: `${label} wants to run ${spec.name}`, body: spec.summary(input), channelId, refId: id });
@@ -244,13 +249,15 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
       return { ok: false, status: "denied", message: `The user denied this.${data.note ? ` Note: ${data.note}` : ""} Don't retry it.` };
     }
     // Nobody answered in time (or quiet hours): queue the write, don't deny it.
-    const [appr] = await db().select().from(schema.approvals).where(eq(schema.approvals.id, approvalId));
+    const [appr] = await db().select().from(schema.approvals).where(inWs(schema.approvals, eq(schema.approvals.id, approvalId)));
     if (appr?.status === "approved") return { ok: true }; // answered just as the wait timed out
     if (appr?.status === "denied") return { ok: false, status: "denied", message: "The user denied this. Don't retry it." };
-    await db().update(schema.approvals).set({ status: "queued" }).where(eq(schema.approvals.id, approvalId));
+    await db().update(schema.approvals).set({ status: "queued" }).where(inWs(schema.approvals, eq(schema.approvals.id, approvalId)));
     const [item] = await db()
       .insert(schema.outbox)
       .values({
+        ...tenant(),
+        initiatorUserId: me(),
         id: newId("obx"),
         approvalId,
         runId: c.runId,
@@ -273,7 +280,7 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
   });
 };
 
-const agentName = async (id: string) => (await db().select().from(schema.agents).where(eq(schema.agents.id, id)))[0]?.name;
+const agentName = async (id: string) => (await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, id))))[0]?.name;
 
 /** Builds a tool.step / tool.group from a spec, bound to this run. */
 export const makeTool = <I>(spec: ToolSpec<I>, run: RunCtx) => {

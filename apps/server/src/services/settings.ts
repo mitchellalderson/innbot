@@ -1,6 +1,9 @@
-import { eq } from "drizzle-orm";
+// Settings are per user per workspace: autonomy ceiling, quiet hours, spend cap and default models
+// follow the person a run acts for.
 import type { Settings } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { mine } from "../db/scope";
+import { me, ws } from "../lib/tenant";
 
 export const DEFAULT_SETTINGS: Settings = {
   globalAutonomy: "mostly",
@@ -15,16 +18,18 @@ export const DEFAULT_SETTINGS: Settings = {
   fastModel: "anthropic:claude-haiku-5-5",
 };
 
+const t = schema.settings;
+
 export const getSettings = async (): Promise<Settings> => {
-  const [row] = await db().select().from(schema.settings).where(eq(schema.settings.id, 1));
+  const [row] = await db().select().from(t).where(mine(t));
   return { ...DEFAULT_SETTINGS, ...(row?.value ?? {}) };
 };
 
 export const updateSettings = async (patch: Partial<Settings>): Promise<Settings> => {
   const next = { ...(await getSettings()), ...patch };
   await db()
-    .insert(schema.settings)
-    .values({ id: 1, value: next })
-    .onConflictDoUpdate({ target: schema.settings.id, set: { value: next } });
+    .insert(t)
+    .values({ orgId: ws(), userId: me(), value: next })
+    .onConflictDoUpdate({ target: [t.orgId, t.userId], set: { value: next } });
   return next;
 };

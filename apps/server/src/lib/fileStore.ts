@@ -1,6 +1,7 @@
 // Blob storage for uploaded files (docs/research/file-uploads.md). Bytes live here, never in
-// Postgres, events or thread history. Keys are per user and content-addressed within a user:
-// `users/<userId>/<sha256>`, plus derived keys such as `<that>.txt` for extracted text.
+// Postgres, events or thread history. Keys are per workspace and user, content-addressed within them:
+// `orgs/<orgId>/users/<userId>/<sha256>` (rows from before accounts keep `users/local/<sha256>`), plus
+// derived keys such as `<that>.txt` for extracted text.
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -21,12 +22,12 @@ const SAFE_SEGMENT = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
 /** Keys are `/`-separated segments; no empty, `.` or `..` segments, so a key can't leave its folder. */
 const checkKey = (key: string) => {
   const parts = key.split("/");
-  if (parts.length > 4 || !parts.every((p) => SAFE_SEGMENT.test(p) && !/^\.+$/.test(p))) throw new Error(`Bad file store key: ${key}`);
+  if (parts.length > 6 || !parts.every((p) => SAFE_SEGMENT.test(p) && !/^\.+$/.test(p))) throw new Error(`Bad file store key: ${key}`);
   return key;
 };
 
 /** The store key of a user's file bytes. Same bytes from two users are two objects. */
-export const userBlobKey = (userId: string, sha: string) => `users/${userId}/${sha}`;
+export const userBlobKey = (orgId: string, userId: string, sha: string) => `orgs/${orgId}/users/${userId}/${sha}`;
 
 /** Local disk: `<dir>/<key>`. Writes are atomic enough for content-addressed keys (same bytes). */
 export const localFileStore = (dir: string): FileStore => {

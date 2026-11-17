@@ -4,6 +4,7 @@ import { getPackageRow, getVersion } from "../services/connectors";
 import type { AgentConfig, MessageEventData } from "@innbot/shared";
 import { MessageEventData as MessageEventSchema } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { inWs, mine } from "../db/scope";
 import { configAt } from "../services/agents";
 import { starterById } from "../seed/starters";
 
@@ -57,11 +58,11 @@ export const msgData = (event: unknown): MessageEventData => {
 export const loadRunCtx = async (event: unknown): Promise<RunCtx> => {
   const data = msgData(event);
   const d = db();
-  const [agent] = await d.select().from(schema.agents).where(eq(schema.agents.id, data.agentId));
+  const [agent] = await d.select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, data.agentId)));
   if (!agent) throw new Error(`Agent ${data.agentId} not found`);
   const config = (await configAt(agent.id, data.configVersion)) ?? (await configAt(agent.id, agent.configVersion))!;
-  const [channel] = await d.select().from(schema.channels).where(eq(schema.channels.id, data.channelId));
-  const [conv] = await d.select().from(schema.conversations).where(eq(schema.conversations.id, data.conversationId));
+  const [channel] = await d.select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.id, data.channelId)));
+  const [conv] = await d.select().from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.id, data.conversationId)));
   if (!channel || !conv) throw new Error("Channel or conversation not found");
   const connectors = await loadConnectorCatalog(config.toolScope.packages);
   return { data, agent, config, channel, conv, isChild: !!data.parent, isRoutine: !!data.routineId, connectors };
@@ -69,7 +70,7 @@ export const loadRunCtx = async (event: unknown): Promise<RunCtx> => {
 
 /** Agents this agent may hand work to: the default agent reaches everyone; never itself (§2.4). */
 export const handTargets = async (ctx: Pick<RunCtx, "agent" | "config">) => {
-  const rows = await db().select().from(schema.agents).where(and(eq(schema.agents.archived, false), eq(schema.agents.deleted, false)));
+  const rows = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.archived, false), eq(schema.agents.deleted, false)));
   const ids = ctx.agent.isDefault ? rows.map((r) => r.id) : ctx.config.canHandTo;
   return rows.filter((r) => ids.includes(r.id) && r.id !== ctx.agent.id);
 };
@@ -83,7 +84,7 @@ export const buildRoster = async (ctx: RunCtx, request: string) => {
   const versions = await db()
     .select()
     .from(schema.agentConfigVersions)
-    .where(inArray(schema.agentConfigVersions.agentId, targets.map((t) => t.id)));
+    .where(inWs(schema.agentConfigVersions, inArray(schema.agentConfigVersions.agentId, targets.map((t) => t.id))));
   const want = words(request);
   return targets
     .map((t) => {
@@ -143,9 +144,9 @@ export const buildSystem = async (ctx: RunCtx): Promise<string> => {
   if (ctx.isRoutine) parts.push(ROUTINE_RULES);
   if (ctx.isChild) parts.push(CHILD_RULES(ctx.conv.label ?? "task", !!data.parent?.mayPost));
 
-  const docs = await db().select({ slug: schema.docs.slug, title: schema.docs.title, ownerAgentId: schema.docs.ownerAgentId }).from(schema.docs).where(isNull(schema.docs.deletedAt)).orderBy(schema.docs.slug);
+  const docs = await db().select({ slug: schema.docs.slug, title: schema.docs.title, ownerAgentId: schema.docs.ownerAgentId }).from(schema.docs).where(mine(schema.docs, isNull(schema.docs.deletedAt))).orderBy(schema.docs.slug);
   if (docs.length) {
-    const owners = new Map((await db().select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents)).map((a) => [a.id, a.slug]));
+    const owners = new Map((await db().select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents).where(mine(schema.agents))).map((a) => [a.id, a.slug]));
     parts.push(
       `## Living docs\nShared workspace docs. Read with doc_read; update one \`## \` section at a time with doc_update, citing sources. Owners keep them current; others update only when asked.\n${docs
         .map((d) => `- ${d.slug}: ${d.title}${d.ownerAgentId && owners.get(d.ownerAgentId) ? ` (owner @${owners.get(d.ownerAgentId)}${d.ownerAgentId === agent.id ? ", that's you" : ""})` : ""}`)
@@ -156,7 +157,7 @@ export const buildSystem = async (ctx: RunCtx): Promise<string> => {
   const profile = await db()
     .select()
     .from(schema.memories)
-    .where(inArray(schema.memories.scope, ["user_profile", "agent_profile"]));
+    .where(mine(schema.memories, inArray(schema.memories.scope, ["user_profile", "agent_profile"])));
   const userNote = profile.find((m) => m.scope === "user_profile");
   const agentNote = profile.find((m) => m.scope === "agent_profile" && m.agentId === agent.id);
   if (userNote || agentNote) {

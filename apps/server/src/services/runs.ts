@@ -1,9 +1,11 @@
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { desc, eq, inArray, isNull } from "drizzle-orm";
 import type { Autonomy, MessageEventData, RunPhase } from "@innbot/shared";
 import { minAutonomy } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { inWs, tenant } from "../db/scope";
 import { bus } from "../lib/bus";
 import { newId } from "../lib/ids";
+import { me } from "../lib/tenant";
 import { configAt, getAgentRow, publishAgent } from "./agents";
 import { ACTIVE_RUN, publishChannel } from "./channels";
 import { toRun } from "./map";
@@ -12,7 +14,7 @@ import { getSettings } from "./settings";
 type ConvKind = (typeof schema.conversations.$inferSelect)["kind"];
 
 export const getConversation = async (id: string) => {
-  const [row] = await db().select().from(schema.conversations).where(eq(schema.conversations.id, id));
+  const [row] = await db().select().from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.id, id)));
   return row ?? null;
 };
 
@@ -23,7 +25,8 @@ export const channelConversation = async (channelId: string, agentId: string) =>
     .select()
     .from(schema.conversations)
     .where(
-      and(
+      inWs(
+        schema.conversations,
         eq(schema.conversations.channelId, channelId),
         eq(schema.conversations.agentId, agentId),
         eq(schema.conversations.kind, "channel"),
@@ -47,16 +50,16 @@ export const createConversation = async (c: {
   const id = newId("conv");
   const sessionId = newId("ses");
   const d = db();
-  await d.insert(schema.sessions).values({ id: sessionId, conversationId: id, reason: "start" });
+  await d.insert(schema.sessions).values({ ...tenant(), id: sessionId, conversationId: id, reason: "start" });
   const [row] = await d
     .insert(schema.conversations)
-    .values({ id, channelId: c.channelId, agentId: c.agentId, kind: c.kind, parentRunId: c.parentRunId ?? null, label: c.label ?? null, parent: c.parent ?? null, currentSessionId: sessionId })
+    .values({ ...tenant(), id, channelId: c.channelId, agentId: c.agentId, kind: c.kind, parentRunId: c.parentRunId ?? null, label: c.label ?? null, parent: c.parent ?? null, currentSessionId: sessionId })
     .returning();
   return row!;
 };
 
 export const getRunRow = async (id: string) => {
-  const [row] = await db().select().from(schema.runs).where(eq(schema.runs.id, id));
+  const [row] = await db().select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.id, id)));
   return row ?? null;
 };
 
@@ -86,6 +89,8 @@ export const createRun = async (r: {
   const [row] = await db()
     .insert(schema.runs)
     .values({
+      ...tenant(),
+      initiatorUserId: me(),
       id: newId("run"),
       conversationId: r.conversationId,
       channelId: r.channelId,
@@ -102,7 +107,7 @@ export const createRun = async (r: {
       phase: "thinking",
     })
     .returning();
-  await db().update(schema.conversations).set({ busy: true, activeRunId: row!.id }).where(eq(schema.conversations.id, r.conversationId));
+  await db().update(schema.conversations).set({ busy: true, activeRunId: row!.id }).where(inWs(schema.conversations, eq(schema.conversations.id, r.conversationId)));
   bus.publish({ type: "run.updated", run: toRun(row!), channelId: r.channelId });
   bus.publish({ type: "run.phase", runId: row!.id, channelId: r.channelId, agentId: r.agentId, phase: "thinking", detail: null, startedAt: new Date().toISOString() });
   void publishAgent(r.agentId);
@@ -111,7 +116,7 @@ export const createRun = async (r: {
 };
 
 export const updateRun = async (id: string, patch: Partial<typeof schema.runs.$inferInsert>) => {
-  const [row] = await db().update(schema.runs).set(patch).where(eq(schema.runs.id, id)).returning();
+  const [row] = await db().update(schema.runs).set(patch).where(inWs(schema.runs, eq(schema.runs.id, id))).returning();
   if (!row) return null;
   bus.publish({ type: "run.updated", run: toRun(row), channelId: row.channelId });
   return row;
@@ -137,12 +142,12 @@ export const finishRun = async (runId: string, status: "completed" | "failed" | 
     const others = await d
       .select()
       .from(schema.runs)
-      .where(and(eq(schema.runs.conversationId, row.conversationId), inArray(schema.runs.status, ACTIVE_RUN)))
+      .where(inWs(schema.runs, eq(schema.runs.conversationId, row.conversationId), inArray(schema.runs.status, ACTIVE_RUN)))
       .orderBy(desc(schema.runs.startedAt));
     await d
       .update(schema.conversations)
       .set({ busy: others.length > 0, activeRunId: others[0]?.id ?? null })
-      .where(eq(schema.conversations.id, row.conversationId));
+      .where(inWs(schema.conversations, eq(schema.conversations.id, row.conversationId)));
   }
   bus.publish({ type: "run.phase", runId, channelId: row.channelId, agentId: row.agentId, phase: "idle", detail: null, startedAt: new Date().toISOString() });
   void publishAgent(row.agentId);

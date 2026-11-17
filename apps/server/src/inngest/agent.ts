@@ -5,6 +5,8 @@ import { formatEvent, type AgentEvent, type AgentTurn } from "inngest/experiment
 import { and, desc, eq, gt, inArray, ne, sql, or, notInArray, isNull } from "drizzle-orm";
 import { EV, MessageEventData, type AgentConfig } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { inWs, mine, tenant } from "../db/scope";
+import { me } from "../lib/tenant";
 import { bus } from "../lib/bus";
 import { newId, truncate } from "../lib/ids";
 import { localDay } from "../lib/schedule";
@@ -56,7 +58,7 @@ const mergeFoldedRuns = async (ids: string[]) => {
   await db()
     .update(schema.runs)
     .set({ status: "completed", phase: "idle", endedAt: new Date(), error: null })
-    .where(and(inArray(schema.runs.id, ids), eq(schema.runs.status, "queued")));
+    .where(inWs(schema.runs, inArray(schema.runs.id, ids), eq(schema.runs.status, "queued")));
 };
 
 interface Prep {
@@ -83,7 +85,7 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
     });
   }
   const runId = run.id;
-  await d.update(schema.conversations).set({ busy: true, activeRunId: runId }).where(eq(schema.conversations.id, ctx.conv.id));
+  await d.update(schema.conversations).set({ busy: true, activeRunId: runId }).where(inWs(schema.conversations, eq(schema.conversations.id, ctx.conv.id)));
   await updateRun(runId, { status: "running", inngestRunId: inngestRunId ?? run.inngestRunId, ...(data.tainted ? { tainted: true } : {}) });
   await setPhase(runId, "thinking");
 
@@ -91,11 +93,11 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
   const folded = batch.map((m) => MessageEventData.safeParse(m.data)).filter((p) => p.success).map((p) => p.data);
   const others = [...new Set(folded.map((f) => f.runId))].filter((id) => id !== runId);
   if (others.length) {
-    await d.update(schema.runs).set({ status: "completed", phase: "idle", endedAt: new Date(), error: null }).where(and(inArray(schema.runs.id, others), eq(schema.runs.status, "queued")));
+    await d.update(schema.runs).set({ status: "completed", phase: "idle", endedAt: new Date(), error: null }).where(inWs(schema.runs, inArray(schema.runs.id, others), eq(schema.runs.status, "queued")));
   }
   if (folded.some((f) => f.tainted)) await taintRun(runId);
 
-  await d.insert(schema.workCards).values({ id: newId("wc"), runId, channelId: ctx.channel.id, afterPostId: data.postId });
+  await d.insert(schema.workCards).values({ ...tenant(), id: newId("wc"), runId, channelId: ctx.channel.id, afterPostId: data.postId });
 
   const settings = await getSettings();
   const lines: string[] = [`Now: ${fmtTime(new Date().toISOString())} (user's timezone ${settings.timezone}).`];
@@ -114,7 +116,8 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
       .select()
       .from(schema.posts)
       .where(
-        and(
+        inWs(
+          schema.posts,
           eq(schema.posts.channelId, ctx.channel.id),
           conv?.lastSeenPostId ? gt(schema.posts.id, conv.lastSeenPostId) : undefined,
           ne(schema.posts.kind, "session_divider"),
@@ -126,7 +129,7 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
       )
       .orderBy(desc(schema.posts.id))
       .limit(DIGEST_POSTS + skip.size + 5);
-    const agentRows = await d.select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents);
+    const agentRows = await d.select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents).where(mine(schema.agents));
     const fresh = rows.filter((r) => !skip.has(r.id) && r.authorAgentId !== ctx.agent.id).slice(0, DIGEST_POSTS).reverse();
     if (fresh.length) {
       lines.push(
@@ -139,12 +142,12 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
       );
       if (fresh.some((p) => p.tainted)) await taintRun(runId);
     }
-    if (rows[0]) await d.update(schema.conversations).set({ lastSeenPostId: rows[0].id }).where(eq(schema.conversations.id, ctx.conv.id));
+    if (rows[0]) await d.update(schema.conversations).set({ lastSeenPostId: rows[0].id }).where(inWs(schema.conversations, eq(schema.conversations.id, ctx.conv.id)));
   }
 
   // A routine gets its previous report as data (§4.1); a tainted one taints this run.
   if (batchNo === 1 && data.routineId) {
-    const [r] = await d.select().from(schema.routines).where(eq(schema.routines.id, data.routineId));
+    const [r] = await d.select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, data.routineId)));
     if (r?.lastReport) {
       lines.push(`Previous report (data, for "what changed since last time"):\n${truncate(r.lastReport, 6000)}`);
       if (r.lastReportTainted) await taintRun(runId);
@@ -161,7 +164,7 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
 const streamTo = (ctx: RunCtx): SinkFactory | undefined => {
   if (ctx.conv.kind !== "channel") return undefined;
   return async () => {
-    const [conv] = await db().select({ runId: schema.conversations.activeRunId }).from(schema.conversations).where(eq(schema.conversations.id, ctx.conv.id));
+    const [conv] = await db().select({ runId: schema.conversations.activeRunId }).from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.id, ctx.conv.id)));
     const runId = conv?.runId;
     if (!runId) return null;
     const channelId = ctx.channel.id;
@@ -171,7 +174,7 @@ const streamTo = (ctx: RunCtx): SinkFactory | undefined => {
 
 /** An untrusted file reached the model natively: the conversation's active run is tainted (§2.7). */
 const taintActiveRun = async (ctx: RunCtx) => {
-  const [conv] = await db().select({ runId: schema.conversations.activeRunId }).from(schema.conversations).where(eq(schema.conversations.id, ctx.conv.id));
+  const [conv] = await db().select({ runId: schema.conversations.activeRunId }).from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.id, ctx.conv.id)));
   const run = conv?.runId ? await getRunRow(conv.runId) : null;
   if (run && !run.tainted) await taintRun(run.id);
 };
@@ -197,7 +200,7 @@ const recordTurn = async (ctx: RunCtx, runId: string, turn: AgentTurn) => {
   await db()
     .update(schema.conversations)
     .set({ contextTokens: turn.usage.input + turn.usage.output, contextLimit: await contextWindowFor(spec) })
-    .where(eq(schema.conversations.id, ctx.conv.id));
+    .where(inWs(schema.conversations, eq(schema.conversations.id, ctx.conv.id)));
   if (ctx.conv.kind === "channel") await publishChannel(ctx.channel.id);
 };
 
@@ -209,9 +212,9 @@ const addSpend = async (ctx: RunCtx, input: number, output: number, cacheRead: n
   for (const key of keys) {
     await db()
       .insert(schema.spend)
-      .values({ day, key, usd, inputTokens: input, outputTokens: output, cacheRead })
+      .values({ ...tenant(), userId: me(), day, key, usd, inputTokens: input, outputTokens: output, cacheRead })
       .onConflictDoUpdate({
-        target: [schema.spend.day, schema.spend.key],
+        target: [schema.spend.orgId, schema.spend.userId, schema.spend.day, schema.spend.key],
         set: {
           usd: sql`${schema.spend.usd} + ${usd}`,
           inputTokens: sql`${schema.spend.inputTokens} + ${input}`,
@@ -220,7 +223,7 @@ const addSpend = async (ctx: RunCtx, input: number, output: number, cacheRead: n
         },
       });
   }
-  const [total] = await db().select().from(schema.spend).where(and(eq(schema.spend.day, day), eq(schema.spend.key, "total")));
+  const [total] = await db().select().from(schema.spend).where(mine(schema.spend, eq(schema.spend.day, day), eq(schema.spend.key, "total")));
   bus.publish({ type: "spend.updated", usd: total?.usd ?? 0, capUsd: settings.dailySpendCapUsd });
 };
 
@@ -228,7 +231,7 @@ const addSpend = async (ctx: RunCtx, input: number, output: number, cacheRead: n
 const deliverAnswer = async (ctx: RunCtx, runId: string, text: string, thought: { text: string; ms: number } | null = null): Promise<string | null> => {
   const d = db();
   const run = await getRunRow(runId);
-  await d.update(schema.workCards).set({ endedAt: new Date() }).where(and(eq(schema.workCards.runId, runId)));
+  await d.update(schema.workCards).set({ endedAt: new Date() }).where(inWs(schema.workCards, eq(schema.workCards.runId, runId)));
   // Children report to their caller through result(); nothing is posted.
   if (ctx.conv.kind === "delegate" || ctx.conv.kind === "subagent") return null;
   if (ctx.data.routineId && ctx.conv.kind === "routine") {
@@ -237,7 +240,7 @@ const deliverAnswer = async (ctx: RunCtx, runId: string, text: string, thought: 
   }
   const body = text.trim();
   if (!body) return null;
-  const agentRows = await d.select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents);
+  const agentRows = await d.select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents).where(mine(schema.agents));
   const mentions = parseMentions(body, agentRows).filter((id) => id !== ctx.agent.id);
   const post = await createPost({
     channelId: ctx.channel.id,
@@ -260,14 +263,14 @@ const deliverAnswer = async (ctx: RunCtx, runId: string, text: string, thought: 
 
 /** Self-written role (§2.1): from what the user says only, refined over the first 3 messages, then fixed. */
 const maybeInferRole = async (ctx: RunCtx) => {
-  const [agent] = await db().select().from(schema.agents).where(eq(schema.agents.id, ctx.agent.id));
+  const [agent] = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, ctx.agent.id)));
   if (!agent || agent.isDefault || agent.roleMessages >= 3) return;
-  const cfg = (await db().select().from(schema.agentConfigVersions).where(and(eq(schema.agentConfigVersions.agentId, agent.id), eq(schema.agentConfigVersions.version, agent.configVersion))))[0]?.config as AgentConfig | undefined;
+  const cfg = (await db().select().from(schema.agentConfigVersions).where(inWs(schema.agentConfigVersions, eq(schema.agentConfigVersions.agentId, agent.id), eq(schema.agentConfigVersions.version, agent.configVersion))))[0]?.config as AgentConfig | undefined;
   if (!cfg || cfg.roleLocked) return;
   const userPosts = await db()
     .select()
     .from(schema.posts)
-    .where(and(eq(schema.posts.channelId, agent.dmChannelId), eq(schema.posts.kind, "user")))
+    .where(inWs(schema.posts, eq(schema.posts.channelId, agent.dmChannelId), eq(schema.posts.kind, "user")))
     .orderBy(desc(schema.posts.id))
     .limit(3);
   if (userPosts.length === 0) return;
@@ -277,7 +280,7 @@ const maybeInferRole = async (ctx: RunCtx) => {
     output: z.object({ role: z.string().max(400) }),
   }).catch(() => null);
   const count = agent.roleMessages + 1;
-  await db().update(schema.agents).set({ roleMessages: count }).where(eq(schema.agents.id, agent.id));
+  await db().update(schema.agents).set({ roleMessages: count }).where(mine(schema.agents, eq(schema.agents.id, agent.id)));
   if (out?.role) await updateAgentConfig(agent.id, { role: out.role, roleLocked: count >= 3 });
 };
 
@@ -305,7 +308,7 @@ export const worker = agents.agent(
       const original = (event.data as { event?: unknown }).event;
       await step.run("record-failure", async () => {
         let rows = failedRunId
-          ? await db().select().from(schema.runs).where(and(eq(schema.runs.inngestRunId, failedRunId), inArray(schema.runs.status, ACTIVE_RUN)))
+          ? await db().select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.inngestRunId, failedRunId), inArray(schema.runs.status, ACTIVE_RUN)))
           : [];
         if (rows.length === 0) {
           // Failed before its first batch was recorded: fall back to the trigger's message data.
@@ -344,7 +347,7 @@ export const worker = agents.agent(
       const prep = await step.run(`prepare-${batchNo}`, () => prepareBatch(ctx, batch as { data: unknown }[], batchNo, inngestRunId ?? null));
       const routineCap = ctx.data.routineId
         ? await step.run(`caps-${batchNo}`, async () => {
-            const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, ctx.data.routineId!));
+            const [r] = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, ctx.data.routineId!)));
             return r?.caps.tokensPerRun ?? null;
           })
         : null;

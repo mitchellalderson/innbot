@@ -1,9 +1,15 @@
+// Onboarding: a member's first time in a workspace seeds their team (Chief of Staff, the marketing
+// specialists, #marketing, paused routines, living docs) and the workspace's built-in connectors, then
+// the welcome below runs if they already have a model.
+//
 // First-run welcome: the first time innbot has a model and Home is still empty, the Chief of Staff
 // introduces itself and the team (a real run, so it speaks in its own voice and knows the real
 // roster). Runs at boot, and again right after a model provider is connected. Never repeats: once
 // Home has any post, there's nothing to do.
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
+import { inWs } from "../db/scope";
+import { seed } from "../seed/seed";
 import { modelReady } from "../inngest/models";
 import { defaultAgentRow } from "./agents";
 import { startAgentWork } from "./dispatch";
@@ -20,7 +26,7 @@ export const maybeWelcome = async (): Promise<boolean> => {
   if (!(await modelReady())) return false;
   const chief = await defaultAgentRow();
   if (!chief) return false;
-  const [anyPost] = await db().select({ id: schema.posts.id }).from(schema.posts).where(eq(schema.posts.channelId, chief.dmChannelId)).limit(1);
+  const [anyPost] = await db().select({ id: schema.posts.id }).from(schema.posts).where(inWs(schema.posts, eq(schema.posts.channelId, chief.dmChannelId))).limit(1);
   if (anyPost) return false;
   await startAgentWork({
     agentId: chief.id,
@@ -35,4 +41,10 @@ export const maybeWelcome = async (): Promise<boolean> => {
     eventId: `welcome-${chief.dmChannelId}`,
   });
   return true;
+};
+
+/** A new member of a workspace (runs as them). */
+export const onboard = async () => {
+  await seed();
+  void maybeWelcome().catch((err) => console.warn("welcome skipped:", (err as Error).message));
 };

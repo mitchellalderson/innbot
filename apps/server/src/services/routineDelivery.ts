@@ -1,12 +1,14 @@
 // Routine results (spec §4.1, §4.4, §4.5): post to the channel, then decide the push by initiative,
 // the global dial and quiet hours. Quiet hours hold the delivery, not the run.
-import { and, eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Initiative } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { inWs, mine, tenant } from "../db/scope";
 import { bus } from "../lib/bus";
 import { newId, truncate } from "../lib/ids";
 import { parseMentions } from "../lib/routing";
+import { asSystem, me, withActor } from "../lib/tenant";
 import { inQuietHours, localDay, nextDigestAt, quietEndsAt } from "../lib/schedule";
 import { oneShot } from "../inngest/models";
 import { createPost, systemNote } from "./channels";
@@ -32,24 +34,24 @@ const nextLocalMidnight = (now: Date, tz: string) => {
 
 /** Pauses a routine for the rest of the day with exactly one notice (§4.5). */
 export const pauseForBudget = async (routineId: string, why: string) => {
-  const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, routineId));
+  const [r] = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, routineId)));
   if (!r || (r.paused && r.pausedReason === "budget")) return;
   const settings = await getSettings();
   const resumesAt = nextLocalMidnight(new Date(), settings.timezone);
-  const [row] = await db().update(schema.routines).set({ paused: true, pausedReason: "budget", resumesAt }).where(eq(schema.routines.id, routineId)).returning();
+  const [row] = await db().update(schema.routines).set({ paused: true, pausedReason: "budget", resumesAt }).where(mine(schema.routines, eq(schema.routines.id, routineId))).returning();
   await systemNote(r.postToChannelId, `${r.name} paused until tomorrow: ${why}.`);
   if (row) publishRoutine(row);
 };
 
 /** Checks today's caps for a routine. Returns a reason when a cap is reached. */
 export const capReached = async (routineId: string): Promise<string | null> => {
-  const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, routineId));
+  const [r] = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, routineId)));
   if (!r) return null;
   const settings = await getSettings();
   const [s] = await db()
     .select()
     .from(schema.spend)
-    .where(and(eq(schema.spend.day, localDay(new Date(), settings.timezone)), eq(schema.spend.key, `routine:${routineId}`)));
+    .where(mine(schema.spend, eq(schema.spend.day, localDay(new Date(), settings.timezone)), eq(schema.spend.key, `routine:${routineId}`)));
   if (r.caps.runsPerDay !== null && (s?.runs ?? 0) >= r.caps.runsPerDay) return `reached ${r.caps.runsPerDay} runs today`;
   if (r.caps.usdPerDay !== null && (s?.usd ?? 0) >= r.caps.usdPerDay) return `reached $${r.caps.usdPerDay.toFixed(2)} today`;
   return null;
@@ -59,13 +61,13 @@ export const countRoutineRun = async (routineId: string) => {
   const settings = await getSettings();
   await db()
     .insert(schema.spend)
-    .values({ day: localDay(new Date(), settings.timezone), key: `routine:${routineId}`, runs: 1 })
-    .onConflictDoUpdate({ target: [schema.spend.day, schema.spend.key], set: { runs: sql`${schema.spend.runs} + 1` } });
+    .values({ ...tenant(), userId: me(), day: localDay(new Date(), settings.timezone), key: `routine:${routineId}`, runs: 1 })
+    .onConflictDoUpdate({ target: [schema.spend.orgId, schema.spend.userId, schema.spend.day, schema.spend.key], set: { runs: sql`${schema.spend.runs} + 1` } });
 };
 
 export const deliverRoutineResult = async (r: { routineId: string; runId: string; text: string; tainted: boolean; failed: string | null }) => {
   const d = db();
-  const [routine] = await d.select().from(schema.routines).where(eq(schema.routines.id, r.routineId));
+  const [routine] = await d.select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, r.routineId)));
   if (!routine) return;
   const settings = await getSettings();
   const now = new Date();
@@ -73,15 +75,15 @@ export const deliverRoutineResult = async (r: { routineId: string; runId: string
 
   if (!body) {
     // Says nothing if there is nothing to report.
-    const [row] = await d.update(schema.routines).set({ lastRun: { at: now.toISOString(), status: "quiet", postId: null } }).where(eq(schema.routines.id, routine.id)).returning();
+    const [row] = await d.update(schema.routines).set({ lastRun: { at: now.toISOString(), status: "quiet", postId: null } }).where(mine(schema.routines, eq(schema.routines.id, routine.id))).returning();
     if (row) publishRoutine(row);
     await afterRun(routine.id);
     return;
   }
 
-  const agentRows = await d.select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents);
+  const agentRows = await d.select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents).where(mine(schema.agents));
   const mentions = r.failed ? [] : parseMentions(body, agentRows).filter((id) => id !== routine.agentId);
-  const quietOutbox = await d.select({ n: sql<number>`count(*)::int` }).from(schema.outbox).where(and(eq(schema.outbox.runId, r.runId), eq(schema.outbox.status, "queued")));
+  const quietOutbox = await d.select({ n: sql<number>`count(*)::int` }).from(schema.outbox).where(inWs(schema.outbox, eq(schema.outbox.runId, r.runId), eq(schema.outbox.status, "queued")));
   const waiting = quietOutbox[0]?.n ?? 0;
   const post = await createPost({
     channelId: routine.postToChannelId,
@@ -103,7 +105,7 @@ export const deliverRoutineResult = async (r: { routineId: string; runId: string
       lastRun: { at: now.toISOString(), status: r.failed ? "failed" : "ok", postId: post.id },
       ...(r.failed ? {} : { lastReport: body, lastReportTainted: r.tainted }),
     })
-    .where(eq(schema.routines.id, routine.id))
+    .where(mine(schema.routines, eq(schema.routines.id, routine.id)))
     .returning();
   if (row) publishRoutine(row);
 
@@ -125,9 +127,9 @@ export const deliverRoutineResult = async (r: { routineId: string; runId: string
 
   const qh = routine.quietHours ?? settings.quietHours;
   if (!routine.urgent && inQuietHours(now, settings.timezone, qh)) {
-    await d.insert(schema.deliveries).values({ id: newId("dlv"), routineId: routine.id, postId: post.id, kind: "quiet", releaseAt: quietEndsAt(now, settings.timezone, qh) });
+    await d.insert(schema.deliveries).values({ ...tenant(), id: newId("dlv"), routineId: routine.id, postId: post.id, kind: "quiet", releaseAt: quietEndsAt(now, settings.timezone, qh) });
   } else if (level === "digest") {
-    await d.insert(schema.deliveries).values({ id: newId("dlv"), routineId: routine.id, postId: post.id, kind: "digest", releaseAt: nextDigestAt(now, settings.timezone) });
+    await d.insert(schema.deliveries).values({ ...tenant(), id: newId("dlv"), routineId: routine.id, postId: post.id, kind: "digest", releaseAt: nextDigestAt(now, settings.timezone) });
   } else {
     bus.publish({ type: "notify", kind: "routine", title: routine.name, body: truncate(body, 140), channelId: routine.postToChannelId, refId: post.id });
   }
@@ -136,10 +138,10 @@ export const deliverRoutineResult = async (r: { routineId: string; runId: string
 
 /** Once triggers turn themselves off; caps pause until tomorrow. */
 const afterRun = async (routineId: string) => {
-  const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, routineId));
+  const [r] = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, routineId)));
   if (!r) return;
   if (r.trigger.type === "once" && !r.paused) {
-    const [row] = await db().update(schema.routines).set({ paused: true, pausedReason: "done", nextRunAt: null }).where(eq(schema.routines.id, routineId)).returning();
+    const [row] = await db().update(schema.routines).set({ paused: true, pausedReason: "done", nextRunAt: null }).where(mine(schema.routines, eq(schema.routines.id, routineId))).returning();
     if (row) publishRoutine(row);
   }
   const why = await capReached(routineId);
@@ -149,29 +151,39 @@ const afterRun = async (routineId: string) => {
 /** Releases held and digest deliveries that are due, combined per channel into one push. */
 export const releaseDeliveries = async () => {
   const d = db();
-  const due = await d
-    .select()
-    .from(schema.deliveries)
-    .where(and(eq(schema.deliveries.released, false), sql`${schema.deliveries.releaseAt} <= now()`));
+  // The scan crosses workspaces; the push for each channel runs as the routine's owner.
+  const { due, routines } = await asSystem(async () => {
+    const due = await d
+      .select()
+      .from(schema.deliveries)
+      .where(sql`${schema.deliveries.released} = false and ${schema.deliveries.releaseAt} <= now()`);
+    const routines = due.length ? await d.select().from(schema.routines).where(inArray(schema.routines.id, [...new Set(due.map((x) => x.routineId))])) : [];
+    return { due, routines };
+  });
   if (due.length === 0) return 0;
-  const routines = await d.select().from(schema.routines);
-  const byChannel = new Map<string, typeof due>();
+  const byChannel = new Map<string, { orgId: string; channelId: string; list: typeof due }>();
   for (const dl of due) {
-    const ch = routines.find((r) => r.id === dl.routineId)?.postToChannelId;
-    if (!ch) continue;
-    byChannel.set(ch, [...(byChannel.get(ch) ?? []), dl]);
+    const rt = routines.find((r) => r.id === dl.routineId && r.orgId === dl.orgId);
+    if (!rt) continue;
+    const key = `${dl.orgId}:${rt.ownerUserId}:${rt.postToChannelId}`;
+    const g = byChannel.get(key) ?? { orgId: dl.orgId, channelId: rt.postToChannelId, list: [] };
+    g.list.push(dl);
+    byChannel.set(key, g);
   }
-  for (const [channelId, list] of byChannel) {
+  for (const { orgId, channelId, list } of byChannel.values()) {
+    const owner = routines.find((r) => r.id === list[0]!.routineId)!.ownerUserId;
     const names = [...new Set(list.map((l) => routines.find((r) => r.id === l.routineId)?.name ?? "Routine"))];
-    bus.publish({
-      type: "notify",
-      kind: "routine",
-      title: list.length === 1 ? names[0]! : `${list.length} routine results`,
-      body: names.join(", "),
-      channelId,
-      refId: list[0]!.postId,
-    });
+    withActor({ orgId, userId: owner, role: "member" }, () =>
+      bus.publish({
+        type: "notify",
+        kind: "routine",
+        title: list.length === 1 ? names[0]! : `${list.length} routine results`,
+        body: names.join(", "),
+        channelId,
+        refId: list[0]!.postId,
+      }),
+    );
   }
-  await d.update(schema.deliveries).set({ released: true }).where(sql`${schema.deliveries.id} in ${due.map((x) => x.id)}`);
+  await asSystem(() => d.update(schema.deliveries).set({ released: true }).where(sql`${schema.deliveries.id} in ${due.map((x) => x.id)}`));
   return due.length;
 };

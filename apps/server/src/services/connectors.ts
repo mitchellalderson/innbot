@@ -1,10 +1,11 @@
 // Server side of Lua connectors (spec §3). Calls @innbot/connectors through its types.ts contract.
 // Until that package ships its runtime, a stub driver returns "connectors runtime not installed".
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import * as connectorsPkg from "@innbot/connectors";
 import type { BridgeResponse, ConnectorDriver, ConnectorRunResult, HttpBridge, BridgeOptions, SandboxStepContext, WatchRunResult } from "@innbot/connectors";
 import { ConnectorManifest, type ActivationPlan, type ConnectorPackage } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { inWs, tenant } from "../db/scope";
 import { canonical, redact, sha256 } from "../lib/crypto";
 import { newId } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
@@ -102,7 +103,7 @@ export const validate = (manifest: unknown, files: Record<string, string>): Vali
 export const toConnector = async (row: typeof schema.connectorPackages.$inferSelect): Promise<ConnectorPackage> => {
   const hash = row.draftHash ?? row.activeHash;
   const [ver] = hash
-    ? await db().select().from(schema.connectorVersions).where(and(eq(schema.connectorVersions.packageId, row.id), eq(schema.connectorVersions.hash, hash)))
+    ? await db().select().from(schema.connectorVersions).where(inWs(schema.connectorVersions, eq(schema.connectorVersions.packageId, row.id), eq(schema.connectorVersions.hash, hash)))
     : [];
   const manifest = ver?.manifest ?? emptyManifest(row.name);
   return {
@@ -138,14 +139,14 @@ const emptyManifest = (name: string): ConnectorManifest => ({
 
 export const getPackageRow = async (idOrName: string) => {
   const d = db();
-  const [byId] = await d.select().from(schema.connectorPackages).where(eq(schema.connectorPackages.id, idOrName));
+  const [byId] = await d.select().from(schema.connectorPackages).where(inWs(schema.connectorPackages, eq(schema.connectorPackages.id, idOrName)));
   if (byId) return byId;
-  const [byName] = await d.select().from(schema.connectorPackages).where(eq(schema.connectorPackages.name, idOrName));
+  const [byName] = await d.select().from(schema.connectorPackages).where(inWs(schema.connectorPackages, eq(schema.connectorPackages.name, idOrName)));
   return byName ?? null;
 };
 
 export const getVersion = async (packageId: string, hash: string) => {
-  const [v] = await db().select().from(schema.connectorVersions).where(and(eq(schema.connectorVersions.packageId, packageId), eq(schema.connectorVersions.hash, hash)));
+  const [v] = await db().select().from(schema.connectorVersions).where(inWs(schema.connectorVersions, eq(schema.connectorVersions.packageId, packageId), eq(schema.connectorVersions.hash, hash)));
   return v ?? null;
 };
 
@@ -159,13 +160,13 @@ export const saveDraft = async (idOrName: string, manifest: unknown, files: Reco
   if (!pkg) {
     const [row] = await d
       .insert(schema.connectorPackages)
-      .values({ id: newId("pkg"), name: v.manifest.name, createdByAgentId, accounts: [{ id: "default", label: "Default", isDefault: true }] })
+      .values({ ...tenant(), id: newId("pkg"), name: v.manifest.name, createdByAgentId, accounts: [{ id: "default", label: "Default", isDefault: true }] })
       .returning();
     pkg = row!;
   }
-  await d.insert(schema.connectorVersions).values({ packageId: pkg.id, hash: v.hash, manifest: v.manifest, files }).onConflictDoNothing();
+  await d.insert(schema.connectorVersions).values({ ...tenant(), packageId: pkg.id, hash: v.hash, manifest: v.manifest, files }).onConflictDoNothing();
   const status = pkg.activeHash && pkg.activeHash !== v.hash ? "needs_reapproval" : pkg.activeHash === v.hash ? "active" : "draft";
-  await d.update(schema.connectorPackages).set({ draftHash: v.hash, status, updatedAt: new Date() }).where(eq(schema.connectorPackages.id, pkg.id));
+  await d.update(schema.connectorPackages).set({ draftHash: v.hash, status, updatedAt: new Date() }).where(inWs(schema.connectorPackages, eq(schema.connectorPackages.id, pkg.id)));
   return { validation: v, packageId: pkg.id };
 };
 
@@ -208,7 +209,7 @@ export const activate = async (packageId: string, hash: string) => {
   const [row] = await db()
     .update(schema.connectorPackages)
     .set({ activeHash: hash, draftHash: null, status: "active", updatedAt: new Date() })
-    .where(eq(schema.connectorPackages.id, pkg.id))
+    .where(inWs(schema.connectorPackages, eq(schema.connectorPackages.id, pkg.id)))
     .returning();
   await appendLedger({ kind: "activation", summary: `Activated connector ${pkg.name}`, actor: "user", ref: { type: "connector", id: pkg.id }, data: { hash } });
   return row!;
@@ -235,13 +236,13 @@ const rateLimiter = {
 const recorder = (packageId: string, mode: "record" | "replay" | "off") => ({
   mode,
   get: async (key: string) => {
-    const [r] = await db().select().from(schema.connectorRecordings).where(eq(schema.connectorRecordings.key, `${packageId}:${key}`));
+    const [r] = await db().select().from(schema.connectorRecordings).where(inWs(schema.connectorRecordings, eq(schema.connectorRecordings.key, `${packageId}:${key}`)));
     return (r?.response as BridgeResponse | undefined) ?? null;
   },
   put: async (key: string, res: BridgeResponse) => {
     await db()
       .insert(schema.connectorRecordings)
-      .values({ key: `${packageId}:${key}`, packageId, response: res })
+      .values({ ...tenant(), key: `${packageId}:${key}`, packageId, response: res })
       .onConflictDoNothing();
   },
 });
@@ -289,7 +290,7 @@ export const runConnectorTool = async (opts: {
   await db()
     .update(schema.connectorPackages)
     .set({ lastDriver: result.driver, storage: result.storage ?? pkg.storage, updatedAt: new Date() })
-    .where(eq(schema.connectorPackages.id, pkg.id));
+    .where(inWs(schema.connectorPackages, eq(schema.connectorPackages.id, pkg.id)));
   return { ...result, output: clean(result.output), error: result.error ? redact(result.error, secrets) : null, logs: result.logs.map((l) => redact(l, secrets)), replayed };
 };
 
@@ -313,7 +314,7 @@ export const seedConnectors = async () => {
     const userEditing = !!row?.draftHash && row.draftHash !== v.hash && row.draftHash !== row.activeHash;
     if (row?.activeHash === v.hash && row.builtin) continue; // up to date
     if (userEditing) {
-      if (!row!.builtin) await d.update(schema.connectorPackages).set({ builtin: true }).where(eq(schema.connectorPackages.id, row!.id));
+      if (!row!.builtin) await d.update(schema.connectorPackages).set({ builtin: true }).where(inWs(schema.connectorPackages, eq(schema.connectorPackages.id, row!.id)));
       continue;
     }
     const firstInstall = !row?.activeHash;
@@ -322,7 +323,7 @@ export const seedConnectors = async () => {
     await d
       .update(schema.connectorPackages)
       .set({ activeHash: v.hash, draftHash: null, status: "active", builtin: true, updatedAt: new Date() })
-      .where(eq(schema.connectorPackages.id, saved.packageId));
+      .where(inWs(schema.connectorPackages, eq(schema.connectorPackages.id, saved.packageId)));
     await appendLedger({
       kind: "activation",
       summary: `${firstInstall ? "Installed" : "Updated"} built-in connector ${m.data.title} (shipped with innbot, pre-approved)`,

@@ -2,6 +2,8 @@
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { EV, type Autonomy, type MessageEventData, type Post } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { inWs, mine, tenant } from "../db/scope";
+import { eventActor } from "../lib/tenant";
 import { newId } from "../lib/ids";
 import { decideRecipients, type RoutingPost } from "../lib/routing";
 import { send } from "../inngest/client";
@@ -39,7 +41,7 @@ export const startAgentWork = async (w: StartWork): Promise<{ runId: string; que
   const agent = await getAgentRow(w.agentId);
   if (!agent || agent.deleted) throw new Error("Agent not found");
   const conv = w.conversationId
-    ? (await db().select().from(schema.conversations).where(eq(schema.conversations.id, w.conversationId)))[0]!
+    ? (await db().select().from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.id, w.conversationId))))[0]!
     : await channelConversation(w.channelId, w.agentId);
 
   let runId: string;
@@ -71,6 +73,7 @@ export const startAgentWork = async (w: StartWork): Promise<{ runId: string; que
   }
 
   const data: MessageEventData = {
+    actor: eventActor(),
     conversationId: conv.id,
     agentId: w.agentId,
     configVersion: agent.configVersion,
@@ -95,7 +98,7 @@ export const startAgentWork = async (w: StartWork): Promise<{ runId: string; que
 const messageFiles = async (post: Post): Promise<NonNullable<MessageEventData["files"]>> => {
   const ids = post.attachments.flatMap((a) => (a.type === "file" ? [a.fileId] : []));
   if (!ids.length) return [];
-  const rows = await db().select().from(schema.files).where(inArray(schema.files.id, ids));
+  const rows = await db().select().from(schema.files).where(mine(schema.files, inArray(schema.files.id, ids)));
   return ids.flatMap((id) => {
     const r = rows.find((x) => x.id === id);
     return r ? [{ id: r.id, name: r.name, mime: r.mime, size: r.size, kind: r.kind, pages: r.pages, native: isNative(r) }] : [];
@@ -117,11 +120,11 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
   const [{ n: wakesLastHour } = { n: 0 }] = await d
     .select({ n: sql<number>`count(*)::int` })
     .from(schema.wakeLog)
-    .where(and(eq(schema.wakeLog.channelId, ch.id), gt(schema.wakeLog.createdAt, new Date(Date.now() - 3600_000))));
+    .where(inWs(schema.wakeLog, eq(schema.wakeLog.channelId, ch.id), gt(schema.wakeLog.createdAt, new Date(Date.now() - 3600_000))));
 
   let quotedAgentId: string | null = null;
   if (post.quotePostId) {
-    const [q] = await d.select().from(schema.posts).where(eq(schema.posts.id, post.quotePostId));
+    const [q] = await d.select().from(schema.posts).where(inWs(schema.posts, eq(schema.posts.id, post.quotePostId)));
     quotedAgentId = q?.authorAgentId ?? null;
   }
 
@@ -166,7 +169,7 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
         ? post.text
         : `${author ? `@${author.slug}` : post.authorLabel ?? "A routine"} mentioned you in ${where}:\n\n${post.text}`;
     if (from !== "user") {
-      await d.insert(schema.wakeLog).values({ id: newId("wake"), channelId: ch.id, agentId: w.agentId, postId: post.id });
+      await d.insert(schema.wakeLog).values({ ...tenant(), id: newId("wake"), channelId: ch.id, agentId: w.agentId, postId: post.id });
     }
     const res = await startAgentWork({
       agentId: w.agentId,

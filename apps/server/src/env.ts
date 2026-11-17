@@ -1,4 +1,10 @@
 // Environment, read once. Secrets in env are never logged.
+
+function authMode(): "none" | "clerk" {
+  const asked = process.env.AUTH_MODE;
+  if (asked === "none" || asked === "clerk") return asked;
+  return process.env.CLERK_SECRET_KEY ? "clerk" : "none";
+}
 export const env = {
   port: Number(process.env.SERVER_PORT ?? process.env.PORT ?? 3001),
   databaseUrl: process.env.DATABASE_URL || "",
@@ -19,6 +25,22 @@ export const env = {
   braveKey: process.env.BRAVE_SEARCH_API_KEY || "",
   exaKey: process.env.EXA_API_KEY || "",
   publicUrl: process.env.PUBLIC_URL || `http://localhost:${process.env.SERVER_PORT ?? 3001}`,
+  /**
+   * Accounts. "clerk" when Clerk keys are set (or AUTH_MODE=clerk); "none" otherwise: one implicit
+   * local owner, no sign-in, and the server only listens on loopback.
+   */
+  authMode: authMode(),
+  /** Where the server listens. In AUTH_MODE=none it must be a loopback address. */
+  host: process.env.HOST || "",
+  clerkSecretKey: process.env.CLERK_SECRET_KEY || "",
+  clerkPublishableKey: process.env.CLERK_PUBLISHABLE_KEY || process.env.VITE_CLERK_PUBLISHABLE_KEY || "",
+  /** PEM public key from the Clerk dashboard (API keys > JWT public key). Makes token checks networkless. */
+  clerkJwtKey: (process.env.CLERK_JWT_KEY || "").replace(/\\n/g, "\n"),
+  /** Origins allowed to present session tokens (azp), comma-separated. */
+  clerkAuthorizedParties: (process.env.CLERK_AUTHORIZED_PARTIES || "").split(",").map((s) => s.trim()).filter(Boolean),
+  clerkWebhookSecret: process.env.CLERK_WEBHOOK_SIGNING_SECRET || "",
+  /** With accounts, server env model keys are shared by every user only when this is on (§13: keys are per user). */
+  sharedModelKeys: process.env.SHARED_MODEL_KEYS === "1",
 };
 
 export const SERVER_VERSION = "0.1.0";

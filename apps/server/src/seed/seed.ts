@@ -1,8 +1,9 @@
 // First-boot seed (idempotent): the marketing showcase team, #marketing, its paused routines and the two
 // living docs. On an existing database it adds only what's missing, and upgrades seeded text (personas,
 // routine prompts, channel instructions) only where it is still exactly what an earlier seed wrote.
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
+import { mine, owned, tenant } from "../db/scope";
 import { newId } from "../lib/ids";
 import { configAt, createAgent, defaultAgentRow, updateAgentConfig } from "../services/agents";
 import { seedConnectors } from "../services/connectors";
@@ -142,6 +143,10 @@ const CHIEF = {
 const OLD_HOME_PERSONA =
   "You are Home, the user's main agent in innbot. You help with anything, and you route specialist work to the right teammate: Scout for social listening, Researcher for competitors and websites, Strategist for positioning, Analyst for audience insight.";
 
+/**
+ * Seeds the current actor's starter team in the current workspace (onboarding, and upgrades at boot).
+ * Built-in connectors are per workspace and pre-approved.
+ */
 export const seed = async () => {
   const d = db();
   await updateSettings(await getSettings());
@@ -161,7 +166,7 @@ export const seed = async () => {
     // Earlier installs seeded the default agent as "Home". Rename it, and replace the persona only
     // if the user never edited it.
     const cfg = await configAt(home.id, home.configVersion);
-    await d.update(schema.agents).set({ slug: CHIEF.slug }).where(eq(schema.agents.id, home.id));
+    await d.update(schema.agents).set({ slug: CHIEF.slug }).where(mine(schema.agents, eq(schema.agents.id, home.id)));
     await updateAgentConfig(
       home.id,
       cfg?.persona === OLD_HOME_PERSONA ? { persona: CHIEF.persona } : {},
@@ -172,7 +177,7 @@ export const seed = async () => {
 
   const ids: Record<string, string> = {};
   for (const t of TEAM) {
-    const [existing] = await d.select().from(schema.agents).where(eq(schema.agents.slug, t.slug));
+    const [existing] = await d.select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.slug, t.slug)));
     if (existing) {
       ids[t.slug] = existing.id;
       // Upgrade the persona only if the user never edited it.
@@ -184,10 +189,11 @@ export const seed = async () => {
     ids[t.slug] = a.id;
   }
 
-  let [marketing] = await d.select().from(schema.channels).where(eq(schema.channels.slug, "marketing"));
+  let [marketing] = await d.select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.slug, "marketing")));
   if (!marketing) {
     const id = newId("chn");
     await d.insert(schema.channels).values({
+      ...owned(),
       id,
       kind: "topic",
       slug: "marketing",
@@ -196,10 +202,10 @@ export const seed = async () => {
       leadAgentId: ids.strategist!,
       agentWakes: true,
     });
-    for (const m of [home.id, ...Object.values(ids)]) await d.insert(schema.channelMembers).values({ channelId: id, agentId: m }).onConflictDoNothing();
-    [marketing] = await d.select().from(schema.channels).where(eq(schema.channels.id, id));
+    for (const m of [home.id, ...Object.values(ids)]) await d.insert(schema.channelMembers).values({ ...tenant(), channelId: id, agentId: m }).onConflictDoNothing();
+    [marketing] = await d.select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.id, id)));
   } else if (marketing.instructions === MARKETING_INSTRUCTIONS_V1) {
-    await d.update(schema.channels).set({ instructions: MARKETING_INSTRUCTIONS }).where(eq(schema.channels.id, marketing.id));
+    await d.update(schema.channels).set({ instructions: MARKETING_INSTRUCTIONS }).where(mine(schema.channels, eq(schema.channels.id, marketing.id)));
   }
 
   // Routines: add the missing ones (paused). A seeded routine the user deleted counts as present.
@@ -208,9 +214,9 @@ export const seed = async () => {
     const [existing] = await d
       .select()
       .from(schema.routines)
-      .where(and(eq(schema.routines.agentId, r.agentId), eq(schema.routines.name, r.name)));
+      .where(mine(schema.routines, eq(schema.routines.agentId, r.agentId), eq(schema.routines.name, r.name)));
     if (existing) {
-      if (r.previous.includes(existing.prompt)) await d.update(schema.routines).set({ prompt: r.prompt }).where(eq(schema.routines.id, existing.id));
+      if (r.previous.includes(existing.prompt)) await d.update(schema.routines).set({ prompt: r.prompt }).where(mine(schema.routines, eq(schema.routines.id, existing.id)));
       continue;
     }
     await createRoutineRow({ agentId: r.agentId, name: r.name, prompt: r.prompt, trigger: r.trigger, postToChannelId: marketing!.id, paused: true });
