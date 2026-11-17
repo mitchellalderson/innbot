@@ -1,5 +1,5 @@
-// Re-records seed fixtures. HN and RSS hit the real network; Reddit (blocks unauthenticated
-// clients from many networks), X and Slack (need credentials) use crafted responses in the real
+// Re-records seed fixtures. HN and RSS hit the real network; Reddit (app-only OAuth, with a crafted token
+// endpoint), X and Slack (need credentials) use crafted responses in the real
 // API shapes, captured through the real bridge so the request keys match.
 //   npx tsx scripts/record-seeds.ts [name...]
 import { writeFileSync } from "node:fs";

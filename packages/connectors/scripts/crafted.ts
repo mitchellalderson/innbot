@@ -23,8 +23,15 @@ const post = (id: string, sub: string, title: string, score: number, comments: n
 const listing = (children: unknown[]) => ({ kind: "Listing", data: { after: null, dist: children.length, children, before: null } });
 
 export const crafted: Record<string, (url: string, init: RequestInit) => Response> = {
-  reddit(url) {
-    if (url.includes("/search.json")) {
+  reddit(url, init) {
+    const auth = new Headers(init.headers).get("authorization");
+    if (url === "https://www.reddit.com/api/v1/access_token") {
+      const basic = `Basic ${Buffer.from("fake-reddit_client_id-value:fake-reddit_client_secret-value").toString("base64")}`;
+      if (auth !== basic) return json({ error: 401, message: "Unauthorized" }, 401);
+      return json({ access_token: "fake-reddit-app-token", token_type: "bearer", expires_in: 86400, scope: "*" });
+    }
+    if (auth !== "Bearer fake-reddit-app-token") return json({ error: 401, message: "Unauthorized" }, 401);
+    if (new URL(url).pathname.endsWith("/search")) {
       return json(listing([
         post("1k2a9x", "programming", "Durable workflow engines compared: what we learned after a year", 842, 213, "We moved our background jobs to a durable execution engine. Here is what broke and what got easier."),
         post("1k1z7q", "programming", "Why step functions beat queues for multi-step jobs", 311, 97),

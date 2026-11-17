@@ -4,6 +4,7 @@ import { LuaFactory } from "wasmoon";
 import {
   BridgeError,
   createHttpBridge,
+  createOAuthTokenCache,
   createTokenBucketLimiter,
   inngestSandboxDriver,
   memoryRecorder,
@@ -63,6 +64,43 @@ describe("critical path", () => {
     expect(f.calls[0]!.headers.authorization).toBe(`Bearer ${SECRET}`);
     expect(JSON.stringify(res)).not.toContain(SECRET);
     expect(res.body).toContain("[redacted]");
+  });
+
+  it("reddit: app-only OAuth token is fetched once, reused, attached host-side and never shown to Lua", async () => {
+    const reddit = seedPackages().find((p) => p.manifest.name === "reddit")!;
+    const TOKEN = "app-token-abcdef123456";
+    const f = fakeFetch({
+      "https://www.reddit.com/api/v1/access_token": () => ok({ access_token: TOKEN, token_type: "bearer", expires_in: 86400 }),
+      // The API echoes the auth header back, so a leak would show up in the tool output.
+      "https://oauth.reddit.com/": (c) => ok({ data: { children: [{ data: { id: "a1", title: c.headers.authorization } }] } }),
+    });
+    const bridge = createHttpBridge({
+      manifest: reddit.manifest,
+      getSecret: async (n) => ({ REDDIT_CLIENT_ID: "client-id-1", REDDIT_CLIENT_SECRET: "client-secret-1" })[n] ?? null,
+      rateLimiter: createTokenBucketLimiter(),
+      tokenCache: createOAuthTokenCache(),
+      fetchImpl: f.impl,
+    });
+    const results = [];
+    for (const ex of reddit.examples) {
+      results.push(await wasmDriver.run({ manifest: reddit.manifest, files: reddit.files, tool: ex.tool, input: ex.input, storage: {} }, bridge));
+    }
+    const tokenCalls = f.calls.filter((c) => c.url.includes("access_token"));
+    expect(tokenCalls).toHaveLength(1);
+    expect(tokenCalls[0]!.headers.authorization).toBe(`Basic ${Buffer.from("client-id-1:client-secret-1").toString("base64")}`);
+    const apiCalls = f.calls.filter((c) => c.url.startsWith("https://oauth.reddit.com/"));
+    expect(apiCalls.map((c) => c.headers.authorization)).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`]);
+    for (const r of results) {
+      expect(r.error).toBeNull();
+      expect(JSON.stringify(r)).not.toContain(TOKEN);
+      expect((r.output as any).posts[0].title).toContain("[redacted]");
+    }
+    // Recorded fixtures replay offline with no secrets.
+    const replay = createHttpBridge({ manifest: reddit.manifest, getSecret: async () => null, recorder: memoryRecorder("replay", reddit.fixtures), rateLimiter: createTokenBucketLimiter(), fetchImpl: noNetwork });
+    const ex = reddit.examples[0]!;
+    const res = await wasmDriver.run({ manifest: reddit.manifest, files: reddit.files, tool: ex.tool, input: ex.input, storage: {} }, replay);
+    expect(res.replayed).toBe(true);
+    expect((res.output as any).posts.length).toBeGreaterThan(0);
   });
 
   it("WASM driver runs a seed tool end to end from a recording", async () => {

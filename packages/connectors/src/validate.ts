@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ConnectorManifest, type ActivationPlan } from "@innbot/shared";
-import { hostSpecProblem, parseHostSpec } from "./hosts";
+import { hostSpecProblem, matchHost, parseHostSpec } from "./hosts";
 
 export interface ValidationIssue {
   code:
@@ -245,6 +245,20 @@ export function validatePackage(manifest: unknown, files: Record<string, string>
           errors.push({ code: "credential_invalid", message: `Credential "${c.name}" ${key} must be an https URL.`, path: `${p}.attach.${key}` });
         }
       }
+      if (c.attach.grant === "client_credentials") {
+        for (const key of ["clientIdSecret", "clientSecretSecret"] as const) {
+          const v = c.attach[key];
+          if (!v || !CREDENTIAL_NAME.test(v)) {
+            errors.push({ code: "credential_invalid", message: `Credential "${c.name}" needs ${key}: a secret name like REDDIT_CLIENT_ID.`, path: `${p}.attach.${key}` });
+          }
+        }
+        try {
+          const u = new URL(c.attach.tokenUrl);
+          if (!matchHost(u, m.hosts)) throw new Error();
+        } catch {
+          errors.push({ code: "credential_host", message: `Credential "${c.name}" tokenUrl must be on one of the package's hosts.`, path: `${p}.attach.tokenUrl` });
+        }
+      }
     }
   });
 
@@ -359,6 +373,7 @@ function describeAttach(a: ConnectorManifest["credentials"][number]["attach"]): 
     case "basic":
       return "basic auth";
     case "oauth":
+      if (a.grant === "client_credentials") return `app-only OAuth from ${a.clientIdSecret} and ${a.clientSecretSecret} (${a.scopes.join(", ") || "no scopes"})`;
       return `OAuth sign-in (${a.scopes.join(", ") || "no scopes"})`;
   }
 }

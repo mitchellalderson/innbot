@@ -12,6 +12,7 @@ export type BridgeErrorCode =
   | "credential_unknown"
   | "credential_host"
   | "credential_missing"
+  | "auth_failed"
   | "header_not_allowed"
   | "rate_limited"
   | "paused"
@@ -184,6 +185,20 @@ export function redact(text: string, secrets: Iterable<string>): string {
   return out;
 }
 
+// ---------- OAuth client credentials ----------
+
+export interface OAuthToken {
+  token: string;
+  expiresAt: number;
+}
+/** Tokens keyed by package, token URL and client. Holds in-flight fetches too, so callers share one. */
+export type OAuthTokenCache = Map<string, Promise<OAuthToken>>;
+export const createOAuthTokenCache = (): OAuthTokenCache => new Map();
+/** Process-wide default: bridges are made per call, so the token outlives any one bridge. */
+export const sharedOAuthTokenCache = createOAuthTokenCache();
+/** Refetch this long before the token's stated expiry. */
+const TOKEN_EXPIRY_MARGIN_MS = 60_000;
+
 // ---------- The bridge ----------
 
 function parseRetryAfter(value: string | null, nowMs: number): number | null {
@@ -225,6 +240,8 @@ export interface CreateBridgeExtras {
   now?: () => number;
   /** Default pause when a 429 has no Retry-After. Default 30s. */
   default429PauseMs?: number;
+  /** Where client-credentials tokens are cached. Default: one cache per process. */
+  tokenCache?: OAuthTokenCache;
 }
 
 /**
@@ -247,6 +264,82 @@ export function createHttpBridge(options: BridgeOptions & CreateBridgeExtras): H
 
   const fail = (code: BridgeErrorCode, message: string, retryAfterMs?: number): never => {
     throw new BridgeError(code, redact(message, knownSecrets), retryAfterMs);
+  };
+  const tokenCache = options.tokenCache ?? sharedOAuthTokenCache;
+
+  type OAuthAttach = Extract<ConnectorManifest["credentials"][number]["attach"], { type: "oauth" }>;
+
+  /** POST to the token URL with basic auth. The response body never leaves this function. */
+  const fetchClientToken = async (a: OAuthAttach, tokenUrl: URL, basic: string, userAgent: string): Promise<OAuthToken> => {
+    const form = new URLSearchParams({ grant_type: "client_credentials" });
+    if (a.scopes.length) form.set("scope", a.scopes.join(" "));
+    let res: Response;
+    try {
+      res = await doFetch(tokenUrl, {
+        method: "POST",
+        headers: { authorization: `Basic ${basic}`, "content-type": "application/x-www-form-urlencoded", "user-agent": userAgent, accept: "application/json" },
+        body: form.toString(),
+        redirect: "manual",
+        signal: AbortSignal.timeout(manifest.limits.timeoutMs),
+      });
+    } catch (e) {
+      const err = e as Error;
+      if (err?.name === "TimeoutError" || err?.name === "AbortError") return fail("timeout", `Token request to ${tokenUrl.host} timed out.`);
+      return fail("network", `Token request to ${tokenUrl.host} failed: ${String(err?.message ?? err)}`);
+    }
+    const text = (await readCapped(res, 64_000).catch(() => ({ text: "" }))).text;
+    if (res.status !== 200) {
+      return fail("auth_failed", `Token request to ${tokenUrl.host} failed with HTTP ${res.status}. Check the client id and secret.`);
+    }
+    let data: { access_token?: unknown; expires_in?: unknown };
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return fail("auth_failed", `Token response from ${tokenUrl.host} was not JSON.`);
+    }
+    if (typeof data.access_token !== "string" || !data.access_token) {
+      return fail("auth_failed", `Token response from ${tokenUrl.host} had no access token.`);
+    }
+    const ttl = typeof data.expires_in === "number" && data.expires_in > 0 ? data.expires_in * 1000 : 3_600_000;
+    return { token: data.access_token, expiresAt: now() + Math.max(0, ttl - TOKEN_EXPIRY_MARGIN_MS) };
+  };
+
+  /** A valid app-only token: cached until it expires, fetched once for concurrent callers. */
+  const clientCredentialsToken = async (credName: string, a: OAuthAttach, account: string | undefined, userAgent: string) => {
+    if (!a.clientIdSecret || !a.clientSecretSecret) {
+      return fail("credential_unknown", `Credential ${credName} needs clientIdSecret and clientSecretSecret.`);
+    }
+    const id = await options.getSecret(a.clientIdSecret, account);
+    const secretValue = await options.getSecret(a.clientSecretSecret, account);
+    if (!id || !secretValue) {
+      return fail("credential_missing", `Set ${a.clientIdSecret} and ${a.clientSecretSecret}${account ? ` for account ${account}` : ""} to use ${credName}.`);
+    }
+    const basic = Buffer.from(`${id}:${secretValue}`).toString("base64");
+    knownSecrets.add(id);
+    knownSecrets.add(secretValue);
+    knownSecrets.add(basic);
+    let tokenUrl: URL;
+    try {
+      tokenUrl = new URL(a.tokenUrl);
+    } catch {
+      return fail("bad_request", `Credential ${credName} has an invalid token URL.`);
+    }
+    if (tokenUrl.protocol !== "https:" || !matchHost(tokenUrl, manifest.hosts)) {
+      return fail("credential_host", `Token URL for ${credName} must be https on one of this connector's hosts.`);
+    }
+    const key = createHash("sha256").update(canonicalJson([manifest.name, tokenUrl.toString(), a.scopes, id, secretValue])).digest("hex");
+    const cached = tokenCache.get(key);
+    if (cached) {
+      const t = await cached.catch(() => null);
+      if (t && t.expiresAt > now()) return { token: t.token, key };
+      if (tokenCache.get(key) === cached) tokenCache.delete(key);
+    }
+    const p = fetchClientToken(a, tokenUrl, basic, userAgent);
+    tokenCache.set(key, p);
+    p.catch(() => {
+      if (tokenCache.get(key) === p) tokenCache.delete(key);
+    });
+    return { token: (await p).token, key };
   };
 
   return async function bridge(req: BridgeRequest): Promise<BridgeResponse> {
@@ -295,7 +388,13 @@ export function createHttpBridge(options: BridgeOptions & CreateBridgeExtras): H
     }
 
     let secret: string | null = null;
-    if (cred) {
+    let tokenKey: string | null = null;
+    if (cred && cred.attach.type === "oauth" && cred.attach.grant === "client_credentials") {
+      const t = await clientCredentialsToken(cred.name, cred.attach, req.account, toolHeaders["user-agent"] ?? "innbot-connector/1");
+      secret = t.token;
+      tokenKey = t.key;
+      knownSecrets.add(secret);
+    } else if (cred) {
       secret = await options.getSecret(cred.name, req.account);
       if (!secret) fail("credential_missing", `Credential ${cred.name} is not set${req.account ? ` for account ${req.account}` : ""}.`);
       knownSecrets.add(secret!);
@@ -325,7 +424,7 @@ export function createHttpBridge(options: BridgeOptions & CreateBridgeExtras): H
             h[a.header.toLowerCase()] = (a.prefix ?? "") + secret;
             break;
           case "bearer":
-          case "oauth": // OAuth: the stored secret is the access token. Refresh is the server's job (stub).
+          case "oauth": // The access token: fetched above (client_credentials) or the stored secret.
             h["authorization"] = `Bearer ${secret}`;
             break;
           case "query":
@@ -372,6 +471,8 @@ export function createHttpBridge(options: BridgeOptions & CreateBridgeExtras): H
     }
 
     const response = res!;
+    // A rejected app-only token: drop it so the next call fetches a fresh one.
+    if (tokenKey && response.status === 401) tokenCache.delete(tokenKey);
     const retryAfter = parseRetryAfter(response.headers.get("retry-after"), now());
     if (response.status === 429 || retryAfter !== null) {
       const ms = retryAfter ?? options.default429PauseMs ?? 30_000;
