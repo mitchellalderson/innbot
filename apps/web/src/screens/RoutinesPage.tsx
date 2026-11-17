@@ -33,7 +33,7 @@ export function RoutinesPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[760px] px-6 py-8">
+      <div className="mx-auto w-full max-w-[760px] px-6 py-8 max-md:px-4 max-md:pt-5 max-md:pb-[calc(20px+env(safe-area-inset-bottom))]">
         <PageHeader
           title="Routines"
           sub="Scheduled work for your agents. Results post where you choose."

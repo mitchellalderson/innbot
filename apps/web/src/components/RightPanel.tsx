@@ -19,7 +19,7 @@ import { AgentHeader, QuietNote, UserMessage } from "./stream/Message";
 import { FilePreviewBody } from "./FilePreview";
 import { useFileRefs } from "../lib/files";
 
-export function RightPanel({ channelId, overlay }: { channelId: string; overlay?: boolean }) {
+export function RightPanel({ channelId, overlay, full }: { channelId: string; overlay?: boolean; /** Phones: a full-screen sheet. */ full?: boolean }) {
   const panel = useUI((s) => s.panel);
   const close = () => {
     if (overlay) useUI.setState({ panel: { kind: "info" }, infoOverlay: false });
@@ -27,7 +27,16 @@ export function RightPanel({ channelId, overlay }: { channelId: string; overlay?
     else useUI.setState({ panelOpen: false });
   };
   return (
-    <aside className={cx("flex h-full w-panel shrink-0 flex-col border-l border-subtle bg-bg", overlay && "sheet-in max-w-[calc(100vw-40px)]")} aria-label="Side panel">
+    <aside
+      className={cx(
+        "flex h-full shrink-0 flex-col bg-bg",
+        full ? "sheet-up w-full pb-safe pt-safe px-safe" : "w-panel border-l border-subtle",
+        overlay && !full && "sheet-in max-w-[calc(100vw-40px)]",
+      )}
+      aria-label="Side panel"
+      role={full ? "dialog" : undefined}
+      aria-modal={full || undefined}
+    >
       {panel?.kind === "run" ? (
         <RunInspector runId={panel.runId} onClose={close} />
       ) : panel?.kind === "conversation" ? (
@@ -43,7 +52,7 @@ export function RightPanel({ channelId, overlay }: { channelId: string; overlay?
 
 function PanelHead({ title, onClose, back }: { title: ReactNode; onClose: () => void; back?: boolean }) {
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-subtle px-3">
+    <div className={cx("flex h-12 shrink-0 items-center gap-2 border-b border-subtle px-3 touch:pr-1", back ? "touch:pl-1" : "touch:pl-4")}>
       {back && (
         <IconButton label="Back" onClick={() => useUI.setState({ panel: { kind: "info" } })}>
           <ArrowLeft size={16} strokeWidth={1.5} />
@@ -73,7 +82,7 @@ function Section({ title, count, children, defaultOpen = true, action }: { title
   return (
     <section className="border-b border-subtle py-2">
       <div className="flex items-center pr-2">
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-row flex-1 items-center gap-1 px-3 text-left text-sm text-text hover:text-text">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-row flex-1 items-center gap-1 px-3 text-left text-sm text-text hover:text-text touch:h-[44px]">
           <ChevronRight size={14} strokeWidth={1.75} className={cx("text-subtle transition-transform duration-base", open && "rotate-90")} />
           {title}
           {count != null && <span className="text-subtle"> · {count}</span>}
@@ -151,7 +160,7 @@ function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void
               <ul className="-mx-1">
                 {runs.slice(0, 8).map((r) => (
                   <li key={r.id}>
-                    <button type="button" onClick={() => openPanel({ kind: "run", runId: r.id })} className="flex h-row w-full items-center gap-2 rounded-md px-1 text-left text-sm hover:bg-surface-1">
+                    <button type="button" onClick={() => openPanel({ kind: "run", runId: r.id })} className="flex h-row w-full items-center gap-2 rounded-md px-1 text-left text-sm hover:bg-surface-1 touch:h-[44px]">
                       <Dot status={runDot(r.status)} />
                       <span className="min-w-0 flex-1 truncate text-text">{r.title}</span>
                       <span className="shrink-0 text-xs text-subtle">{relTime(r.startedAt)}</span>
@@ -172,7 +181,7 @@ function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void
             <ul className="-mx-1">
               {recent.slice(0, 6).map((w, i) => (
                 <li key={i}>
-                  <button type="button" onClick={() => openChannel(w.channelId)} className="flex min-h-[32px] w-full items-center gap-2 rounded-md px-1 py-1 text-left text-sm hover:bg-surface-1">
+                  <button type="button" onClick={() => openChannel(w.channelId)} className="flex min-h-[32px] w-full items-center gap-2 rounded-md px-1 py-1 text-left text-sm hover:bg-surface-1 touch:min-h-[44px]">
                     <span className="shrink-0 text-xs text-subtle">{w.kind === "routine" ? "Routine" : "Handed over"}</span>
                     <span className="min-w-0 flex-1 truncate text-text">{w.title}</span>
                     <span className="shrink-0 text-xs text-subtle">{relTime(w.at)}</span>
@@ -255,7 +264,7 @@ function ChannelPanel({ channel, onClose }: { channel: Channel; onClose: () => v
               if (!a) return null;
               return (
                 <li key={id}>
-                  <button type="button" onClick={() => openChannel(a.dmChannelId)} className="flex h-row w-full items-center gap-2 rounded-md px-1 text-left text-sm hover:bg-surface-1">
+                  <button type="button" onClick={() => openChannel(a.dmChannelId)} className="flex h-row w-full items-center gap-2 rounded-md px-1 text-left text-sm hover:bg-surface-1 touch:h-[44px]">
                     <Avatar name={a.name} avatar={a.avatar} status={a.status} ring="var(--bg)" />
                     <span className="text-text">{a.name}</span>
                     {id === channel.leadAgentId && (

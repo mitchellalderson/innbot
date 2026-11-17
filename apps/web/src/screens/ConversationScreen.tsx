@@ -490,8 +490,8 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
           })}
         </StreamScroller>
       )}
-      <div className="mx-auto w-full max-w-[calc(var(--transcript-max)+48px)] shrink-0 px-6 pb-4">
-        <div className="max-h-[38vh] overflow-y-auto">
+      <div className="mx-auto w-full max-w-[calc(var(--transcript-max)+48px)] shrink-0 px-6 pb-4 max-md:px-3 max-md:pb-[max(4px,env(safe-area-inset-bottom))]">
+        <div className="max-h-[38vh] overflow-y-auto max-md:max-h-[30dvh]">
           {channel.kind === "home" && boot && <ElsewhereStrip homeId={boot.homeChannelId} />}
           {t && <OutboxStrip items={t.outbox} waits={t.waits} channelId={channelId} />}
         </div>

@@ -116,10 +116,10 @@ function SearchPicker({
         setOpen(false);
       }
     };
-    document.addEventListener("mousedown", down);
+    document.addEventListener("pointerdown", down);
     el?.addEventListener("keydown", key);
     return () => {
-      document.removeEventListener("mousedown", down);
+      document.removeEventListener("pointerdown", down);
       el?.removeEventListener("keydown", key);
     };
   }, [open]);
@@ -167,7 +167,7 @@ function SearchPicker({
                     role="option"
                     aria-selected={selected === it.value}
                     onClick={() => { onPick(it.value); setOpen(false); }}
-                    className="flex min-h-[28px] w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-base text-text hover:bg-surface-3"
+                    className="flex min-h-[28px] w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-base text-text hover:bg-surface-3 touch:min-h-[44px]"
                   >
                     <span className="inline-flex w-4 shrink-0 justify-center text-accent-text">{selected === it.value && <Check size={14} strokeWidth={1.75} />}</span>
                     <span className="min-w-0 flex-1 truncate">{it.label}</span>
@@ -583,7 +583,7 @@ function AgentForm({ agentId }: { agentId: string | null }) {
                             aria-label={c}
                             onClick={() => patch({ color: c })}
                             className={cx(
-                              "inline-flex h-[28px] w-[28px] items-center justify-center rounded-full border",
+                              "inline-flex h-[28px] w-[28px] items-center justify-center rounded-full border touch:h-[40px] touch:w-[40px]",
                               form.color === c ? "border-accent-text" : "border-strong hover:border-strong-hover",
                             )}
                           >
@@ -721,7 +721,7 @@ function AgentForm({ agentId }: { agentId: string | null }) {
                         {others.map((o) => {
                           const on = form.canHandTo.includes(o.id);
                           return (
-                            <label key={o.id} className="flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-2">
+                            <label key={o.id} className="flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-2 touch:h-[44px]">
                               <input
                                 type="checkbox"
                                 className="accent-[var(--accent)]"
@@ -952,7 +952,7 @@ function ToolScopeFields({ form, patch, mcpList, skillList }: { form: Form; patc
         ) : (
           <div className="flex flex-col gap-0.5">
             {mcpList.map((m) => (
-              <label key={m.id} className="flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-2">
+              <label key={m.id} className="flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-2 touch:h-[44px]">
                 <input type="checkbox" className="accent-[var(--accent)]" checked={form.mcpServers.includes(m.id)} onChange={() => patch({ mcpServers: toggle(form.mcpServers, m.id) })} />
                 <span className="text-base text-text">{m.name}</span>
                 <span className="truncate text-sm text-muted">{m.enabled ? (m.lastTest?.ok ? `${m.lastTest.tools.length} tools` : "Not connected") : "Off"}</span>
@@ -978,7 +978,7 @@ function ToolScopeFields({ form, patch, mcpList, skillList }: { form: Form; patc
           <div className="mt-2 flex flex-col gap-0.5">
             {published.length === 0 && <p className="text-sm text-muted">No published skills yet.</p>}
             {published.map((sk) => (
-              <label key={sk.id} className="flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-2">
+              <label key={sk.id} className="flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-2 touch:h-[44px]">
                 <input type="checkbox" className="accent-[var(--accent)]" checked={form.skills!.includes(sk.id)} onChange={() => patch({ skills: toggle(form.skills!, sk.id) })} />
                 <span className="font-mono text-sm text-text">{sk.name}</span>
               </label>

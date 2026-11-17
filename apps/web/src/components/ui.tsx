@@ -82,13 +82,33 @@ export function Tooltip({ text, children, side = "top" }: { text: ReactNode; chi
     setOpen(false);
   };
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  // Touch has no hover: a tap on non-interactive content shows the tip for a moment.
+  const pointer = useRef<string>("mouse");
+  const tap = (e: React.MouseEvent) => {
+    if (pointer.current !== "touch" || (e.target as HTMLElement).closest("button, a, input, select, textarea, label")) return;
+    if (open) return hide();
+    show(0);
+    if (timer.current) clearTimeout(timer.current);
+    const el = ref.current?.firstElementChild ?? ref.current;
+    if (el) { setAnchor(el.getBoundingClientRect()); setPlaced(null); setOpen(true); }
+    timer.current = setTimeout(() => setOpen(false), 2500);
+  };
   useLayoutEffect(() => {
     if (!open || !anchor || !tip.current || placed) return;
     const t = tip.current.getBoundingClientRect();
     setPlaced(placeTooltip(side, anchor, { width: t.width, height: t.height }, { width: window.innerWidth, height: window.innerHeight }));
   }, [open, anchor, placed, side]);
   return (
-    <span ref={ref} className="contents" onMouseEnter={() => show(400)} onMouseLeave={hide} onFocus={() => show(0)} onBlur={hide}>
+    <span
+      ref={ref}
+      className="contents"
+      onPointerDown={(e) => (pointer.current = e.pointerType)}
+      onMouseEnter={() => pointer.current !== "touch" && show(400)}
+      onMouseLeave={() => pointer.current !== "touch" && hide()}
+      onFocus={() => pointer.current !== "touch" && show(0)}
+      onBlur={hide}
+      onClick={tap}
+    >
       {children}
       {open && anchor &&
         createPortal(
@@ -407,7 +427,9 @@ export function Menu({ trigger, items, align = "end" }: { trigger: (p: { open: b
     const r = btn.current?.getBoundingClientRect();
     if (r) {
       const up = r.bottom + 220 > window.innerHeight;
-      setPos({ x: align === "end" ? r.right : r.left, y: up ? r.top - 4 : r.bottom + 4, up });
+      // Keep a 180px menu on screen on narrow windows.
+      const x = align === "end" ? Math.max(r.right, 188) : Math.min(r.left, window.innerWidth - 188);
+      setPos({ x, y: up ? r.top - 4 : r.bottom + 4, up });
     }
     setOpen((o) => !o);
   }, [align]);
@@ -416,8 +438,8 @@ export function Menu({ trigger, items, align = "end" }: { trigger: (p: { open: b
     const close = (e: MouseEvent) => {
       if (!menu.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
   }, [open]);
   useLayoutEffect(() => {
     if (open) menu.current?.focus();
@@ -457,7 +479,7 @@ export function Menu({ trigger, items, align = "end" }: { trigger: (p: { open: b
                   onMouseEnter={() => setActive(i)}
                   onClick={() => { setOpen(false); it.onSelect(); }}
                   className={cx(
-                    "flex h-[28px] w-full items-center gap-2 rounded-sm px-2 text-left text-base",
+                    "flex h-[28px] w-full items-center gap-2 rounded-sm px-2 text-left text-base touch:h-[44px]",
                     active === i && "bg-surface-3",
                     it.danger ? "text-danger-text" : "text-text",
                     it.disabled && "text-disabled",
@@ -465,7 +487,7 @@ export function Menu({ trigger, items, align = "end" }: { trigger: (p: { open: b
                 >
                   <span className={cx("inline-flex w-4 justify-center", it.danger ? "text-danger-text" : it.checked ? "text-accent-text" : "text-muted")}>{it.icon}</span>
                   <span className="flex-1">{it.label}</span>
-                  {it.shortcut && <span className="font-mono text-xs text-subtle">{it.shortcut}</span>}
+                  {it.shortcut && <span className="font-mono text-xs text-subtle touch:hidden">{it.shortcut}</span>}
                 </button>
               ),
             )}
@@ -480,12 +502,31 @@ export function Menu({ trigger, items, align = "end" }: { trigger: (p: { open: b
 
 const LayerCtx = createContext(0);
 
+/**
+ * Props for a scrim that closes its layer when tapped or clicked outside the content. Works for
+ * touch and mouse, and ignores a press that started inside (e.g. selecting text and releasing outside).
+ */
+export function scrimProps(onClose: () => void) {
+  let downOnScrim = false;
+  return {
+    onPointerDown: (e: React.PointerEvent) => {
+      downOnScrim = e.target === e.currentTarget;
+    },
+    onClick: (e: React.MouseEvent) => {
+      if (downOnScrim && e.target === e.currentTarget) onClose();
+      downOnScrim = false;
+    },
+  };
+}
+
 function useTrap(ref: React.RefObject<HTMLElement | null>, onClose: () => void) {
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     const el = ref.current;
-    const first = el?.querySelector<HTMLElement>("[autofocus], input, textarea, select, button:not([data-close])");
-    (first ?? el)?.focus();
+    // On touch, focusing a field would pop the keyboard over a sheet the user hasn't read yet.
+    const touch = typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
+    const first = el?.querySelector<HTMLElement>(touch ? "[data-autofocus-touch]" : "[autofocus], input, textarea, select, button:not([data-close])");
+    (first ?? el)?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
@@ -515,11 +556,35 @@ export function Dialog({ title, children, onClose, footer, width = 440 }: { titl
   const depth = useContext(LayerCtx);
   return createPortal(
     <LayerCtx.Provider value={depth + 1}>
-      <div className="fixed inset-0 z-dialog flex items-center justify-center bg-overlay p-4 fade-in" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-        <div ref={ref} role="dialog" aria-modal tabIndex={-1} className="max-h-full w-full overflow-auto rounded-xl border border-subtle bg-surface-1 p-6 outline-none" style={{ maxWidth: width }}>
-          <h2 className="mb-3 text-lg font-medium">{title}</h2>
-          <div className="text-base text-muted">{children}</div>
-          {footer && <div className="mt-6 flex flex-wrap items-center justify-end gap-2">{footer}</div>}
+      {/* Phones: a bottom sheet with its own scroll and the buttons always in reach. */}
+      <div
+        className="fixed inset-0 z-dialog flex items-center justify-center bg-overlay p-4 fade-in max-md:items-end max-md:p-0 max-md:pt-6"
+        {...scrimProps(onClose)}
+      >
+        <div
+          ref={ref}
+          role="dialog"
+          aria-modal
+          tabIndex={-1}
+          className="flex max-h-full w-full flex-col rounded-xl border border-subtle bg-surface-1 outline-none md:max-w-[var(--dialog-w)] max-md:sheet-up max-md:rounded-b-none max-md:border-b-0"
+          style={{ "--dialog-w": `${width}px` } as React.CSSProperties}
+        >
+          <div className="min-h-0 flex-1 overflow-auto p-6 max-md:px-4 max-md:pt-4">
+            <div className="mb-3 flex items-start gap-2">
+              <h2 className="min-w-0 flex-1 text-lg font-medium max-md:pt-[10px]">{title}</h2>
+              <IconButton label="Close" tip={false} data-close className="-mr-2 -mt-1 md:hidden" onClick={onClose}>
+                <X size={20} strokeWidth={1.5} />
+              </IconButton>
+            </div>
+            <div className="text-base text-muted">{children}</div>
+          </div>
+          {footer ? (
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-6 pb-6 max-md:border-t max-md:border-subtle max-md:px-4 max-md:pb-[max(12px,env(safe-area-inset-bottom))] max-md:pt-3">
+              {footer}
+            </div>
+          ) : (
+            <div className="pb-safe" />
+          )}
         </div>
       </div>
     </LayerCtx.Provider>,
@@ -531,16 +596,16 @@ export function Sheet({ title, children, onClose, footer, width = 480 }: { title
   const ref = useRef<HTMLDivElement>(null);
   useTrap(ref, onClose);
   return createPortal(
-    <div className="fixed inset-0 z-sheet flex justify-end bg-overlay fade-in" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal tabIndex={-1} className="sheet-in flex h-full w-full flex-col border-l border-subtle bg-surface-1 outline-none" style={{ maxWidth: width }}>
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-subtle px-5">
+    <div className="fixed inset-0 z-sheet flex justify-end bg-overlay fade-in" {...scrimProps(onClose)}>
+      <div ref={ref} role="dialog" aria-modal tabIndex={-1} className="sheet-in flex h-full w-full flex-col border-l border-subtle bg-surface-1 pt-safe outline-none max-md:border-l-0" style={{ maxWidth: width }}>
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-subtle px-5 touch:pl-4 touch:pr-1">
           <h2 className="text-md font-medium">{title}</h2>
           <IconButton label="Close" data-close onClick={onClose}>
             <X size={16} strokeWidth={1.5} />
           </IconButton>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">{children}</div>
-        {footer && <div className="shrink-0 border-t border-subtle px-5 py-3">{footer}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 max-md:px-4">{children}</div>
+        {footer ? <div className="shrink-0 border-t border-subtle px-5 py-3 max-md:px-4 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">{footer}</div> : <div className="pb-safe" />}
       </div>
     </div>,
     document.body,
@@ -563,7 +628,7 @@ export function Spinner({ size = 14 }: { size?: number }) {
 
 export function PageHeader({ title, sub, actions }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-3 pb-6">
+    <div className="flex flex-wrap items-end justify-between gap-3 pb-6 max-md:pb-4">
       <div className="min-w-0">
         <h1 className="font-display text-xl">{title}</h1>
         {sub && <p className="mt-1 text-base text-muted">{sub}</p>}

@@ -760,7 +760,7 @@ function SettingsBody() {
   return (
     <>
       <Dialog title="Settings" width={760} onClose={close}>
-        <div className="flex h-[560px] max-h-[70vh] flex-col gap-4">
+        <div className="flex h-[560px] max-h-[70vh] flex-col gap-4 max-md:h-[72dvh] max-md:max-h-none max-md:gap-3">
           <div className="relative">
             <Search size={16} strokeWidth={1.5} className="pointer-events-none absolute left-[10px] top-1/2 -translate-y-1/2 text-subtle" />
             <input
@@ -776,8 +776,12 @@ function SettingsBody() {
               </button>
             )}
           </div>
-          <div className="flex min-h-0 flex-1 gap-6">
-            <nav aria-label="Settings sections" className="flex w-[160px] shrink-0 flex-col gap-0.5">
+          {/* Phones: sections become a row of tabs that scrolls sideways, above the settings. */}
+          <div className="flex min-h-0 flex-1 gap-6 max-md:flex-col max-md:gap-3">
+            <nav
+              aria-label="Settings sections"
+              className="flex w-[160px] shrink-0 flex-col gap-0.5 max-md:-mx-4 max-md:w-auto max-md:flex-row max-md:gap-1 max-md:overflow-x-auto max-md:px-4 max-md:[scrollbar-width:none]"
+            >
               {SECTIONS.map((s) => (
                 <button
                   key={s.id}
@@ -785,7 +789,7 @@ function SettingsBody() {
                   aria-current={!searching && section === s.id ? "page" : undefined}
                   onClick={() => { setQuery(""); setSection(s.id); }}
                   className={cx(
-                    "h-[32px] rounded-md px-2 text-left text-base",
+                    "h-[32px] rounded-md px-2 text-left text-base max-md:h-[44px] max-md:shrink-0 max-md:whitespace-nowrap max-md:px-3",
                     !searching && section === s.id ? "bg-accent-soft text-text" : "text-muted hover:bg-surface-2 hover:text-text",
                   )}
                 >

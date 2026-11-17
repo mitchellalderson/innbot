@@ -15,7 +15,7 @@ const DRIVER_WORD: Record<Driver, string> = { "inngest-sandbox": "Inngest sandbo
 function PageFrame({ children }: { children: ReactNode }) {
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[820px] px-6 py-8">{children}</div>
+      <div className="mx-auto w-full max-w-[820px] px-6 py-8 max-md:px-4 max-md:pt-5 max-md:pb-[calc(20px+env(safe-area-inset-bottom))]">{children}</div>
     </div>
   );
 }
@@ -217,8 +217,8 @@ function toolFlags(t: Tool): string[] {
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex gap-4 border-b border-subtle py-[10px] last:border-b-0">
-      <div className="w-[120px] shrink-0 text-sm text-muted">{label}</div>
+    <div className="flex gap-4 border-b border-subtle py-[10px] last:border-b-0 max-md:flex-col max-md:gap-1">
+      <div className="w-[120px] shrink-0 text-sm text-muted max-md:w-auto">{label}</div>
       <div className="min-w-0 flex-1 text-base text-text">{children}</div>
     </div>
   );
@@ -341,7 +341,7 @@ function FilesSection({ pkg }: { pkg: ConnectorPackage }) {
               <button
                 type="button"
                 onClick={() => setSel(n)}
-                className={cx("w-full truncate rounded-md px-2 py-1 text-left font-mono text-sm hover:bg-surface-2", n === current ? "bg-accent-soft text-text" : "text-muted")}
+                className={cx("w-full truncate rounded-md px-2 py-1 text-left font-mono text-sm hover:bg-surface-2 touch:min-h-[44px]", n === current ? "bg-accent-soft text-text" : "text-muted")}
               >
                 {n}
               </button>

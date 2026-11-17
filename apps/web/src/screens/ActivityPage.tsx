@@ -59,7 +59,7 @@ export function ActivityPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[820px] px-6 py-8">
+      <div className="mx-auto w-full max-w-[820px] px-6 py-8 max-md:px-4 max-md:pt-5 max-md:pb-[calc(20px+env(safe-area-inset-bottom))]">
         <PageHeader title="Activity ledger" />
         {error && <p className="text-base text-danger-text">{error}</p>}
         {!data && !error && <Spinner />}
@@ -81,14 +81,14 @@ export function ActivityPage() {
             )}
 
             <div className="mb-4 flex flex-wrap items-center gap-3">
-              <div role="group" aria-label="Filter by kind" className="flex flex-wrap gap-1">
+              <div role="group" aria-label="Filter by kind" className="flex flex-wrap gap-1 max-md:-mx-4 max-md:flex-nowrap max-md:overflow-x-auto max-md:px-4 max-md:[scrollbar-width:none]">
                 {KINDS.map((k) => (
                   <button
                     key={k.value}
                     type="button"
                     aria-pressed={kind === k.value}
                     onClick={() => setKind(k.value)}
-                    className={cx("h-[28px] rounded-md px-2 text-sm hover:bg-surface-2", kind === k.value ? "bg-accent-soft text-text" : "text-muted")}
+                    className={cx("h-[28px] shrink-0 whitespace-nowrap rounded-md px-2 text-sm hover:bg-surface-2 touch:h-[44px] touch:px-3", kind === k.value ? "bg-accent-soft text-text" : "text-muted")}
                   >
                     {k.label}
                   </button>
@@ -109,13 +109,13 @@ export function ActivityPage() {
                   const body = (
                     <>
                       <span className="w-[40px] shrink-0 text-right font-mono text-xs text-subtle">{e.seq}</span>
-                      <span className="min-w-0 flex-1 text-base text-text">{e.summary}</span>
+                      <span className="min-w-0 flex-1 text-base text-text max-md:basis-[calc(100%-52px)]">{e.summary}</span>
                       <span className="hidden shrink-0 font-mono text-xs text-subtle group-hover:inline">{e.hash.slice(0, 10)}</span>
-                      <span className="shrink-0 text-sm text-muted">{e.actor === "user" ? "You" : `@${e.actor}`}</span>
-                      <span className="w-[64px] shrink-0 text-right text-sm text-subtle">{relTime(e.createdAt)}</span>
+                      <span className="shrink-0 text-sm text-muted max-md:ml-[52px]">{e.actor === "user" ? "You" : `@${e.actor}`}</span>
+                      <span className="w-[64px] shrink-0 text-right text-sm text-subtle max-md:w-auto max-md:text-left">{relTime(e.createdAt)}</span>
                     </>
                   );
-                  const cls = "group flex w-full items-baseline gap-3 rounded-md px-2 py-2 text-left";
+                  const cls = "group flex w-full items-baseline gap-3 rounded-md px-2 py-2 text-left max-md:flex-wrap max-md:gap-y-0.5";
                   return (
                     <li key={e.id} className="border-b border-subtle last:border-b-0">
                       {onOpen ? (

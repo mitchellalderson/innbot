@@ -4,9 +4,11 @@ import "./index.css";
 import { App } from "./App";
 import { applyTheme, useUI } from "./store/ui";
 import { boot } from "./lib/boot";
+import { trackVisualViewport } from "./lib/viewport";
 import { CLERK_PUBLISHABLE_KEY, clerkEnabled } from "./lib/auth";
 
 applyTheme(useUI.getState().theme);
+trackVisualViewport();
 
 const root = createRoot(document.getElementById("root")!);
 

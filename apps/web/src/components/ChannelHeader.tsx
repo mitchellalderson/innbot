@@ -11,6 +11,8 @@ import { useUI } from "../store/ui";
 import { Avatar, Button, Dialog, Field, IconButton, STATUS_WORD, Select, Status, Toggle, Tooltip, cx } from "./ui";
 import { toast } from "./Toasts";
 import { ChannelPeople } from "./ChannelPeople";
+import { MenuButton } from "./Sidebar";
+import { usePhone } from "../lib/useWidth";
 
 /**
  * How much of the model's context the current topic uses, against that model's own window (spec
@@ -30,7 +32,7 @@ function ContextMeter({ channel }: { channel: Channel }) {
         <span className="relative h-1 w-12 overflow-hidden rounded-full bg-surface-3" aria-hidden>
           <span className={cx("absolute inset-y-0 left-0 rounded-full", high ? "bg-waiting" : "bg-accent")} style={{ width: `${Math.max(pct, 2)}%` }} />
         </span>
-        <span className={cx("tabular-nums", high && "text-waiting-text")}>
+        <span className={cx("whitespace-nowrap tabular-nums", high && "text-waiting-text")}>
           {tokens(c.used)} of {tokens(c.limit)}
         </span>
       </span>
@@ -41,6 +43,7 @@ function ContextMeter({ channel }: { channel: Channel }) {
 export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boolean }) {
   const agents = useApp((s) => s.agents);
   const [settings, setSettings] = useState(false);
+  const phone = usePhone();
   const togglePanel = () => {
     if (wide) useUI.setState((s) => ({ panelOpen: !s.panelOpen, panel: { kind: "info" } }));
     else useUI.setState({ panel: { kind: "info" }, infoOverlay: true });
@@ -49,14 +52,15 @@ export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boole
   if (channel.kind !== "topic") {
     const a = agents[channel.agentId ?? ""];
     return (
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-subtle px-4">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-subtle px-4 touch:px-1">
+        {phone && <MenuButton />}
         {channel.kind === "home" ? <span className="font-medium text-text">Home</span> : null}
         {a && channel.kind !== "home" && <Avatar name={a.name} avatar={a.avatar} />}
-        {a && channel.kind !== "home" && <span className="font-medium text-text">{a.name}</span>}
-        {a && <Status status={a.status} className="text-sm" />}
-        <div className="ml-auto flex items-center gap-3">
-          <ContextMeter channel={channel} />
-          <IconButton label="Side panel (⌘⌥I)" onClick={togglePanel}>
+        {a && channel.kind !== "home" && <span className="min-w-0 truncate font-medium text-text">{a.name}</span>}
+        {a && <Status status={a.status} className="shrink-0 text-sm" />}
+        <div className="ml-auto flex shrink-0 items-center gap-3 touch:gap-1">
+          {!phone && <ContextMeter channel={channel} />}
+          <IconButton label={phone ? "Details" : "Side panel (⌘⌥I)"} onClick={togglePanel}>
             <PanelRight size={16} strokeWidth={1.5} />
           </IconButton>
         </div>
@@ -66,13 +70,14 @@ export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boole
 
   const members = [...channel.memberAgentIds].sort((x, y) => (x === channel.leadAgentId ? -1 : y === channel.leadAgentId ? 1 : 0));
   return (
-    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-subtle px-4">
+    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-subtle px-4 touch:gap-1 touch:px-1">
+      {phone && <MenuButton />}
       <div className="flex min-w-0 items-center gap-1">
         <Hash size={16} strokeWidth={1.5} className="text-subtle" />
         <span className="truncate font-medium text-text">{channel.slug}</span>
         {channel.archived && <span className="text-sm text-subtle">· Archived</span>}
       </div>
-      <div className="flex items-center -space-x-1">
+      <div className="flex items-center -space-x-1 max-lg:hidden">
         {members.slice(0, 6).map((id) => {
           const own = agents[id];
           const other = own ? null : channel.agentDirectory?.find((x) => x.id === id);
@@ -96,7 +101,7 @@ export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boole
       </div>
       <AddAgents channel={channel} />
       <ChannelPeople channel={channel} />
-      <div className="ml-auto hidden items-center gap-3 text-sm text-muted md:flex">
+      <div className="ml-auto hidden items-center gap-3 text-sm text-muted lg:flex">
         <ContextMeter channel={channel} />
         {channel.routineCount > 0 && (
           <span className="inline-flex items-center gap-1" title="Routines posting here">
@@ -109,11 +114,11 @@ export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boole
           </span>
         )}
       </div>
-      <div className={cx("flex items-center gap-1", "md:ml-0", "ml-auto")}>
+      <div className={cx("flex items-center gap-1", "lg:ml-0", "ml-auto")}>
         <IconButton label="Channel settings" onClick={() => setSettings(true)}>
           <Settings2 size={16} strokeWidth={1.5} />
         </IconButton>
-        <IconButton label="Side panel (⌘⌥I)" onClick={togglePanel}>
+        <IconButton label={phone ? "Details" : "Side panel (⌘⌥I)"} onClick={togglePanel}>
           <PanelRight size={16} strokeWidth={1.5} />
         </IconButton>
       </div>
@@ -140,8 +145,8 @@ function AddAgents({ channel }: { channel: Channel }) {
     const close = (e: MouseEvent) => {
       if (!pop.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
   }, [open]);
   const allOn = shown.length > 0 && shown.every((a) => picked.includes(a.id));
   const add = async () => {
@@ -177,15 +182,15 @@ function AddAgents({ channel }: { channel: Channel }) {
           <div
             ref={pop}
             onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
-            className="fixed z-dropdown w-[280px] rounded-lg border border-subtle bg-surface-2 p-2 fade-in"
-            style={{ left: Math.min(pos.x, window.innerWidth - 296), top: pos.y }}
+            className="fixed z-dropdown w-[min(280px,calc(100vw-32px))] rounded-lg border border-subtle bg-surface-2 p-2 fade-in"
+            style={{ left: Math.max(16, Math.min(pos.x, window.innerWidth - 296)), top: pos.y }}
           >
             {candidates.length === 0 ? (
               <p className="p-2 text-sm text-muted">Every agent is already here.</p>
             ) : (
               <>
                 <input autoFocus className="input h-[28px] text-sm" placeholder="Search agents" value={q} onChange={(e) => setQ(e.target.value)} />
-                <label className="mt-2 flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 text-sm text-muted hover:bg-surface-3">
+                <label className="mt-2 flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 text-sm text-muted hover:bg-surface-3 touch:h-[44px]">
                   <input
                     type="checkbox"
                     className="accent-[var(--accent)]"
@@ -196,7 +201,7 @@ function AddAgents({ channel }: { channel: Channel }) {
                 </label>
                 <div className="max-h-[220px] overflow-y-auto">
                   {shown.map((a) => (
-                    <label key={a.id} className="flex h-row cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-3">
+                    <label key={a.id} className="flex h-row cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-3 touch:h-[44px]">
                       <input
                         type="checkbox"
                         className="accent-[var(--accent)]"

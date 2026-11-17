@@ -197,7 +197,7 @@ export function StreamScroller({
     <StreamCtx.Provider value={{ keep }}>
       <div className="relative min-h-0 flex-1">
         <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto" style={{ overflowAnchor: "none" }}>
-          <div className="mx-auto w-full max-w-[calc(var(--transcript-max)+48px)] px-6 pb-4 pt-6">
+          <div className="mx-auto w-full max-w-[calc(var(--transcript-max)+48px)] px-6 pb-4 pt-6 max-md:px-4 max-md:pt-4">
             <div ref={content} className="relative flex flex-col gap-6">
               {children}
             </div>

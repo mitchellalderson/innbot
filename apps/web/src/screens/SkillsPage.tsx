@@ -18,7 +18,7 @@ const NEW_SKILL = renderSkillMd({ name: "my-skill", description: "What it's for,
 function PageFrame({ children }: { children: ReactNode }) {
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[820px] px-6 py-8">{children}</div>
+      <div className="mx-auto w-full max-w-[820px] px-6 py-8 max-md:px-4 max-md:pt-5 max-md:pb-[calc(20px+env(safe-area-inset-bottom))]">{children}</div>
     </div>
   );
 }

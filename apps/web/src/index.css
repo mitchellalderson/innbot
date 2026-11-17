@@ -9,12 +9,22 @@
   body,
   #root {
     height: 100%;
+    /* The visible viewport: shrinks with the on-screen keyboard (lib/viewport.ts). */
+    height: var(--app-height, 100dvh);
   }
   body {
     margin: 0;
     background: var(--bg);
     color: var(--text);
     overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-text-size-adjust: 100%;
+  }
+  button,
+  a,
+  [role="button"] {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
   }
   ::selection {
     background: var(--accent-soft);
@@ -87,9 +97,84 @@
   .mono {
     @apply font-mono;
   }
+
+  /* Safe areas (notch, home indicator, landscape sides). Zero on desktop. */
+  .pt-safe {
+    padding-top: env(safe-area-inset-top);
+  }
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .px-safe {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+}
+
+/* Touch and phone widths: 44px targets, and 16px inputs so iOS doesn't zoom on focus.
+   Same media as the `touch:` Tailwind variant. Desktop with a mouse is unchanged. */
+@media (hover: none), (max-width: 767px) {
+  .btn {
+    min-height: 44px;
+  }
+  .btn-sm {
+    position: relative;
+    min-height: 36px;
+  }
+  /* A small button keeps its look but gets a 44px hit area. */
+  .btn-sm::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
+  }
+  .icon-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .input,
+  select.input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  textarea.input {
+    min-height: 0;
+    line-height: var(--leading-md);
+  }
+  /* Toggles: the switch keeps its size; the tap area grows to 44px. */
+  [role="switch"]::after {
+    content: "";
+    position: absolute;
+    inset: -13px -6px;
+  }
+}
+
+@layer utilities {
+/* Off-canvas drawer and bottom sheet (phones) */
+.drawer-in {
+  animation: innbot-drawer var(--duration-slow) var(--ease-out);
+}
+@keyframes innbot-drawer {
+  from {
+    transform: translateX(-100%);
+  }
+}
+.sheet-up {
+  animation: innbot-sheet-up var(--duration-slow) var(--ease-out);
+}
+@keyframes innbot-sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
 }
 
 /* Markdown body inside messages */
+.prose-msg {
+  /* Long URLs and tokens wrap instead of widening the page. */
+  overflow-wrap: anywhere;
+}
 .prose-msg p {
   margin: 0 0 var(--space-3);
 }
@@ -125,6 +210,8 @@
   padding: 0 4px;
 }
 .prose-msg pre {
+  overflow-wrap: normal;
+  max-width: 100%;
   background: var(--code-bg);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);

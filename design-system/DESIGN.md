@@ -428,6 +428,25 @@ The single loud element: a 3px bar split into salmon / blue / green thirds
 (`--brand-salmon`, `--brand-blue`, `--brand-green`). Use at most once per view: under the wordmark
 in the sidebar, or across the top of the welcome screen. Never as a status signal.
 
+### 6.21 Phones and touch
+
+Below 768px the app is a phone layout; desktop with a mouse is unchanged.
+- **Sidebar** is an off-canvas drawer (min(304px, 85vw)) opened by a menu button at the start of each
+  top bar. It closes on navigation, a tap on the scrim, Esc or its own close button.
+- **Side panel** opens as a full-screen sheet ("Details"); 768–1179px keeps the 320px overlay.
+- **Dialogs** become bottom sheets: square bottom corners, their own scroll, a close button in the
+  title row, and the buttons pinned under a hairline. Agent and routine sheets go full width.
+- **Targets** are 44px. The `touch:` Tailwind variant (`(hover: none), (max-width: 767px)`) raises
+  buttons, icon buttons, rows, menu items and inputs; small buttons keep their look and get a 44px
+  hit area. Inputs are 16px there so iOS doesn't zoom on focus.
+- **Hover-only actions** (row menus, Restore, memory and doc actions) are always visible on touch.
+  Tooltips on non-interactive content open on tap for a moment. Shortcut hints are hidden.
+- **Keyboard and safe areas.** The root follows the visible viewport (`--app-height`, falling back
+  to `100dvh`), so the composer stays above the keyboard. Top bars, sheets and the composer pad for
+  `env(safe-area-inset-*)`. On touch, Return adds a line; the Send button sends.
+- **Overflow.** The page never scrolls sideways: long URLs wrap, code and tables scroll inside
+  themselves, and tab rows (settings sections, activity filters) scroll sideways on their own.
+
 ---
 
 ## 7. Guesses and open questions

@@ -31,7 +31,7 @@ export function ConnectionMenu() {
           type="button"
           aria-expanded={open}
           onClick={toggle}
-          className={cx("flex h-[28px] min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm hover:bg-surface-2", conn === "offline" ? "text-waiting-text" : "text-muted")}
+          className={cx("flex h-[28px] min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm hover:bg-surface-2 touch:h-[44px]", conn === "offline" ? "text-waiting-text" : "text-muted")}
         >
           <Dot status={dot} />
           <span className="truncate">{word}</span>

@@ -37,11 +37,11 @@ export function Toasts() {
     <div
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      className="pointer-events-none fixed bottom-4 left-4 z-toast flex flex-col gap-2 md:left-[calc(var(--sidebar-width)+16px)]"
+      className="pointer-events-none fixed bottom-4 left-4 z-toast flex flex-col gap-2 md:left-[calc(var(--sidebar-width)+16px)] max-md:bottom-auto max-md:left-3 max-md:right-3 max-md:top-[max(12px,env(safe-area-inset-top))]"
       data-hover={hover}
     >
       {list.map((t) => (
-        <div key={t.id} role="status" className="pointer-events-auto flex w-[320px] max-w-[calc(100vw-32px)] items-center gap-2 rounded-lg border border-subtle bg-surface-2 p-3 text-sm fade-in">
+        <div key={t.id} role="status" className="pointer-events-auto flex w-[320px] max-w-[calc(100vw-32px)] items-center max-md:w-full max-md:max-w-none max-md:py-1 gap-2 rounded-lg border border-subtle bg-surface-2 p-3 text-sm fade-in">
           <Dot status={t.kind === "error" ? "failed" : "done"} />
           <span className="min-w-0 flex-1 text-text">{t.text}</span>
           {t.action && (

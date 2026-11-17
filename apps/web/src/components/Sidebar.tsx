@@ -10,6 +10,7 @@ import {
   FileText,
   Hash,
   House,
+  Menu as MenuIcon,
   ListChecks,
   Plug,
   Plus,
@@ -17,9 +18,10 @@ import {
   Server,
   Settings as SettingsIcon,
   SquarePen,
+  X,
 } from "lucide-react";
 import { useApp } from "../store/app";
-import { go, openChannel, useUI, type Route } from "../store/ui";
+import { go, openChannel, setDrawer, useUI, type Route } from "../store/ui";
 import { api } from "../lib/api";
 import { usd } from "../lib/format";
 import { Avatar, Dot, IconButton, STATUS_WORD, Tooltip, cx } from "./ui";
@@ -29,7 +31,20 @@ import { NewChannelDialog } from "./NewChannelDialog";
 /** Clerk mode only: loaded on demand so a local install never fetches Clerk. */
 const AccountFooter = lazy(() => import("./AccountFooter"));
 
-export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+/** Phones: opens the sidebar drawer. Sits at the start of each screen's top bar. */
+export function MenuButton() {
+  const waiting = useApp((s) => s.boot?.waitingTotal ?? 0);
+  return (
+    <span className="relative inline-flex">
+      <IconButton label="Open menu" tip={false} aria-haspopup="dialog" onClick={() => setDrawer(true)}>
+        <MenuIcon size={20} strokeWidth={1.5} />
+      </IconButton>
+      {waiting > 0 && <span aria-hidden className="pointer-events-none absolute right-2 top-2 h-2 w-2 rounded-full border-2 border-status-waiting" />}
+    </span>
+  );
+}
+
+export function Sidebar({ onNavigate, phone }: { onNavigate?: () => void; /** In the phone drawer: full width, safe areas, a close button. */ phone?: boolean }) {
   const boot = useApp((s) => s.boot);
   const agents = useApp((s) => s.agents);
   const order = useApp((s) => s.agentOrder);
@@ -60,21 +75,28 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   };
 
   return (
-    <nav aria-label="Sidebar" className="flex h-full w-sidebar shrink-0 flex-col border-r border-subtle bg-surface-1">
-      <div className="px-4 pb-2 pt-4">
-        <div className="font-display text-lg leading-none">innbot</div>
-        <div className="mt-2 flex h-[3px] w-12" aria-hidden>
-          <i className="flex-1 bg-brand-salmon" />
-          <i className="flex-1 bg-brand-blue" />
-          <i className="flex-1 bg-brand-green" />
+    <nav aria-label="Sidebar" className={cx("flex h-full shrink-0 flex-col border-r border-subtle bg-surface-1", phone ? "w-full pb-safe pt-safe" : "w-sidebar")}>
+      <div className="flex items-start px-4 pb-2 pt-4">
+        <div>
+          <div className="font-display text-lg leading-none">innbot</div>
+          <div className="mt-2 flex h-[3px] w-12" aria-hidden>
+            <i className="flex-1 bg-brand-salmon" />
+            <i className="flex-1 bg-brand-blue" />
+            <i className="flex-1 bg-brand-green" />
+          </div>
         </div>
+        {phone && (
+          <IconButton label="Close menu" tip={false} className="-mr-2 -mt-3 ml-auto" onClick={() => setDrawer(false)}>
+            <X size={20} strokeWidth={1.5} />
+          </IconButton>
+        )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         <button type="button" onClick={newTopic} className="btn btn-ghost mt-1 w-full justify-start px-2 text-text">
           <SquarePen size={16} strokeWidth={1.5} />
           New topic
-          <span className="ml-auto font-mono text-xs text-subtle">⌘N</span>
+          <span className="ml-auto font-mono text-xs text-subtle touch:hidden">⌘N</span>
         </button>
 
         <Row
@@ -156,21 +178,21 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               type="button"
               aria-expanded={archivedOpen}
               onClick={() => setArchivedOpen(!archivedOpen)}
-              className="flex h-row w-full items-center gap-2 rounded-md px-2 text-sm text-subtle hover:bg-surface-2 hover:text-text"
+              className="flex h-row w-full items-center gap-2 rounded-md px-2 text-sm text-subtle hover:bg-surface-2 hover:text-text touch:h-[44px]"
             >
               <ChevronRight size={14} strokeWidth={1.75} className={cx("transition-transform duration-base", archivedOpen && "rotate-90")} />
               Archived · {archived.length}
             </button>
             {archivedOpen &&
               archived.map((c) => (
-                <div key={c.id} className="group flex h-row items-center gap-2 rounded-md px-2 pl-6 hover:bg-surface-2">
+                <div key={c.id} className="group flex h-row items-center gap-2 rounded-md px-2 pl-6 hover:bg-surface-2 touch:h-[44px]">
                   <Archive size={14} strokeWidth={1.75} className="text-subtle" />
                   <button type="button" className="min-w-0 flex-1 truncate text-left text-subtle" onClick={nav(() => openChannel(c.id))}>
                     {c.slug}
                   </button>
                   <button
                     type="button"
-                    className="btn btn-ghost btn-sm opacity-0 focus:opacity-100 group-hover:opacity-100"
+                    className="btn btn-ghost btn-sm opacity-0 focus:opacity-100 group-hover:opacity-100 touch:opacity-100"
                     onClick={() => void api.updateChannel({ params: { id: c.id }, body: { archived: false } })}
                   >
                     Restore
@@ -215,7 +237,7 @@ function SectionTitle({ children, action }: { children: React.ReactNode; action?
   return (
     <div className="flex items-center justify-between pr-1">
       <h3 className="section-title">{children}</h3>
-      {action && <div className="pt-3">{action}</div>}
+      {action && <div className="pt-3 touch:pt-1">{action}</div>}
     </div>
   );
 }
@@ -248,7 +270,7 @@ function Row({
       onClick={onClick}
       aria-current={selected ? "page" : undefined}
       className={cx(
-        "relative flex h-row w-full items-center gap-2 rounded-md px-2 text-left transition-colors duration-fast focus-visible:outline-offset-[-2px]",
+        "relative flex h-row w-full items-center gap-2 rounded-md px-2 text-left transition-colors duration-fast focus-visible:outline-offset-[-2px] touch:h-[44px]",
         selected ? "bg-accent-soft text-text" : "hover:bg-surface-2 active:bg-surface-3",
       )}
     >

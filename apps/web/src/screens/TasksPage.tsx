@@ -51,10 +51,9 @@ function Row({ item }: { item: TaskItem }) {
       disabled={!clickable}
       onClick={() => open(item)}
       className={cx(
-        "flex w-full items-center gap-3 rounded-md px-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-focus",
+        "flex h-[40px] w-full items-center gap-3 rounded-md px-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-focus touch:h-[44px]",
         clickable && "hover:bg-surface-1",
       )}
-      style={{ height: 40 }}
     >
       <GroupDot group={item.group} />
       <span className="min-w-0 flex-1 truncate text-base text-text">{item.title}</span>
@@ -80,7 +79,7 @@ export function TasksPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[760px] px-6 py-8">
+      <div className="mx-auto w-full max-w-[760px] px-6 py-8 max-md:px-4 max-md:pt-5 max-md:pb-[calc(20px+env(safe-area-inset-bottom))]">
         <PageHeader title="Tasks" sub="Everything in progress or waiting, across agents and channels." />
         {sections.length === 0 ? (
           tasks && <EmptyState icon={<ListChecks size={20} strokeWidth={1.5} />} title="Nothing waiting or running." />

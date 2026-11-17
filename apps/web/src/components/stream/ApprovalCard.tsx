@@ -98,7 +98,7 @@ export function ApprovalCard({ approval: a }: { approval: Approval }) {
         e.preventDefault();
         void (k === "approve" ? go("approve", "once") : go("deny"));
       }}
-      className="flex flex-col gap-3 rounded-lg border-[1.5px] border-waiting bg-bg p-4 outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      className="flex min-w-0 flex-col gap-3 rounded-lg border-[1.5px] border-waiting bg-bg p-4 outline-none [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-focus"
     >
       <div className="flex items-center gap-2">
         <Avatar name={a.askingLabel} avatar={agent?.avatar} />
@@ -129,7 +129,7 @@ export function ApprovalCard({ approval: a }: { approval: Approval }) {
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="primary" loading={busy} onClick={() => void go("approve", "once")} title={SCOPE_NOTE.once}>
           Allow once
-          <span className="font-mono text-xs opacity-70">⌘⏎</span>
+          <span className="font-mono text-xs opacity-70 touch:hidden">⌘⏎</span>
         </Button>
         {learned && (
           <Button variant="secondary" disabled={busy} onClick={() => void go("approve", "always")} title={LEARNED_NOTE}>
@@ -150,7 +150,7 @@ export function ApprovalCard({ approval: a }: { approval: Approval }) {
         )}
         <Button variant="secondary" disabled={busy} onClick={() => void go("deny")}>
           Deny
-          <span className="font-mono text-xs text-subtle">Esc</span>
+          <span className="font-mono text-xs text-subtle touch:hidden">Esc</span>
         </Button>
       </div>
       {learned && <p className="text-xs text-subtle">You've allowed this 3 times lately. {LEARNED_NOTE}</p>}
@@ -197,7 +197,7 @@ export function BulkApprovals({ approvals }: { approvals: Approval[] }) {
         const k = approvalKey(e);
         if (k) void all(k);
       }}
-      className="flex flex-col gap-3 rounded-lg border-[1.5px] border-waiting bg-bg p-4 outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      className="flex min-w-0 flex-col gap-3 rounded-lg border-[1.5px] border-waiting bg-bg p-4 outline-none [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-focus"
     >
       <div className="flex flex-wrap items-center gap-2">
         <Avatar name={a.askingLabel} avatar={agent?.avatar} />
@@ -284,7 +284,7 @@ export function SecretRequestCard({ request: r }: { request: SecretRequest }) {
   };
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border-[1.5px] border-waiting bg-bg p-4">
+    <div className="flex min-w-0 flex-col gap-3 rounded-lg border-[1.5px] border-waiting bg-bg p-4 [overflow-wrap:anywhere]">
       <div className="flex items-center gap-2">
         <KeyRound size={16} strokeWidth={1.5} className="text-muted" />
         <p className="font-medium text-text">
@@ -312,7 +312,7 @@ export function SecretRequestCard({ request: r }: { request: SecretRequest }) {
             placeholder={`Paste ${r.name}`}
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            className="h-control min-w-0 flex-1 bg-transparent px-[10px] font-mono text-sm text-text outline-none placeholder:font-sans placeholder:text-subtle"
+            className="h-control min-w-0 flex-1 bg-transparent px-[10px] font-mono text-sm text-text outline-none placeholder:font-sans placeholder:text-subtle touch:h-[44px] touch:text-md"
           />
           <button
             type="button"
@@ -336,7 +336,7 @@ export function SecretRequestCard({ request: r }: { request: SecretRequest }) {
         <p className="text-xs text-subtle">
           {r.replace ? "Replaces the saved value. Skip keeps the old one. " : ""}Stored on the server. Never shown again, and never sent to the model.
         </p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button type="submit" variant="primary" disabled={!value} loading={busy}>
             Save
           </Button>

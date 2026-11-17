@@ -76,10 +76,10 @@ function NoteRow({ note, onSaved, onDeleted }: { note: Memory; onSaved: (m: Memo
               </Tooltip>
             )}
           </button>
-          <IconButton label={note.pinned ? "Stop keeping" : "Keep (never tidied away)"} className={note.pinned ? "mt-1" : "mt-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"} onClick={() => void pin()}>
+          <IconButton label={note.pinned ? "Stop keeping" : "Keep (never tidied away)"} className={note.pinned ? "mt-1" : "mt-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 touch:opacity-100"} onClick={() => void pin()}>
             <Pin size={16} strokeWidth={1.5} className={note.pinned ? "text-accent-text" : undefined} />
           </IconButton>
-          <IconButton label="Delete note" className="mt-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100" onClick={() => setConfirm(true)}>
+          <IconButton label="Delete note" className="mt-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 touch:opacity-100" onClick={() => setConfirm(true)}>
             <Trash2 size={16} strokeWidth={1.5} />
           </IconButton>
         </div>
@@ -196,7 +196,7 @@ export function MemoryPage() {
   const { items, error, replace, remove, reload } = useMemories();
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[720px] px-6 py-8">
+      <div className="mx-auto w-full max-w-[720px] px-6 py-8 max-md:px-4 max-md:pt-5 max-md:pb-[calc(20px+env(safe-area-inset-bottom))]">
         <PageHeader title="Memory" sub="What your agents remember. Edit or delete anything." />
         {error && <p className="text-base text-danger-text">{error}</p>}
         {!items && !error && <Spinner />}

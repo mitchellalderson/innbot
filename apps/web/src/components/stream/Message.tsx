@@ -57,7 +57,7 @@ export function Clamp({ children }: { children: React.ReactNode }) {
       {long && (
         <button
           type="button"
-          className="mt-1 text-sm text-link hover:underline"
+          className="mt-1 text-sm text-link hover:underline touch:-mb-2 touch:py-2"
           onClick={(e) => {
             keep(e.currentTarget);
             setOpen(!open);
@@ -96,7 +96,7 @@ export function ThoughtFor({ ms, runId, live, saved }: { ms: number | null; runI
           keep(e.currentTarget);
           setOpen(!open);
         }}
-        className="inline-flex items-center gap-1 rounded-sm text-sm text-subtle hover:text-text"
+        className="inline-flex items-center gap-1 rounded-sm text-sm text-subtle hover:text-text touch:-my-2 touch:py-2"
       >
         <ChevronRight size={14} strokeWidth={1.75} className={cx("transition-transform duration-base", open && "rotate-90")} />
         {thinking ? <span className="thinking-pulse">Thinking</span> : `Thought for ${dur(ms ?? 0)}`}
@@ -124,7 +124,7 @@ function PersonName({ userId }: { userId: string | null | undefined }) {
 export function UserMessage({ post, files, failed, sending, onRetry, onEdit }: { post: Pick<Post, "text" | "createdAt"> & { authorUserId?: string | null }; files?: FileAttachment[]; failed?: boolean; sending?: boolean; onRetry?: () => void; onEdit?: () => void }) {
   const fileList = files ?? (("attachments" in post ? (post as Post).attachments : []).filter((a): a is FileAttachment => a.type === "file"));
   return (
-    <div className={cx("-mx-6 rounded-lg bg-surface-1 px-6 py-3", sending && "opacity-70")}>
+    <div className={cx("-mx-6 rounded-lg bg-surface-1 px-6 py-3 max-md:-mx-4 max-md:px-4", sending && "opacity-70")}>
       <PersonName userId={post.authorUserId} />
       {post.text && (
         <div className="whitespace-pre-wrap break-words text-md text-text">

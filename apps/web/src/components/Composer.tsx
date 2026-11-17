@@ -11,6 +11,11 @@ import { addFiles, chipsFor, clearChips, removeChip, retryChip, useUploads } fro
 import { chipSummary, type Chip } from "../lib/fileChips";
 import { ComposerChip, type FileAttachment } from "./FileChips";
 
+/** Touch-first device (no hover): Return inserts a newline instead of sending. */
+function touchFirst() {
+  return typeof matchMedia === "function" && matchMedia("(hover: none)").matches;
+}
+
 export function Composer({
   channel,
   working,
@@ -159,12 +164,11 @@ export function Composer({
               role="option"
               aria-selected={i === active}
               onMouseEnter={() => setActive(i)}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                pick(o.a.slug);
-              }}
+              // Keep focus in the textarea with a mouse; a tap picks on click.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pick(o.a.slug)}
               // One line per row: long names and handles truncate instead of wrapping.
-              className={cx("flex h-10 w-full shrink-0 items-center gap-3 whitespace-nowrap rounded-md px-3 text-left", i === active && "bg-surface-3")}
+              className={cx("flex h-10 w-full shrink-0 items-center gap-3 whitespace-nowrap rounded-md px-3 text-left touch:h-[44px]", i === active && "bg-surface-3")}
             >
               <Avatar name={o.a.name} avatar={o.a.avatar} size={18} />
               <span className="min-w-0 shrink truncate text-base text-text">{o.a.name}</span>
@@ -174,7 +178,7 @@ export function Composer({
           ))}
         </div>
       )}
-      <div className="rounded-lg border border-strong bg-surface-1 p-3 focus-within:border-focus focus-within:ring-1 focus-within:ring-focus">
+      <div className="rounded-lg border border-strong bg-surface-1 p-3 focus-within:border-focus focus-within:ring-1 focus-within:ring-focus touch:px-2 touch:pb-1 touch:pt-3">
         {chips.length > 0 && (
           <div className="mb-2 flex max-h-[136px] flex-wrap gap-2 overflow-y-auto" aria-label="Attached files">
             {chips.map((c) => (
@@ -207,14 +211,15 @@ export function Composer({
               if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(options[active]!.a.slug); return; }
               if (e.key === "Escape") { e.preventDefault(); setMention(null); return; }
             }
-            if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+            // Phones have no Shift+Enter: there Return adds a line and the Send button sends.
+            if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !touchFirst()) {
               e.preventDefault();
               send();
             }
           }}
-          className="block max-h-[240px] w-full resize-none bg-transparent text-md text-text outline-none placeholder:text-subtle"
+          className="block max-h-[240px] w-full resize-none bg-transparent text-md text-text outline-none placeholder:text-subtle touch:max-h-[30dvh] touch:px-1"
         />
-        <div className="mt-2 flex items-center gap-1">
+        <div className="mt-2 flex items-center gap-1 touch:mt-1 touch:gap-0">
           <input
             ref={picker}
             type="file"
@@ -261,7 +266,7 @@ export function Composer({
               disabled={(!text.trim() && !chips.length) || offline || files.blocked}
               aria-label={waiting ? "Sending when uploads finish" : "Send"}
               aria-busy={waiting}
-              className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-md bg-accent text-on-accent transition-colors duration-fast hover:bg-accent-hover active:bg-accent-pressed disabled:bg-surface-3 disabled:text-disabled"
+              className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-md bg-accent touch:h-[40px] touch:w-[40px] text-on-accent transition-colors duration-fast hover:bg-accent-hover active:bg-accent-pressed disabled:bg-surface-3 disabled:text-disabled"
             >
               {waiting ? <Spinner size={14} /> : <ArrowUp size={16} strokeWidth={1.75} />}
             </button>

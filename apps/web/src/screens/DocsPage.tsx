@@ -67,7 +67,7 @@ function DocList() {
   const name = useAuthorName();
   const list = Object.values(docs).sort((a, b) => a.title.localeCompare(b.title));
   return (
-    <div className="mx-auto w-full max-w-[720px] px-6 py-8">
+    <div className="mx-auto w-full max-w-[720px] px-6 py-8 max-md:px-4 max-md:pt-5 max-md:pb-[calc(20px+env(safe-area-inset-bottom))]">
       <PageHeader title="Docs" sub="Living docs your agents keep current. Edit or revert anything." />
       {!loaded && <Spinner />}
       {loaded && list.length === 0 && <EmptyState title="No docs yet">Agents keep shared docs here, like a positioning brief.</EmptyState>}
@@ -137,7 +137,7 @@ function HistoryPanel({ doc, onClose }: { doc: Doc; onClose: () => void }) {
               {v.version === doc.version ? (
                 <span className="ml-auto text-xs text-subtle">Current</span>
               ) : (
-                <Button variant="ghost" size="sm" className="ml-auto opacity-0 focus-visible:opacity-100 group-hover:opacity-100" onClick={() => setConfirm(v)}>
+                <Button variant="ghost" size="sm" className="ml-auto opacity-0 focus-visible:opacity-100 group-hover:opacity-100 touch:opacity-100" onClick={() => setConfirm(v)}>
                   Revert
                 </Button>
               )}
@@ -183,7 +183,7 @@ function Editor({ doc, onDone }: { doc: Doc; onDone: () => void }) {
   return (
     <div className="flex flex-col gap-3">
       <textarea
-        className="input min-h-[480px] font-mono text-sm leading-5"
+        className="input min-h-[480px] font-mono text-sm leading-5 touch:min-h-[50dvh]"
         aria-label="Doc markdown"
         autoFocus
         spellCheck
@@ -222,8 +222,8 @@ function DocView({ docRef }: { docRef: string }) {
   return (
     <div className="flex h-full flex-col lg:flex-row">
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[720px] px-6 py-8">
-          <button type="button" onClick={() => go({ page: "docs", id: null })} className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-text">
+        <div className="mx-auto w-full max-w-[720px] px-6 py-8 max-md:px-4 max-md:pt-5 max-md:pb-[calc(20px+env(safe-area-inset-bottom))]">
+          <button type="button" onClick={() => go({ page: "docs", id: null })} className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-text touch:min-h-[44px]">
             <ChevronLeft size={14} strokeWidth={1.75} />
             Docs
           </button>

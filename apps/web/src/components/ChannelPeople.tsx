@@ -31,8 +31,8 @@ export function ChannelPeople({ channel }: { channel: Channel }) {
     const close = (e: MouseEvent) => {
       if (!pop.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
   }, [open]);
 
   const here = channel.memberUserIds ?? [];
@@ -91,8 +91,8 @@ export function ChannelPeople({ channel }: { channel: Channel }) {
           <div
             ref={pop}
             onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
-            className="fixed z-dropdown w-[280px] rounded-lg border border-subtle bg-surface-2 p-2 fade-in"
-            style={{ left: Math.min(pos.x, window.innerWidth - 296), top: pos.y }}
+            className="fixed z-dropdown w-[min(280px,calc(100vw-32px))] rounded-lg border border-subtle bg-surface-2 p-2 fade-in"
+            style={{ left: Math.max(16, Math.min(pos.x, window.innerWidth - 296)), top: pos.y }}
           >
             {candidates.length === 0 ? (
               <p className="p-2 text-sm text-muted">Everyone in the workspace is already here.</p>
@@ -101,7 +101,7 @@ export function ChannelPeople({ channel }: { channel: Channel }) {
                 <p className="px-1 pb-1 text-sm text-muted">Invite teammates. With more than one person here, agents answer only when @mentioned.</p>
                 <div className="max-h-[220px] overflow-y-auto">
                   {candidates.map((p) => (
-                    <label key={p.id} className="flex h-row cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-3">
+                    <label key={p.id} className="flex h-row cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-3 touch:h-[44px]">
                       <input
                         type="checkbox"
                         className="accent-[var(--accent)]"

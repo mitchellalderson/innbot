@@ -77,7 +77,7 @@ function RoutineMenu({ routine }: { routine: Routine }) {
             ref={ref}
             aria-label="Routine actions"
             onClick={toggle}
-            className="icon-btn opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
+            className="icon-btn opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 touch:-my-3 touch:-mr-2 touch:opacity-100"
           >
             <Ellipsis size={16} strokeWidth={1.5} />
           </button>
@@ -161,9 +161,8 @@ export function RoutineRow({ routine }: { routine: Routine }) {
         }
       }}
       className={cx(
-        "group flex cursor-pointer flex-col justify-center rounded-md px-2 outline-none hover:bg-surface-1 focus-visible:ring-1 focus-visible:ring-focus",
+        "group flex h-[48px] cursor-pointer flex-col justify-center rounded-md px-2 outline-none hover:bg-surface-1 focus-visible:ring-1 focus-visible:ring-focus touch:h-[56px]",
       )}
-      style={{ height: 48 }}
     >
       <Content routine={routine} />
     </div>

@@ -77,6 +77,8 @@ type UI = {
   panelOpen: boolean;
   /** Narrow windows: the info panel shows as an overlay only when asked for. */
   infoOverlay: boolean;
+  /** Phones: the sidebar as an off-canvas drawer. Closes on every navigation. */
+  drawer: boolean;
   settingsOpen: boolean;
   settingsQuery: string;
   agentSheet: { mode: "create" } | { mode: "edit"; agentId: string } | null;
@@ -91,6 +93,7 @@ export const useUI = create<UI>(() => ({
   panel: { kind: "info" },
   panelOpen: true,
   infoOverlay: false,
+  drawer: false,
   settingsOpen: false,
   settingsQuery: "",
   agentSheet: null,
@@ -99,7 +102,11 @@ export const useUI = create<UI>(() => ({
   scroll: {},
 }));
 
-window.addEventListener("hashchange", () => useUI.setState({ route: parseHash(location.hash) }));
+window.addEventListener("hashchange", () => useUI.setState({ route: parseHash(location.hash), drawer: false }));
+
+export function setDrawer(open: boolean) {
+  useUI.setState({ drawer: open });
+}
 
 export function go(r: Route) {
   location.hash = routeHref(r);

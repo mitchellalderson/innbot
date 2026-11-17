@@ -40,7 +40,7 @@ function ChildLine({ c }: { c: Child }) {
     <button
       type="button"
       onClick={() => openPanel({ kind: "conversation", conversationId: c.conversationId })}
-      className={cx("group relative flex min-h-[36px] w-full items-center gap-2 border-t border-subtle px-3 py-1.5 text-left text-sm hover:bg-surface-1")}
+      className={cx("group relative flex min-h-[36px] w-full items-center touch:min-h-[44px] gap-2 border-t border-subtle px-3 py-1.5 text-left text-sm hover:bg-surface-1")}
     >
       {waiting && <span aria-hidden className="absolute inset-y-0 left-0 w-0.5 bg-waiting" />}
       <Avatar name={agent?.name ?? c.label} avatar={agent?.avatar} />
@@ -132,7 +132,7 @@ export function SuggestionCard({ suggestionId }: { suggestionId: string }) {
         <div>
           <p className="mb-1 text-sm text-text">Move these into it</p>
           {s.movable.map((m) => (
-            <label key={m.id} className="flex h-[28px] cursor-pointer items-center gap-2 text-sm text-muted">
+            <label key={m.id} className="flex h-[28px] cursor-pointer items-center gap-2 text-sm text-muted touch:h-[44px]">
               <input
                 type="checkbox"
                 className="accent-[var(--accent)]"
@@ -144,7 +144,7 @@ export function SuggestionCard({ suggestionId }: { suggestionId: string }) {
           ))}
         </div>
       )}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant="primary" loading={busy} onClick={() => void answer(true)}>
           Create #{s.slug}
         </Button>
@@ -159,7 +159,7 @@ export function SuggestionCard({ suggestionId }: { suggestionId: string }) {
 export function PointerCard({ channelId, label }: { channelId: string; label: string }) {
   const ch = useApp((s) => s.channels[channelId]);
   return (
-    <button type="button" onClick={() => openChannel(channelId)} className="card flex h-row items-center gap-2 px-3 text-left text-sm hover:bg-surface-1">
+    <button type="button" onClick={() => openChannel(channelId)} className="card flex h-row items-center gap-2 px-3 text-left text-sm hover:bg-surface-1 touch:h-[44px]">
       <CornerDownRight size={14} strokeWidth={1.75} className="text-muted" />
       <span className="text-muted">From {ch?.kind === "topic" ? `#${ch.slug}` : (ch?.title ?? "elsewhere")}:</span>
       <span className="min-w-0 truncate text-text">{label}</span>
@@ -226,7 +226,7 @@ export function AgentMessageCard({ fromAgentId, channelId, preview, untrusted }:
 
 export function ConnectorCard({ packageId }: { packageId: string }) {
   return (
-    <button type="button" onClick={() => go({ page: "connectors", id: packageId })} className="card flex h-control items-center gap-2 px-3 text-left text-sm hover:bg-surface-1">
+    <button type="button" onClick={() => go({ page: "connectors", id: packageId })} className="card flex h-control items-center gap-2 px-3 text-left text-sm hover:bg-surface-1 touch:h-[44px]">
       <Plug size={14} strokeWidth={1.75} className="text-muted" />
       <span className="text-text">A connector is ready to review</span>
       <span className="ml-auto text-link">Review</span>
@@ -285,7 +285,7 @@ export function DocCard({ slug, text, unverified }: { slug: string; text: string
     <button
       type="button"
       onClick={() => go({ page: "docs", id: slug })}
-      className="card mx-auto flex h-control w-full max-w-[480px] items-center gap-2 px-3 text-left text-sm hover:bg-surface-1"
+      className="card mx-auto flex h-control w-full max-w-[480px] items-center gap-2 px-3 text-left text-sm hover:bg-surface-1 touch:h-[44px]"
     >
       <FileText size={14} strokeWidth={1.75} className="shrink-0 text-muted" />
       <span className="min-w-0 flex-1 truncate text-text">{text}</span>
@@ -306,7 +306,7 @@ export function PageLinkCard({ page, label }: { page: "memory"; label: string })
     <button
       type="button"
       onClick={() => go({ page })}
-      className="card mx-auto flex h-control w-full max-w-[480px] items-center gap-2 px-3 text-left text-sm hover:bg-surface-1"
+      className="card mx-auto flex h-control w-full max-w-[480px] items-center gap-2 px-3 text-left text-sm hover:bg-surface-1 touch:h-[44px]"
     >
       <Brain size={14} strokeWidth={1.75} className="shrink-0 text-muted" />
       <span className="min-w-0 flex-1 truncate text-text">{label}</span>
@@ -326,7 +326,7 @@ export function SkillOfferCard({ runId }: { runId: string }) {
   if (offer.status === "dismissed") return <p className="text-center text-xs text-subtle">Not saved as a skill</p>;
   if (offer.status === "accepted" && offer.skillId) {
     return (
-      <button type="button" onClick={() => go({ page: "skills", id: offer.skillId })} className="card mx-auto flex h-control w-full max-w-[480px] items-center gap-2 px-3 text-left text-sm hover:bg-surface-1">
+      <button type="button" onClick={() => go({ page: "skills", id: offer.skillId })} className="card mx-auto flex h-control w-full max-w-[480px] items-center gap-2 px-3 text-left text-sm hover:bg-surface-1 touch:h-[44px]">
         <BookOpen size={14} strokeWidth={1.75} className="shrink-0 text-muted" />
         <span className="min-w-0 flex-1 truncate text-text">Saved as a draft skill</span>
         <span className="shrink-0 text-link">Review</span>
@@ -362,7 +362,7 @@ export function SkillOfferCard({ runId }: { runId: string }) {
         <p className="font-medium text-text">Save this as a skill?</p>
       </div>
       <p className="text-sm text-muted">Agents could follow the same method next time. It's saved as a draft for you to review; nothing changes until you publish it.</p>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant="primary" size="sm" loading={busy === "accept"} disabled={busy !== null} onClick={() => void accept()}>Save as draft</Button>
         <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void dismiss()}>Not now</Button>
       </div>
@@ -464,7 +464,7 @@ export function RoutineOfferCard({ offerId }: { offerId: string }) {
         <dt className="text-muted">Does</dt>
         <dd className="line-clamp-3 min-w-0 text-text">{offer.prompt}</dd>
       </dl>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant="primary" size="sm" loading={busy === "accept"} disabled={busy !== null} onClick={() => void act("accept")}>Create routine</Button>
         <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void act("dismiss")}>Not now</Button>
       </div>
@@ -549,7 +549,7 @@ export function RoutineFixCard({ fixId }: { fixId: string }) {
           </p>
         )}
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant="primary" size="sm" loading={busy === "apply"} disabled={busy !== null} onClick={() => void act("apply")}>Apply fix</Button>
         <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void act("dismiss")}>Dismiss</Button>
       </div>

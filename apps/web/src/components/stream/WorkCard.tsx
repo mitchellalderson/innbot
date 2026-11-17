@@ -43,7 +43,7 @@ export function WorkCard({ card, running, waiting }: { card: WorkCardT; running:
           keep(e.currentTarget);
           setCollapsed(!collapsed);
         }}
-        className="flex h-row w-full items-center gap-2 px-3 text-left text-sm text-muted hover:bg-surface-1"
+        className="flex h-row w-full items-center gap-2 px-3 text-left text-sm text-muted hover:bg-surface-1 touch:h-[44px]"
       >
         {live ? <Dot status="working" /> : paused ? <Dot status="needs_you" /> : <Wrench size={14} strokeWidth={1.75} />}
         <span className={paused ? "text-waiting-text" : undefined}>{live ? `Working · ${took}` : paused ? "Waiting for your approval" : `Worked for ${took}`}</span>
@@ -101,7 +101,7 @@ export function CallLine({ call }: { call: ToolCall }) {
           keep(e.currentTarget);
           setOpen(!open);
         }}
-        className="flex h-[28px] w-full items-center gap-2 px-3 text-left font-mono text-sm hover:bg-surface-2"
+        className="flex h-[28px] w-full items-center gap-2 px-3 text-left font-mono text-sm hover:bg-surface-2 touch:h-[40px]"
       >
         <span className="shrink-0 text-text">{call.name}</span>
         <span className="min-w-0 flex-1 truncate text-muted">{call.summary}</span>
