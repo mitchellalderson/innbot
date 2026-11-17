@@ -95,7 +95,7 @@ export function ActivityPage() {
                 ))}
               </div>
               <div className="relative ml-auto w-full sm:w-[220px]">
-                <Search size={14} strokeWidth={1.75} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle" aria-hidden />
+                <Search size={14} strokeWidth={1.75} className="pointer-events-none absolute left-[10px] top-1/2 -translate-y-1/2 text-subtle" aria-hidden />
                 <input className="input pl-8" placeholder="Search" aria-label="Search activity" value={q} onChange={(e) => setQ(e.target.value)} />
               </div>
             </div>

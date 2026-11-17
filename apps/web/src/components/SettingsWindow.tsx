@@ -310,7 +310,7 @@ function SettingsBody() {
         >
           <select
             aria-label="Thinking"
-            className="input w-40"
+            className="input w-[160px]"
             value={settings.thinking}
             onChange={(e) => void save({ thinking: e.target.value as typeof settings.thinking })}
           >

@@ -123,7 +123,7 @@ function HistoryPanel({ doc, onClose }: { doc: Doc; onClose: () => void }) {
       {!items && <div className="px-4"><Spinner /></div>}
       <ol className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {items?.map((v) => (
-          <li key={v.id} className="group rounded-md px-2 py-2.5 hover:bg-surface-1">
+          <li key={v.id} className="group rounded-md px-2 py-[10px] hover:bg-surface-1">
             <div className="flex items-baseline gap-2 text-sm">
               <span className="font-medium text-text">{name(v.author, v.authorAgentId)}</span>
               <span className="text-xs text-subtle">v{v.version} · {relTime(v.createdAt)}</span>
@@ -132,7 +132,7 @@ function HistoryPanel({ doc, onClose }: { doc: Doc; onClose: () => void }) {
               {v.section && <span className="text-text">{v.section}: </span>}
               {v.note}
             </p>
-            <div className="mt-1 flex h-7 items-center gap-2">
+            <div className="mt-1 flex h-[28px] items-center gap-2">
               {v.unverified && <Unverified small />}
               {v.version === doc.version ? (
                 <span className="ml-auto text-xs text-subtle">Current</span>

@@ -98,7 +98,7 @@ export function ThoughtFor({ ms, runId, live, saved }: { ms: number | null; runI
         {thinking ? <span className="thinking-pulse">Thinking</span> : `Thought for ${dur(ms ?? 0)}`}
       </button>
       {open && (
-        <div ref={box} className="mt-1 max-h-72 overflow-y-auto border-l-2 border-subtle pl-3 text-sm text-muted fade-in">
+        <div ref={box} className="mt-1 max-h-[288px] overflow-y-auto border-l-2 border-subtle pl-3 text-sm text-muted fade-in">
           {text ? <p className="whitespace-pre-wrap">{text}</p> : <p className="text-subtle">No reasoning was kept for this reply.</p>}
         </div>
       )}

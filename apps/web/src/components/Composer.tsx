@@ -147,7 +147,11 @@ export function Composer({
   return (
     <div className="relative">
       {mention && options.length > 0 && (
-        <div role="listbox" aria-label="Mention an agent" className="absolute bottom-full left-0 z-dropdown mb-2 w-[280px] rounded-lg border border-subtle bg-surface-2 p-1 fade-in">
+        <div
+          role="listbox"
+          aria-label="Mention an agent"
+          className="absolute bottom-full left-0 z-dropdown mb-2 flex max-h-[296px] w-[min(360px,100%)] flex-col gap-0.5 overflow-y-auto rounded-lg border border-subtle bg-surface-2 p-1.5 fade-in"
+        >
           {options.map((o, i) => (
             <button
               key={o.a.id}
@@ -159,12 +163,13 @@ export function Composer({
                 e.preventDefault();
                 pick(o.a.slug);
               }}
-              className={cx("flex h-[28px] w-full items-center gap-2 rounded-sm px-2 text-left", i === active && "bg-surface-3")}
+              // One line per row: long names and handles truncate instead of wrapping.
+              className={cx("flex h-10 w-full shrink-0 items-center gap-3 whitespace-nowrap rounded-md px-3 text-left", i === active && "bg-surface-3")}
             >
-              <Avatar name={o.a.name} avatar={o.a.avatar} size={16} />
-              <span className="text-text">{o.a.name}</span>
-              <span className="font-mono text-xs text-subtle">@{o.a.slug}</span>
-              {!o.member && channel.kind === "topic" && <span className="ml-auto text-xs text-subtle">will join</span>}
+              <Avatar name={o.a.name} avatar={o.a.avatar} size={18} />
+              <span className="min-w-0 shrink truncate text-base text-text">{o.a.name}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-xs text-subtle">@{o.a.slug}</span>
+              {!o.member && channel.kind === "topic" && <span className="shrink-0 text-xs text-subtle">will join</span>}
             </button>
           ))}
         </div>

@@ -214,7 +214,7 @@ function toolFlags(t: Tool): string[] {
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex gap-4 border-b border-subtle py-2.5 last:border-b-0">
+    <div className="flex gap-4 border-b border-subtle py-[10px] last:border-b-0">
       <div className="w-[120px] shrink-0 text-sm text-muted">{label}</div>
       <div className="min-w-0 flex-1 text-base text-text">{children}</div>
     </div>
@@ -259,12 +259,12 @@ function ManifestSection({ manifest }: { manifest: ConnectorManifest }) {
           <tbody>
             {manifest.tools.map((t) => (
               <tr key={t.name} className="border-b border-subtle align-top last:border-b-0">
-                <td className="px-3 py-2.5">
+                <td className="px-3 py-[10px]">
                   <div className="font-mono text-text">{t.name}</div>
                   <div className="mt-0.5 text-muted">{t.description}</div>
                 </td>
-                <td className="whitespace-nowrap px-3 py-2.5"><EffectTag effect={t.effect} /></td>
-                <td className="px-3 py-2.5 text-muted">
+                <td className="whitespace-nowrap px-3 py-[10px]"><EffectTag effect={t.effect} /></td>
+                <td className="px-3 py-[10px] text-muted">
                   <div>{EFFECT_SENTENCE[t.effect]}</div>
                   {toolFlags(t).map((f) => <div key={f} className={cx(f.startsWith("Moves") && "text-danger-text")}>{f}</div>)}
                 </td>

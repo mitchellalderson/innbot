@@ -37,7 +37,7 @@ function NoteRow({ note, onSaved, onDeleted }: { note: Memory; onSaved: (m: Memo
   };
 
   return (
-    <li className="group border-b border-subtle py-2.5 last:border-b-0">
+    <li className="group border-b border-subtle py-[10px] last:border-b-0">
       {editing ? (
         <div className="flex flex-col gap-2">
           <textarea className="input" rows={3} autoFocus aria-label="Edit note" value={text} onChange={(e) => setText(e.target.value)} />
