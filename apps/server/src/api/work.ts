@@ -9,7 +9,8 @@ import { newId } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
 import { eventActor, me } from "../lib/tenant";
 import { inputHash } from "../lib/approvals";
-import { send } from "../inngest/client";
+import { CHILD_ANSWERED, send } from "../inngest/client";
+import { childIsAsking } from "../inngest/tools/ask";
 import { ACTIVE_RUN, publishChannel, updatePost } from "../services/channels";
 import { startAgentWork } from "../services/dispatch";
 import { toApproval, toOutbox, toRun, toSecretRequest, toToolCall } from "../services/map";
@@ -66,6 +67,8 @@ export const workApi = new Hono()
     if (!run) throw notFound("Run");
     const conv = await getConversation(run.conversationId);
     if (!conv) throw notFound("Conversation");
+    // A finished sub-agent has no one to report to: its answer would go nowhere.
+    if (run.parentRunId && !ACTIVE_RUN.includes(run.status)) throw conflict("This sub-agent has finished.");
     // The user can message a running sub-agent; it reads it at its next step. Its reach stays narrowed.
     await startAgentWork({
       agentId: run.agentId,
@@ -82,11 +85,16 @@ export const workApi = new Hono()
     return c.json({ ok: true });
   })
   .post("/runs/:id/answer", async (c) => {
-    // Child questions arrive as messages to the child (stubbed: answered like a message).
-    const b = await body(c, z.object({ text: z.string().min(1) }));
+    // A child with an open question (ask_parent) gets the answer; otherwise it's a message to it.
+    const b = await body(c, z.object({ text: z.string().min(1).max(8000) }));
     const run = await getMyRun(c.req.param("id"));
     if (!run) throw notFound("Run");
-    await startAgentWork({ agentId: run.agentId, channelId: run.channelId, conversationId: run.conversationId, text: `Answer from the user: ${b.text}`, postId: null, from: "user", fromAgentId: null, tainted: false, hops: 0, eventId: `answer-${newId("m")}` });
+    if (ACTIVE_RUN.includes(run.status) && (await childIsAsking(run.id, run.parentRunId))) {
+      await send({ name: CHILD_ANSWERED, data: { actor: eventActor(), runId: run.id, text: b.text } });
+      return c.json({ ok: true });
+    }
+    if (run.parentRunId && !ACTIVE_RUN.includes(run.status)) throw conflict("This sub-agent has finished.");
+    await startAgentWork({ agentId: run.agentId, channelId: run.channelId, conversationId: run.conversationId, text: b.text, postId: null, from: "user", fromAgentId: null, tainted: false, hops: 0, eventId: `answer-${newId("m")}` });
     return c.json({ ok: true });
   })
   .post("/approvals/:id", async (c) => {
@@ -146,13 +154,14 @@ export const workApi = new Hono()
     const [row] = await db()
       .update(schema.outbox)
       .set({ status, note: b.note ?? (b.decision === "discard" ? "Discarded" : null), ...(b.editedInput !== undefined ? { input: b.editedInput as object } : {}) })
-      .where(inWs(schema.outbox, eq(schema.outbox.id, o.id)))
+      .where(inWs(schema.outbox, eq(schema.outbox.id, o.id), eq(schema.outbox.status, o.status)))
       .returning();
+    if (!row) throw conflict("Already answered.");
     await appendLedger({ kind: "approval", summary: `Outbox ${b.decision}: ${o.summary}`, actor: "user", ref: { type: "outbox", id: o.id }, data: { edited: b.editedInput !== undefined, note: b.note ?? null } });
     // Approving later runs it exactly once (idempotent on the outbox id).
     if (b.decision === "approve") await send({ name: EV.outboxApproved, data: { outboxId: o.id, input: b.editedInput ?? o.input }, id: `outbox-${o.id}` });
-    bus.publish({ type: "outbox.updated", item: toOutbox(row!) });
-    return c.json(toOutbox(row!));
+    bus.publish({ type: "outbox.updated", item: toOutbox(row) });
+    return c.json(toOutbox(row));
   })
   .post("/secret-requests/:id", async (c) => {
     const b = await body(c, AnswerSecretBody);

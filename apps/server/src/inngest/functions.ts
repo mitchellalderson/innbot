@@ -1,6 +1,7 @@
 // Plain Inngest functions beside the worker agent: routine scheduler and firing, waits, outbox,
 // stop, and housekeeping.
-import { and, eq, inArray, lt } from "drizzle-orm";
+import { and, eq, inArray, lt, or } from "drizzle-orm";
+import { safeFetch } from "../lib/egress";
 import { EV, type MessageEventData } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { inWs, mine } from "../db/scope";
@@ -17,7 +18,8 @@ import { publishRoutine, startRoutineRun } from "../services/routines";
 import { finishRun, getConversation, getRunRow } from "../services/runs";
 
 const STALE_RUN_MS = 3 * 3600_000;
-import { fileUploaded, inngest, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
+const STALE_WAITING_MS = 12 * 3600_000;
+import { fileUploaded, inngest, messageSent, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
 import { driverKind, runConnectorWatch } from "../services/connectors";
 import { dueWatchPolls, planWatchPoll, recordWatchPoll } from "../services/watches";
 import { extractAndStore, markFailed } from "../services/files";
@@ -84,7 +86,13 @@ export const routineScheduler = inngest.createFunction(
         db()
           .select()
           .from(schema.runs)
-          .where(and(inArray(schema.runs.status, ["queued", "running"]), lt(schema.runs.startedAt, new Date(Date.now() - STALE_RUN_MS)))),
+          .where(
+            or(
+              and(inArray(schema.runs.status, ["queued", "running"]), lt(schema.runs.startedAt, new Date(Date.now() - STALE_RUN_MS))),
+              // Waiting on children or an approval can legitimately take longer (children get 2h per wave).
+              and(inArray(schema.runs.status, ["waiting_approval", "waiting_children"]), lt(schema.runs.startedAt, new Date(Date.now() - STALE_WAITING_MS))),
+            ),
+          ),
       );
       for (const r of stale) await withActor({ orgId: r.orgId, userId: r.initiatorUserId, role: "member" }, () => finishRun(r.id, "interrupted", "Lost track of this run."));
       const expired = await asSystem(() =>
@@ -134,7 +142,7 @@ export const routineRun = inngest.createFunction(
       // Gate (§4.2): a no-cost check. Here, a URL whose content must have changed. A broken gate lets the run go.
       if (r.gate && /^https?:\/\//.test(r.gate) && !manual) {
         try {
-          const res = await fetch(r.gate, { signal: AbortSignal.timeout(15_000) });
+          const res = await safeFetch(r.gate, { signal: AbortSignal.timeout(15_000) });
           const h = sha256(await res.text());
           await db().update(schema.routines).set({ gateState: h }).where(mine(schema.routines, eq(schema.routines.id, routineId)));
           if (res.ok && r.gateState === h) {
@@ -233,7 +241,7 @@ export const waitRunner = inngest.createFunction(
       for (let i = 0; i < 300; i++) {
         const hit = await step.run(`check-${i}`, async () => {
           try {
-            const res = await fetch(w.spec.url!, { signal: AbortSignal.timeout(15_000) });
+            const res = await safeFetch(w.spec.url!, { signal: AbortSignal.timeout(15_000) });
             const text = await res.text();
             const ok = w.spec.contains ? text.includes(w.spec.contains) : res.ok;
             return { ok, status: res.status };
@@ -368,6 +376,36 @@ export const fileExtract = inngest.createFunction(
 const plainExtractError = (msg: string) =>
   /password|encrypt/i.test(msg) ? "This file is password-protected." : /zip|corrupt|invalid|damaged|end of central/i.test(msg) ? "This file looks damaged." : "Couldn't read the text in this file.";
 
-export const functions = [routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract];
+// ---------- Lost messages ----------
+
+/** How long a new run may stay queued before its message is sent again. */
+export const REDELIVER_AFTER = "45s";
+const REDELIVERIES = 2;
+
+/**
+ * A message that reaches a thread just as its run is ending can be forwarded into that run after its
+ * last read, and is then never seen: its run row stays "queued" and the UI spins. If a new run is
+ * still unclaimed after a while, its message is sent again (the thread is quiet by then, so it starts
+ * a run); after that the row is closed as interrupted rather than left spinning.
+ */
+export const queuedWatchdog = inngest.createFunction(
+  { id: "queued-watchdog", name: "Queued run watchdog", triggers: [messageSent], idempotency: "event.data.runId" },
+  async ({ event, step }) => {
+    const data = event.data;
+    for (let attempt = 1; attempt <= REDELIVERIES + 1; attempt++) {
+      await step.sleep(`wait-${attempt}`, REDELIVER_AFTER);
+      const status = await step.run(`check-${attempt}`, async () => (await getRunRow(data.runId))?.status ?? null);
+      if (status !== "queued") return { status };
+      if (attempt > REDELIVERIES) {
+        await step.run("give-up", () => finishRun(data.runId, "interrupted", "This message wasn't picked up. Send it again."));
+        return { status: "interrupted" };
+      }
+      await step.sendEvent(`redeliver-${attempt}`, { name: EV.message, data, id: `${data.runId}-redeliver-${attempt}` });
+    }
+    return { status: "queued" };
+  },
+);
+
+export const functions = [routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog];
 
 

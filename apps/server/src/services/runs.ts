@@ -1,4 +1,4 @@
-import { desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, like, or } from "drizzle-orm";
 import type { Autonomy, MessageEventData, RunPhase } from "@innbot/shared";
 import { minAutonomy } from "@innbot/shared";
 import { db, schema } from "../db/client";
@@ -7,8 +7,8 @@ import { bus } from "../lib/bus";
 import { newId } from "../lib/ids";
 import { me } from "../lib/tenant";
 import { configAt, getAgentRow, publishAgent } from "./agents";
-import { ACTIVE_RUN, publishChannel } from "./channels";
-import { toRun } from "./map";
+import { ACTIVE_RUN, publishChannel, updatePost } from "./channels";
+import { toApproval, toRun, toSecretRequest } from "./map";
 import { getSettings } from "./settings";
 
 type ConvKind = (typeof schema.conversations.$inferSelect)["kind"];
@@ -85,7 +85,21 @@ export const createRun = async (r: {
 }) => {
   const agent = await getAgentRow(r.agentId);
   if (!agent) throw new Error("Agent not found");
-  const autonomy = await autonomyFor(r.agentId, agent.configVersion, r.routineAutonomy ?? null, r.parentCeiling ?? null);
+  const d0 = db();
+  // A later run in the same conversation keeps what the first was started with: a child's reach
+  // (its parent's ceiling), a routine's autonomy, and taint, since the thread's history still holds
+  // whatever untrusted text an earlier run read (§2.5, §2.7, §3.4). New topic starts a fresh conversation.
+  const conv = await getConversation(r.conversationId);
+  const parentCeiling = conv?.parent ? minAutonomy(r.parentCeiling ?? null, conv.parent.autonomyCeiling as Autonomy) : r.parentCeiling ?? null;
+  let routineAutonomy = r.routineAutonomy ?? null;
+  if (r.routineId && r.routineAutonomy === undefined) {
+    const [rt] = await d0.select({ autonomy: schema.routines.autonomy }).from(schema.routines).where(inWs(schema.routines, eq(schema.routines.id, r.routineId)));
+    routineAutonomy = rt?.autonomy ?? null;
+  }
+  const [taintedBefore] = r.tainted
+    ? [true]
+    : await d0.select({ id: schema.runs.id }).from(schema.runs).where(inWs(schema.runs, eq(schema.runs.conversationId, r.conversationId), eq(schema.runs.tainted, true))).limit(1);
+  const autonomy = await autonomyFor(r.agentId, agent.configVersion, routineAutonomy, parentCeiling);
   const [row] = await db()
     .insert(schema.runs)
     .values({
@@ -96,11 +110,11 @@ export const createRun = async (r: {
       channelId: r.channelId,
       agentId: r.agentId,
       configVersion: agent.configVersion,
-      parentRunId: r.parentRunId ?? null,
+      parentRunId: r.parentRunId ?? conv?.parentRunId ?? null,
       routineId: r.routineId ?? null,
       autonomy,
-      tainted: r.tainted ?? false,
-      depth: r.depth ?? 0,
+      tainted: !!taintedBefore,
+      depth: r.depth ?? (conv?.parent ? 1 : 0),
       origin: r.origin ?? "user",
       wokenByAgentId: r.wokenByAgentId ?? null,
       status: "queued",
@@ -148,6 +162,7 @@ export const finishRun = async (runId: string, status: "completed" | "failed" | 
   if (!ACTIVE_RUN.includes(row.status)) return row; // already ended (e.g. stopped by the user)
   const updated = await updateRun(runId, { status, phase: "idle", phaseDetail: null, endedAt: new Date(), error });
   const d = db();
+  if (status !== "completed") await closeOpenAsks(row);
   const conv = await getConversation(row.conversationId);
   if (conv?.activeRunId === runId) {
     // Another queued run in the same conversation keeps it busy.
@@ -186,4 +201,32 @@ export const cancelInngestRun = async (inngestRunId: string | null | undefined):
   const res = await api.cancelRun(inngestRunId).catch((e: Error) => ({ ok: false, error: { status: 0, error: e.message } }));
   if (!res.ok && res.error?.status !== 404) console.warn(`[stop] couldn't cancel Inngest run ${inngestRunId}: ${res.error?.error}`);
   return res.ok;
+};
+
+/**
+ * A run that stopped, failed or was lost leaves nothing waiting on the user: its pending approvals
+ * expire, its secret requests close, and their "needs you" posts clear. A child's approvals are kept
+ * on its parent's run (they wait where the top-level work is), so they're matched by label too.
+ */
+const closeOpenAsks = async (run: typeof schema.runs.$inferSelect) => {
+  const d = db();
+  const conv = run.parentRunId ? await getConversation(run.conversationId) : null;
+  const childMatch = run.parentRunId && conv?.label ? and(eq(schema.approvals.runId, run.parentRunId), like(schema.approvals.askingLabel, `%/${conv.label}`)) : undefined;
+  const approvals = await d
+    .update(schema.approvals)
+    .set({ status: "expired" })
+    .where(inWs(schema.approvals, eq(schema.approvals.status, "pending"), childMatch ? or(eq(schema.approvals.runId, run.id), childMatch) : eq(schema.approvals.runId, run.id)))
+    .returning();
+  for (const a of approvals) {
+    for (const id of [a.postId, a.homePointerPostId]) if (id) await updatePost(id, { needsYou: false });
+    bus.publish({ type: "approval.updated", approval: toApproval(a) });
+  }
+  const requests = await d
+    .update(schema.secretRequests)
+    .set({ status: "timed_out" })
+    .where(inWs(schema.secretRequests, eq(schema.secretRequests.runId, run.id), eq(schema.secretRequests.status, "pending")))
+    .returning();
+  for (const r of requests) bus.publish({ type: "secret_request.updated", request: toSecretRequest(r) });
+  const posts = await d.select({ id: schema.posts.id }).from(schema.posts).where(inWs(schema.posts, eq(schema.posts.runId, run.id), eq(schema.posts.needsYou, true)));
+  for (const p of posts) await updatePost(p.id, { needsYou: false });
 };

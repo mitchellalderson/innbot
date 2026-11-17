@@ -16,6 +16,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dailySpendCapUsd: null,
   defaultModel: "anthropic:claude-sonnet-5-5",
   fastModel: "anthropic:claude-haiku-5-5",
+  sessionIdleHours: 6,
 };
 
 const t = schema.settings;

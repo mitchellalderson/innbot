@@ -54,14 +54,29 @@ export const sweepMemories = async (opts: {
     prompt: `Already known:\n${known.map((k) => `- ${truncate(k.text.replace(/\s+/g, " "), 300)}`).join("\n") || "(nothing yet)"}\n\nThe user said:\n${truncate(opts.userText, 4000)}\n\n${opts.agent.name} replied:\n${truncate(opts.answer, 3000)}`,
     output: Found,
   }).catch(() => null);
-  const facts = found?.facts ?? [];
-  if (!facts.length) return 0;
+  return saveFacts(found?.facts ?? [], opts);
+};
 
+/**
+ * Saves lasting facts: about the user to the profile note (size-capped), about the work to the
+ * agent's private or shared pool. A fact already stored word for word is skipped. With `quiet`, no
+ * "saved a memory" note is posted (the silent turn before compaction).
+ */
+export const saveFacts = async (
+  facts: { text: string; about: "user" | "work" }[],
+  opts: { agent: { id: string; name: string; slug: string }; memoryMode: "private" | "shared"; channelId: string; runId: string | null; tainted: boolean; quiet?: boolean },
+): Promise<number> => {
+  if (!facts.length) return 0;
+  const d = db();
+  let saved = 0;
   for (const f of facts) {
+    const text0 = f.text.trim().slice(0, 400);
+    if (!text0) continue;
     let id: string;
     if (f.about === "user") {
       const [profile] = await d.select().from(schema.memories).where(mine(schema.memories, eq(schema.memories.scope, "user_profile")));
-      const text = profile ? `${profile.text}\n${f.text}` : f.text;
+      if (profile?.text.split("\n").includes(text0)) continue;
+      const text = profile ? `${profile.text}\n${text0}` : text0;
       if (text.length > PROFILE_MAX) continue; // the profile note is full; the user tidies it up
       if (profile) {
         await d.update(schema.memories).set({ text, unverified: profile.unverified || opts.tainted, updatedAt: new Date() }).where(mine(schema.memories, eq(schema.memories.id, profile.id)));
@@ -71,10 +86,13 @@ export const sweepMemories = async (opts: {
         await d.insert(schema.memories).values({ ...tenant(), userId: me(), id, scope: "user_profile", text, unverified: opts.tainted });
       }
     } else {
-      id = newId("mem");
       const scope = opts.memoryMode === "shared" ? "shared" : "agent_private";
-      await d.insert(schema.memories).values({ ...tenant(), userId: me(), id, scope, agentId: opts.agent.id, text: f.text, unverified: opts.tainted });
+      const [dup] = await d.select({ id: schema.memories.id }).from(schema.memories).where(mine(schema.memories, eq(schema.memories.scope, scope), eq(schema.memories.text, text0)));
+      if (dup) continue;
+      id = newId("mem");
+      await d.insert(schema.memories).values({ ...tenant(), userId: me(), id, scope, agentId: opts.agent.id, text: text0, unverified: opts.tainted });
     }
+    saved++;
     await appendLedger({
       kind: "memory_write",
       summary: `${opts.agent.name} saved a memory${opts.tainted ? " (unverified)" : ""}`,
@@ -82,11 +100,13 @@ export const sweepMemories = async (opts: {
       ref: { type: "memory", id },
     });
   }
-  await createPost({
-    channelId: opts.channelId,
-    kind: "system",
-    text: `${opts.agent.name} saved ${facts.length === 1 ? "a memory" : `${facts.length} memories`}`,
-    runId: opts.runId,
-  });
-  return facts.length;
+  if (saved && !opts.quiet) {
+    await createPost({
+      channelId: opts.channelId,
+      kind: "system",
+      text: `${opts.agent.name} saved ${saved === 1 ? "a memory" : `${saved} memories`}`,
+      runId: opts.runId,
+    });
+  }
+  return saved;
 };

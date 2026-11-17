@@ -61,7 +61,7 @@ export const startAgentWork = async (w: StartWork): Promise<{ runId: string; que
       agentId: w.agentId,
       tainted: w.tainted,
       routineId: w.routineId ?? null,
-      routineAutonomy: w.routineAutonomy ?? null,
+      routineAutonomy: w.routineAutonomy,
       origin: w.origin ?? w.from,
       wokenByAgentId: w.from === "agent" ? w.fromAgentId : null,
     });
@@ -196,6 +196,8 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
     if (elsewhere) {
       await systemNote(ch.id, `Sent to ${elsewhere.name}. ${elsewhere.name} works in its own chat; its answer will show here.`);
     }
+    // An agent that's gone (deleted, or an id that was never this user's) is skipped, so one bad
+    // member can't fail the send or starve the agents after it.
     const res = await startAgentWork({
       agentId: w.agentId,
       channelId: elsewhere ? await dmChannelFor(elsewhere) : ch.id,
@@ -207,7 +209,11 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
       tainted: post.tainted,
       hops: w.hops,
       ...(files.length ? { files } : {}),
+    }).catch((err: unknown) => {
+      if (String((err as Error)?.message) === "Agent not found") return null;
+      throw err;
     });
+    if (!res) continue;
     if (res.queued) queuedFor.push(w.agentId);
     else startedRuns.push(res.runId);
   }

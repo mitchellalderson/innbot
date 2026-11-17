@@ -364,8 +364,9 @@ export const modelForConfig = async (primary: string, fallbacks: string[], strea
     if (model) chain.push({ spec, model });
   }
   if (chain.length === 0) {
-    // Last resort: any configured provider.
-    for (const spec of [`anthropic:claude-sonnet-5-5`, OPENROUTER_DEFAULT, `openai:gpt-5.1`]) {
+    // Last resort: the user's default model, then any configured provider.
+    const { defaultModel } = await getSettings();
+    for (const spec of [defaultModel, `anthropic:claude-sonnet-5-5`, OPENROUTER_DEFAULT, `openai:gpt-5.1`]) {
       const model = await buildModel(spec, stream);
       if (model) chain.push({ spec, model });
     }

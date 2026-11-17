@@ -36,6 +36,10 @@ export const topicSummarize = eventType(TOPIC_SUMMARIZE, {
   schema: z.object({ actor, channelId: z.string(), sessionIds: z.array(z.string()) }),
 });
 
+/** A user's answer to a sub-agent's question (§2.5). Server-internal; ask_parent waits for it. */
+export const CHILD_ANSWERED = "innbot/child.answered";
+export const childAnswered = eventType(CHILD_ANSWERED, { schema: z.object({ actor, runId: z.string(), text: z.string() }) });
+
 /** Send an event from outside a function (API routes). */
 export const send = async (payload: { name: string; data: unknown; id?: string } | { name: string; data: unknown; id?: string }[]) => {
   // Typed wrappers above validate inside functions; the API validates with the shared schemas first.

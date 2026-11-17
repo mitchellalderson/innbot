@@ -29,12 +29,16 @@ import { actor, me } from "../lib/tenant";
 import { truncate } from "../lib/ids";
 import { deliverPost } from "../services/dispatch";
 import { toApproval, toBatch, toOutbox, toPost, toSecretRequest, toWait, toWorkCard } from "../services/map";
-import { createConversation } from "../services/runs";
-import { send, TOPIC_SUMMARIZE } from "../inngest/client";
 import { bad, body, conflict, HttpError, notFound } from "./http";
 import { FileError, filesForMessage, recordUses } from "../services/files";
 import { currentUserId } from "../lib/currentUser";
 import { markRead } from "../services/channelReads";
+import { cutSession, maybeAutoCut } from "../services/sessions";
+
+/** Only agents this user can use may lead or join a channel. */
+const checkAgents = async (ids: (string | null | undefined)[]) => {
+  for (const id of ids) if (id && !(await getAgentRow(id))) throw bad("Pick one of your agents.");
+};
 
 const ensureUniqueSlug = async (slug: string, except?: string) => {
   const [row] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.slug, slug)));
@@ -45,6 +49,7 @@ export const channelsApi = new Hono()
   .get("/channels", async (c) => c.json(await listChannels()))
   .post("/channels", async (c) => {
     const b = await body(c, CreateChannelBody);
+    await checkAgents([b.leadAgentId, ...(b.memberAgentIds ?? [])]);
     await ensureUniqueSlug(b.slug);
     const home = await defaultAgentRow();
     const id = newId("chn");
@@ -65,6 +70,7 @@ export const channelsApi = new Hono()
     // Settings are the creator's; members invite people and agents (POST …/people, …/members).
     const ch = await getOwnChannelRow(id);
     if (!ch) throw (await getChannelRow(id)) ? new HttpError(403, "forbidden", "Only the person who made this channel can change it.") : notFound("Channel");
+    await checkAgents([b.leadAgentId, ...(b.memberAgentIds ?? [])]);
     if (b.slug && ch.kind === "topic") await ensureUniqueSlug(b.slug, id);
     await db()
       .update(schema.channels)
@@ -90,10 +96,8 @@ export const channelsApi = new Hono()
     const id = c.req.param("id");
     const b = await body(c, z.object({ agentIds: z.array(z.string()) }));
     if (!(await getChannelRow(id))) throw notFound("Channel");
-    for (const a of b.agentIds) {
-      if (!(await getAgentRow(a))) throw bad("Add only agents you can use.");
-      await joinChannel(id, a);
-    }
+    await checkAgents(b.agentIds);
+    for (const a of b.agentIds) await joinChannel(id, a);
     return c.json(await getChannel(id));
   })
   .get("/people", async (c) => c.json(await listPeople()))
@@ -165,6 +169,8 @@ export const channelsApi = new Hono()
     const [existing] = await db().select().from(schema.posts).where(inWs(schema.posts, eq(schema.posts.channelId, id), eq(schema.posts.clientId, b.clientId)));
     if (existing) return c.json({ post: toPost(existing), queuedFor: [], startedRuns: [] });
     if (!b.text.trim() && !b.fileIds?.length) throw bad("Write a message or attach a file.");
+    // Home and DMs: a new session after a long break or at a new day, never mid-run (§5.1).
+    await maybeAutoCut(ch);
     const files = await filesForMessage(b.fileIds ?? [], currentUserId()).catch((e) => {
       throw e instanceof FileError ? new HttpError(e.status, e.status === 404 ? "not_found" : e.status === 413 ? "too_large" : "bad_request", e.message) : e;
     });
@@ -198,23 +204,7 @@ export const channelsApi = new Hono()
     const id = c.req.param("id");
     const ch = await getChannelRow(id);
     if (!ch) throw notFound("Channel");
-    const convs = await db().select().from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.channelId, id), eq(schema.conversations.kind, "channel")));
-    if (convs.some((x) => x.busy)) throw conflict("Work is running here. Stop it or wait for it to finish.");
-    // A fresh conversation (and Inngest thread) per agent; the old ones keep their history. Each new
-    // session starts with a carry-over of the last (§5.1), written in the background.
-    const divider = await createPost({ channelId: id, kind: "session_divider", text: "New topic\n\nSummarising the last topic…" });
-    const seen = new Set<string>();
-    const sessionIds: string[] = [];
-    for (const conv of convs.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())) {
-      if (seen.has(conv.agentId)) continue;
-      seen.add(conv.agentId);
-      const fresh = await createConversation({ channelId: id, agentId: conv.agentId, kind: "channel" });
-      await db().update(schema.sessions).set({ reason: "new_topic" }).where(inWs(schema.sessions, eq(schema.sessions.id, fresh.currentSessionId!)));
-      // The catch-up digest starts after the divider, so the old topic isn't replayed as new posts.
-      await db().update(schema.conversations).set({ lastSeenPostId: divider.id }).where(inWs(schema.conversations, eq(schema.conversations.id, fresh.id)));
-      sessionIds.push(fresh.currentSessionId!);
-    }
-    await send({ name: TOPIC_SUMMARIZE, data: { channelId: id, sessionIds }, id: `topic-${divider.id}` });
+    if (!(await cutSession(id, "new_topic"))) throw conflict("Work is running here. Stop it or wait for it to finish.");
     return c.json({ ok: true });
   })
   .post("/channels/:id/read", async (c) => {

@@ -17,7 +17,8 @@ import { createRun, finishRun, getConversation, getRunRow, setPhase, taintRun, u
 import { deliverRoutineResult } from "../services/routineDelivery";
 import { getSettings } from "../services/settings";
 import { carryOverFor } from "../services/sessions";
-import { sweepMemories } from "../services/memorySweep";
+import { saveFacts, sweepMemories } from "../services/memorySweep";
+import { memoryThenSummary } from "./compaction";
 import { mentionableAgents, updateAgentConfig } from "../services/agents";
 import { namesOf } from "../services/people";
 import { agents, messageSent } from "./client";
@@ -63,7 +64,8 @@ const mergeFoldedRuns = async (ids: string[]) => {
 };
 
 interface Prep {
-  runId: string;
+  /** Null when every message in the batch belongs to a run stopped before it started. */
+  runId: string | null;
   catchUp: string | null;
 }
 
@@ -73,6 +75,12 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
   const data = ctx.data;
   // Claim the run. A message that reached a quiet thread after its run row ended gets a fresh row.
   let run = await getRunRow(data.runId);
+  // Stop pressed while the run was still queued (no Inngest run to cancel yet): don't answer anyway.
+  const batchRunIds = [...new Set(batch.map((m) => MessageEventData.safeParse(m.data)).flatMap((p) => (p.success ? [p.data.runId] : [])))];
+  if (run?.status === "stopped" && batchRunIds.length > 0) {
+    const rows = await d.select({ status: schema.runs.status }).from(schema.runs).where(inWs(schema.runs, inArray(schema.runs.id, batchRunIds)));
+    if (rows.length === batchRunIds.length && rows.every((r) => r.status === "stopped")) return { runId: null, catchUp: null };
+  }
   if (!run || !ACTIVE_RUN.includes(run.status)) {
     run = await createRun({
       conversationId: ctx.conv.id,
@@ -103,10 +111,10 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
   const settings = await getSettings();
   const lines: string[] = [`Now: ${fmtTime(new Date().toISOString())} (user's timezone ${settings.timezone}).`];
 
-  // First run after New topic: what was carried over from the last topic (§5.1).
+  // First run of a new session (New topic, new day, after a break): what was carried over from the last topic (§5.1).
   if (batchNo === 1) {
     const carry = await carryOverFor(ctx.conv).catch(() => null);
-    if (carry) lines.push(`The user started a new topic. Carried over from the last one (for context; the old thread is closed):\n${carry}`);
+    if (carry) lines.push(`A new session started here (New topic, a new day, or after a break). Carried over from the last one (for context; the old thread is closed):\n${carry}`);
   }
 
   // Catch-up digest: the newest posts by others since this agent last looked (§2.2).
@@ -405,9 +413,39 @@ export const worker = agents.agent(
     let tokens = 0;
     const budget = ctx.data.parent?.tokenBudget ?? null;
 
+    // Compaction near the model's limit, with one silent memory turn first (§5.1). Children keep
+    // no memories of their own from a brief, so they only summarise.
+    const spec = ctx.data.parent ? ctx.config.subAgentModel ?? ctx.config.model : ctx.config.model;
+    const window = await step.run("context-window", () => contextWindowFor(spec));
+    const compaction = {
+      maxTokens: Math.floor(window * 0.7),
+      summarise: memoryThenSummary({
+        model: () => modelForConfig(spec, ctx.config.fallbacks),
+        system: () => buildSystem(ctx),
+        save: ctx.isChild
+          ? null
+          : async (facts) => {
+              const [conv] = await db().select({ runId: schema.conversations.activeRunId }).from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.id, ctx.conv.id)));
+              const run = conv?.runId ? await getRunRow(conv.runId) : null;
+              return saveFacts(facts, { agent: { id: ctx.agent.id, name: ctx.agent.name, slug: ctx.agent.slug }, memoryMode: ctx.config.memoryMode, channelId: ctx.channel.id, runId: run?.id ?? null, tainted: !!run?.tainted, quiet: true });
+            },
+      }),
+    };
+
     for await (const batch of inbox.batches({ max: 20 })) {
       batchNo++;
-      const prep = await step.run(`prepare-${batchNo}`, () => prepareBatch(ctx, batch as { data: unknown }[], batchNo, inngestRunId ?? null));
+      // A later batch is about its own messages: who sent them, where an answer goes back to, the
+      // hop count and the run row they opened (not the first event's).
+      const msgs = (batch as { data: unknown }[]).map((m) => MessageEventData.safeParse(m.data)).filter((p) => p.success).map((p) => p.data);
+      const lastMsg = msgs[msgs.length - 1];
+      const bctx: RunCtx =
+        batchNo > 1 && lastMsg
+          ? { ...ctx, data: { ...ctx.data, runId: lastMsg.runId, from: lastMsg.from, fromAgentId: lastMsg.fromAgentId, hops: lastMsg.hops, replyTo: lastMsg.replyTo, postId: lastMsg.postId, tainted: msgs.some((m) => m.tainted) } }
+          : ctx;
+      const prep = await step.run(`prepare-${batchNo}`, () => prepareBatch(bctx, batch as { data: unknown }[], batchNo, inngestRunId ?? null));
+      // Every message in the batch belongs to a run the user stopped before it started: nothing to do.
+      if (prep.runId === null) continue;
+      const runId: string = prep.runId;
       const routineCap = ctx.data.routineId
         ? await step.run(`caps-${batchNo}`, async () => {
             const [r] = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, ctx.data.routineId!)));
@@ -418,13 +456,13 @@ export const worker = agents.agent(
 
       // Stop is enforced by the host too: our run row is checked before every model call, so Stop
       // takes effect within a turn even if the thread's own cancel doesn't reach this run.
-      const stoppedByUser = async () => (await getRunRow(prep.runId))?.status === "stopped";
+      const stoppedByUser = async () => (await getRunRow(runId))?.status === "stopped";
       const stop = async () => (tokenCap !== null && tokens >= tokenCap) || (await stoppedByUser());
 
       // Children: a step limit and a token budget, ending with a closing turn (§2.5).
       const run = ctx.data.parent || tokenCap
-        ? loop.with({ maxTurns: ctx.data.parent?.stepLimit ?? 40, wrapUp: CLOSING_TURN, stop })
-        : loop.with({ stop });
+        ? loop.with({ maxTurns: ctx.data.parent?.stepLimit ?? 40, wrapUp: CLOSING_TURN, stop, compaction })
+        : loop.with({ stop, compaction });
 
       // Messages the loop folds in mid-run (send while working) opened their own run rows; note them
       // so they can be closed into this run.
@@ -440,7 +478,7 @@ export const worker = agents.agent(
       const steer = (drained: AgentEvent[]) => {
         for (const m of drained) {
           const parsed = noteUser(m);
-          if (parsed.success && parsed.data.runId !== prep.runId) foldedRunIds.add(parsed.data.runId);
+          if (parsed.success && parsed.data.runId !== runId) foldedRunIds.add(parsed.data.runId);
         }
         return drained;
       };
@@ -459,7 +497,7 @@ export const worker = agents.agent(
           if (det.reasoning) thoughts.push(det.reasoning);
           if (det.reasoningMs) thoughtMs += det.reasoningMs;
           tokens += turn.usage.input + turn.usage.output;
-          await step.run(`turn-${batchNo}-${turn.turn}`, () => recordTurn(ctx, prep.runId, turn));
+          await step.run(`turn-${batchNo}-${turn.turn}`, () => recordTurn(ctx, runId, turn));
         },
       });
       if (foldedRunIds.size) {
@@ -473,24 +511,24 @@ export const worker = agents.agent(
       last = result.end === "stop" && !result.text ? "Stopped at the token budget before writing a report." : result.text;
       if (ctx.isRoutine && last.trim() === "NOTHING_TO_REPORT") last = "";
       const thought = thoughts.length ? { text: thoughts.join("\n\n").slice(0, 20_000), ms: thoughtMs } : null;
-      await step.run(`deliver-${batchNo}`, () => deliverAnswer(ctx, prep.runId, last, thought));
+      await step.run(`deliver-${batchNo}`, () => deliverAnswer(bctx, runId, last, thought));
       // Proactive memory (§5.2): save lasting facts the agent didn't save itself. Not for routines
       // or children, whose input is not the user's.
       if (userSaid.length && !ctx.isRoutine && !ctx.isChild) {
         await step.run(`memory-${batchNo}`, async () => {
-          const run = await getRunRow(prep.runId);
+          const run = await getRunRow(runId);
           return sweepMemories({
             agent: { id: ctx.agent.id, name: ctx.agent.name, slug: ctx.agent.slug },
             memoryMode: ctx.config.memoryMode,
             channelId: ctx.channel.id,
-            runId: prep.runId,
+            runId: runId,
             userText: userSaid.join("\n\n"),
             answer: last,
             tainted: !!run?.tainted,
           }).catch(() => 0);
         });
       }
-      await step.run(`finish-${batchNo}`, () => finishRun(prep.runId, "completed"));
+      await step.run(`finish-${batchNo}`, () => finishRun(runId, "completed"));
     }
     return last;
   },

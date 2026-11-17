@@ -148,7 +148,7 @@ export const ROUTINE_RULES = `## This is a routine run
 Nobody is watching. Do not ask questions. If there is nothing worth reporting, answer exactly NOTHING_TO_REPORT and nothing else. Otherwise your final answer is posted to the routine's channel as the report.`;
 
 export const CHILD_RULES = (label: string, mayPost: boolean) => `## You are working as a sub-agent (${label})
-You were started by another agent with a brief. Work only on the brief. Your final answer is your report to the agent that started you: complete, specific, with sources. ${mayPost ? "" : "Do not post to channels. "}You cannot hand work on, start sub-agents, create routines or set waits.`;
+You were started by another agent with a brief. Work only on the brief. Your final answer is your report to the agent that started you: complete, specific, with sources. ${mayPost ? "" : "Do not post to channels. "}You cannot hand work on, start sub-agents, create routines or set waits. If the brief leaves something you can't sensibly decide, ask with ask_parent; otherwise decide and say what you assumed.`;
 
 export const buildSystem = async (ctx: RunCtx): Promise<string> => {
   const { agent, config, channel, data } = ctx;
