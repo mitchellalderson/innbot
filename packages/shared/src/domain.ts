@@ -785,6 +785,8 @@ export const Settings = z.object({
   defaultModel: z.string(),
   /** For quick background calls: routing, web reading, summaries, memory. "provider:model". */
   fastModel: z.string(),
+  /** Added: quick choices and yes/no calls. "openrouter:…" uses the Decisions API; "fast" uses the fast model. Server default openrouter:liquid/d1.2-ultra. */
+  decisionModel: z.string().optional(),
   /** Added: Home and DMs start a new session after this many idle hours (§5.1). Server default 6. */
   sessionIdleHours: z.number().min(1).max(168).optional(),
   /** Added: weekly memory tidy-up (merge duplicates, flag contradictions). Default on. */

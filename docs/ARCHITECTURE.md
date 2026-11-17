@@ -319,6 +319,18 @@ OpenRouter, Anthropic or OpenAI-compatible endpoints, each with a fallback chain
 timeout moves the same call to the next model; refusals never do). A separate **fast model** handles
 background work: routing, page reading, summaries and memory.
 
+A **decision model** answers quick choices and yes/no calls (`decide()` in
+`inngest/decisions.ts`). It asks OpenRouter's Decisions API with short criteria: a `choice`, a
+`noul` (yes/no as 0–1) or a `score`. Decision models answer in about 0.2–0.5s for a tiny fraction
+of a cent, against 1.2–2.6s for a chat call to Haiku, with the same accuracy on our channel
+messages. The default is Liquid d1.2-ultra; Settings offers Liquid d1.2, Jev, or "Use the fast
+model". With no OpenRouter key, an error or a 3s timeout, the same questions go to the fast model
+as one structured call and come back in the same shape. A refusal or a missing answer is never
+treated as "no". First use: before the memory sweep's extraction call, one `noul` asks whether the
+user's message states anything lasting; most messages don't, so extraction is skipped. That gate
+uses `fallback: false`: without the Decisions API it would cost as much as the extraction it
+guards, so extraction just runs as before.
+
 ## Accounts
 
 Clerk sign-in with organisations as workspaces. Every record carries its workspace, and every query

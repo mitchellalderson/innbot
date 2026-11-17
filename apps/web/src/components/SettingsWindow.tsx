@@ -22,6 +22,14 @@ const SECTIONS: { id: SectionId; label: string }[] = [
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/** Decision model options; "fast" skips the Decisions API. */
+const DECISION_MODELS = [
+  { id: "openrouter:liquid/d1.2-ultra", label: "Liquid d1.2-ultra (default)" },
+  { id: "openrouter:liquid/d1.2", label: "Liquid d1.2" },
+  { id: "openrouter:~typesafe/jev-latest", label: "Jev" },
+  { id: "fast", label: "Use the fast model" },
+];
+
 function Mark() {
   return (
     <>
@@ -491,6 +499,26 @@ function SettingsBody() {
       node: (
         <Row label="Fast model" changed={changed("fastModel")} onReset={reset("fastModel")} note="For quick background work: routing, reading pages, summaries and saving memories.">
           <ModelPicker ariaLabel="Fast model" value={settings.fastModel} providers={providers ?? []} onChange={(id) => void save({ fastModel: id })} />
+        </Row>
+      ),
+    },
+    {
+      id: "decisionModel", section: "models", label: "Decision model", keywords: "model decision yes no choice liquid jev openrouter quick",
+      node: (
+        <Row label="Decision model" changed={changed("decisionModel")} onReset={reset("decisionModel")} note="Quick choices, like who replies in a channel. Needs an OpenRouter key; falls back to the fast model.">
+          <select
+            aria-label="Decision model"
+            className="input w-[220px]"
+            value={settings.decisionModel ?? DECISION_MODELS[0]!.id}
+            onChange={(e) => void save({ decisionModel: e.target.value })}
+          >
+            {DECISION_MODELS.map((m) => (
+              <option key={m.id} value={m.id}>{m.label}</option>
+            ))}
+            {settings.decisionModel && !DECISION_MODELS.some((m) => m.id === settings.decisionModel) && (
+              <option value={settings.decisionModel}>{settings.decisionModel}</option>
+            )}
+          </select>
         </Row>
       ),
     },
