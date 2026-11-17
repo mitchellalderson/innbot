@@ -19,12 +19,15 @@ export function StreamScroller({
   onNearTop,
   footer,
   channelKey,
+  startAt,
 }: {
   children: ReactNode;
   itemCount: number;
   onNearTop?: () => Promise<void> | void;
   footer?: ReactNode;
   channelKey: string;
+  /** Element id to open at (the "New since you left" line) when the new content won't fit on screen. */
+  startAt?: string | null;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -114,14 +117,32 @@ export function StreamScroller({
   }, [settle]);
 
   // Start at the bottom when a channel opens.
+  const placedFor = useRef<string | null>(null);
   useLayoutEffect(() => {
     pinned.current = true;
+    placedFor.current = null;
     setAtBottom(true);
     setNewCount(0);
     lastCount.current = itemCount;
     toBottom();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channelKey]);
+
+  // ...unless there's more new since you left than fits: then open at that line, once per visit,
+  // and hold it there (unpinned) like any reader who has scrolled up.
+  useLayoutEffect(() => {
+    if (!startAt || placedFor.current === channelKey) return;
+    const sc = scroller.current;
+    const el = document.getElementById(startAt);
+    if (!sc || !el) return;
+    placedFor.current = channelKey;
+    const top = el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+    if (sc.scrollHeight - top <= sc.clientHeight) return; // it all fits: the bottom shows it
+    pinned.current = false;
+    setAtBottom(false);
+    setScroll(Math.max(0, top - 16));
+    recordAnchor();
+  }, [channelKey, itemCount, startAt, recordAnchor]);
 
   // Count arrivals while scrolled up.
   useEffect(() => {

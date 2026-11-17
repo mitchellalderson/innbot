@@ -78,6 +78,7 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
       workingFolder: r.workingFolder,
       archived: r.archived,
       unread: unread.has(r.id),
+      lastReadPostId: r.lastReadPostId ?? null,
       working: working.some((w) => w.channelId === r.id),
       waitingCount:
         (waiting.find((w) => w.channelId === r.id)?.n ?? 0) + (secretsWaiting.find((w) => w.channelId === r.id)?.n ?? 0),

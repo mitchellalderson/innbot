@@ -264,6 +264,13 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
   const dragDepth = useRef(0);
   const wide = document.documentElement.clientWidth >= 1180;
 
+  // Where you left off, taken when you open the conversation (before it's marked read), so the
+  // "New since you left" line stays put while you're here.
+  const readMark = useRef<{ channelId: string; postId: string | null } | null>(null);
+  if (readMark.current?.channelId !== channelId) {
+    readMark.current = { channelId, postId: channel?.unread ? (channel.lastReadPostId ?? "") : null };
+  }
+
   useEffect(() => {
     useApp.setState({ viewingChannelId: channelId });
     useUI.setState({ panel: { kind: "info" }, infoOverlay: false });
@@ -282,6 +289,13 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
   }, [postCount, channel?.unread, channelId]);
 
   const topic = channel?.kind === "topic";
+  // The first post since you were last here that isn't your own.
+  const firstUnreadId = useMemo(() => {
+    const mark = readMark.current?.postId;
+    if (mark == null || !t) return null;
+    const p = t.posts.find((x) => x.id > mark && x.kind !== "user" && x.kind !== "session_divider");
+    return p?.id ?? null;
+  }, [t, channelId]);
   const phases = useMemo(() => Object.values(allPhases).filter((p) => p.channelId === channelId), [allPhases, channelId]);
   const streams = useMemo(() => Object.values(allStreams).filter((s) => s.channelId === channelId), [allStreams, channelId]);
   const pending = allPending.filter((p) => p.channelId === channelId);
@@ -376,6 +390,7 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
       ) : (
         <StreamScroller
           channelKey={channelId}
+          startAt={firstUnreadId ? "new-since-you-left" : null}
           itemCount={items.length}
           onNearTop={t.hasMore ? () => loadOlder(channelId) : undefined}
           footer={
@@ -406,6 +421,7 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
               case "post":
                 return (
                   <div key={it.post.id}>
+                    {it.post.id === firstUnreadId && <NewSinceDivider />}
                     <PostView post={it.post} t={t} topic={topic} channel={channel} />
                   </div>
                 );
@@ -471,6 +487,17 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
           onDraftTaken={() => setDraft(null)}
         />
       </div>
+    </div>
+  );
+}
+
+/** Where you left off: a quiet line above the first post since your last visit. */
+function NewSinceDivider() {
+  return (
+    <div id="new-since-you-left" className="mb-4 flex items-center gap-3" role="separator" aria-label="New since you left">
+      <div className="h-px flex-1 bg-accent" />
+      <span className="text-xs font-medium text-accent-text">New since you left</span>
+      <div className="h-px flex-1 bg-accent" />
     </div>
   );
 }

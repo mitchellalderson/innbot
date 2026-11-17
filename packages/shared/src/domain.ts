@@ -125,6 +125,8 @@ export const Channel = z.object({
   workingFolder: z.string().nullable(),
   archived: z.boolean(),
   unread: z.boolean(),
+  /** The newest post the user has read here, for "New since you left" (additive). */
+  lastReadPostId: z.string().nullable().optional(),
   working: z.boolean(),
   waitingCount: z.number().int(),
   routineCount: z.number().int(),
