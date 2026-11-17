@@ -5,6 +5,22 @@ innbot is a workspace where you and a team of AI agents work together. It is bui
 **Inngest Realtime** (live updates). This doc covers what it can do, how the pieces fit, and why
 we made the choices we did. The product spec it rebuilds is `inngest-rebuild-feature-spec.md`.
 
+## Talking points at a glance
+
+- **No agent loop of our own.** Every run, model call and tool call is a durable Inngest step: kill
+  the server mid-run and it picks up where it stopped.
+- **The host decides, not the model.** Effects, approvals, taint, write-only secrets and money
+  limits are all code. Agents can't talk their way past them.
+- **Agents build their own tools, safely.** Lua connectors run in Inngest Sandboxes; credentials
+  are attached outside the sandbox and never reach the code, the model or the logs.
+- **Hundreds of apps on day one.** A built-in Composio connector, with one sign-in card per app and
+  no keys to find on a hosted install.
+- **A team that runs itself.** Agents reply when a message fits their role, follow up on what they
+  promised, keep their routines healthy and tidy their own memory, all as cards you can dismiss.
+- **The right model for each job.** Decision models answer "who replies?" in 0.3s instead of
+  2.6s, at a fraction of the cost. Prompt caching makes follow-ups about 13× cheaper.
+- **Built on Inngest end to end:** Agents, Connect, Realtime and Sandboxes.
+
 ## The shape of it
 
 ```
@@ -45,7 +61,8 @@ we made the choices we did. The product spec it rebuilds is `inngest-rebuild-fea
 - **Nothing is dropped.** A message that arrives in a thread's last moment is redelivered to a new
   run instead of sitting in a queue.
 - **Stop really stops.** Stop cancels the Inngest runs themselves (the run and everything it
-  started), and a stopped run can never flip back to running.
+  started), and a stopped run can never flip back to running. Any step it was in the middle of is
+  marked interrupted, so no timer keeps counting; the server also closes leftovers at startup.
 
 **Why:** we didn't want to write an agent loop, retries, resumability or a job queue. Inngest gives
 all of that, plus a trace of every step for free.
@@ -157,6 +174,14 @@ model.
 - **Secrets are write-only.** You paste a key into a private card; agents only learn "set" or
   "skipped". Values are encrypted at rest and bound to their workspace, owner and name, so a copied
   row won't decrypt. They're redacted from logs, tool results and reports.
+  - **Fixing a bad key is a card too.** When a service rejects a stored key, the agent asks again
+    with `request_secret(replace: true)`: the card says it replaces the saved value, and skipping
+    keeps the old one. Nobody gets sent to a settings page.
+  - **Redaction catches echoes, not just exact values.** Services often repeat part of a key back:
+    Composio's error said "Invalid API key: ck_\*\*3pNe", and an agent told the user "it ends in
+    3pNe". Redaction now also removes masked keys and a secret's first or last characters, in the
+    server and in the connector bridge, so the model learns nothing about a key, not even its last
+    four characters.
 - **Per user.** Model keys, secrets, spend, memory about you, files and unread state belong to each
   person. Runs act for whoever started them.
 
@@ -245,6 +270,32 @@ Agents are told to prefer, in order: Composio, an official MCP server with OAuth
 OAuth sign-in, app-only OAuth, then an API key. They never ask anyone to paste a short-lived access
 token.
 
+**Sign-in links are cards, and the host checks them.** Any connector tool can return
+`sign_in = { url, label, expires_at }`. Before posting a "Sign in to Gmail" card, the host checks
+three things:
+
+- the link is https;
+- it has no embedded credentials;
+- it's on the same domain as one of the connector's declared hosts.
+
+That stops an agent-written connector from putting a lookalike sign-in page in front of you. The
+card shows the real domain and a live expiry. The model is told a card was shown instead of getting
+the URL, so it never pastes long links into chat.
+
+**Our connectors or Composio?** We measured it: Composio covers 24 of our 28 own connectors, and
+tags their everyday reads correctly as read-only. The rule we follow puts easy onboarding first:
+
+- **Composio** for apps that need your sign-in (Google Analytics, LinkedIn, Slack, Notion, HubSpot
+  …). One click, and Composio keeps the sign-in fresh. Several of our own versions needed you to
+  paste tokens that expire within an hour.
+- **Our own connectors** where they do better:
+  - no sign-in at all (Hacker News, RSS);
+  - routines that watch for new items;
+  - writes Composio lacks (Clay rows);
+  - apps it doesn't cover (Bluesky, Mastodon, Product Hunt).
+- **Agent-built connectors** for everything else: a powerful fallback, but not the first thing a new
+  customer should depend on.
+
 **"Connect <app>?" instead of "I can't".** When an agent can't reach a service, the system prompt
 and `connector_call`'s errors steer it to `offer_connection { app, reason }`. That tool posts a
 dismissible card, and the host picks the route:
@@ -266,6 +317,10 @@ app), and sub-agents can't use it.
 4. You see an activation card listing every host, credential, rate and tool effect, and approve
    it. Approval is bound to a hash of the exact content and reach; change anything and it needs
    approval again.
+5. **The card shows the evidence**, not just the promises: every test of that exact version, with
+   its input, each HTTP call (method, URL, status; a host outside the manifest shows as
+   **Refused**), the output or error, and the logs. Tools nobody tested are called out. Tests are
+   recorded step by step, so a test in a sandbox loses nothing when Inngest replays steps.
 
 Built-in connectors are reviewed by us and ship pre-approved: active from the start, needing only
 their key.
@@ -524,6 +579,22 @@ memory gate skips the fallback on purpose, because a chat call there would cost 
 extraction it guards. Settings → Decision model offers Liquid d1.2-ultra (default), Liquid d1.2,
 Jev, or "Use the fast model".
 
+## Running it for real
+
+Hosting is one process plus managed services ([DEPLOY.md](DEPLOY.md) has every setting):
+
+- **One server process.** It is the API, the Inngest Connect worker, and it serves the built web
+  app, all on one origin. Connect means Inngest never calls in, so nothing needs a public endpoint
+  except the app itself and incoming webhooks.
+- **Managed services:** Inngest Cloud for runs, Realtime and Sandboxes; Postgres for all state;
+  S3 for files; Clerk for sign-in and organisations. Migrations run at startup.
+- **Sandboxes are required on Cloud.** There's no in-process fallback for connectors on a hosted
+  install, so no connector code ever runs inside the server there.
+- **Customers don't need a Composio account.** A shared Composio project on the server gives each
+  person their own anonymous Composio user.
+- **One secret to guard.** `SECRETS_KEY` encrypts every stored key; everything else can be rotated
+  from the providers' dashboards.
+
 ## Accounts
 
 Clerk sign-in with organisations as workspaces. Every record carries its workspace, and every query
@@ -556,10 +627,26 @@ as a single-user local app.
    narrower retry.
 8. **Plug in an MCP server.** Add a server from chat: it lists its tools and their effects, a
    read-only tool runs straight away, and an unmarked one asks first.
-9. **"Connect my Gmail."** The Chief asks for a Composio key in a private card, sends a sign-in
-   link, then reads the inbox without asking, but asks before it sends anything.
+9. **"Connect my Gmail."** On a hosted install there's no key to paste: the Chief posts a "Sign in to
+   Gmail" card showing `connect.composio.dev` and a live expiry. After sign-in it reads the inbox
+   without asking, but asks before it sends anything.
 10. **"What did you just do?"** The agent inspects its own run and answers with the real steps and
    timings.
 11. **Decision models in action.** Post "How does Restate position durable execution?" in
    #marketing: "Sent to @researcher (Websites and competitors)" appears in under a second. Show
    Settings → Decision model, switch to "Use the fast model", and send again to feel the difference.
+12. **The activation card shows evidence.** Have an agent build a connector whose Lua calls a host it
+   didn't declare. The test fails, and the activation card shows the exact call marked **Refused**,
+   next to the input and output of a good test.
+13. **A key the service rejects.** Paste a wrong key: the agent sees "Invalid API key: [redacted]"
+   (the service had echoed part of the key) and asks for a replacement in a card that says it
+   replaces the saved value.
+14. **The channel answers itself.** In #marketing, ask about a competitor's pricing without tagging
+   anyone: Researcher replies. Set a reply rule ("only bug reports and competitor mentions") and
+   watch small talk get no reply.
+15. **Learning from approvals.** Approve the same Slack post three times with "Allow once"; the fourth
+   card offers "Always allow this". Revoke it from Settings.
+16. **An agent keeps its word.** An agent says "I'll check back Friday once the numbers are in": a
+   follow-up appears on Tasks, and on Friday the agent wakes on its own to report.
+17. **Back from a weekend.** Open the app after time away: one "While you were away" brief from the
+   Chief, with what got done, what's waiting on you and what failed.
