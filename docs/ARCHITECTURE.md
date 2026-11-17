@@ -40,6 +40,10 @@ we made the choices we did. The product spec it rebuilds is `inngest-rebuild-fea
 - **Long conversations stay usable.** Near a model's real context window (per model, not a fixed
   number) older turns are summarised. New topic starts a fresh thread with a short carry-over:
   what was discussed, what's still open, the last two exchanges.
+- **Sessions follow your day.** Home and DMs start a fresh session after a long break or on a new
+  day, carrying over a short summary.
+- **Nothing is dropped.** A message that arrives in a thread's last moment is redelivered to a new
+  run instead of sitting in a queue.
 - **Stop really stops.** Stop cancels the Inngest runs themselves (the run and everything it
   started), and a stopped run can never flip back to running.
 
@@ -68,6 +72,8 @@ one answer. Agents have five ways to work together, each for a different job:
 - **Proactive briefing.** When you set direction, the Chief checks what's planned and briefs the
   affected agents in the same turn ("Messaged Analyst, Scout, Strategist"). Any agent tells its
   teammates when you change a plan that affects them.
+- **Sub-agents can ask.** A sub-agent that needs a decision asks the agent that started it and
+  waits (`step.waitForEvent`), instead of guessing or stopping.
 - **When a hand-off doesn't finish,** the caller is told why (you pressed Stop, or the error), what
   the child got done, and what to do: after a stop it asks you; after a failure it tries once
   differently or explains.
@@ -163,12 +169,35 @@ connect. Moving credentials to the host closes that for good.
 direct network and no credentials means a bad connector can waste time, but it can't leak a key or
 reach a host you didn't approve.
 
+## MCP servers and skills
+
+- **MCP servers** are added from chat or Settings and apply at the next run, no restart. Each run
+  builds `tool.mcp()` from the servers that agent may use, and every MCP tool goes through the same
+  effect wrapper as our own tools.
+- **The server's own hints set the effect.** `readOnlyHint` is a read, `destructiveHint` is
+  destructive, and anything not marked read-only is a write, so it asks. An approval covers the
+  exact tool, host and input it showed you.
+- **MCP output is untrusted:** it taints the run, like web text.
+- **No keys in the config.** A bearer or header value is one of your write-only secrets, read inside
+  the call. OAuth servers use the SDK's sign-in per person, with tokens encrypted at rest. A URL that
+  looks like it carries a key is refused with an offer to store it as a secret instead.
+- **Test before save.** Adding or editing a server lists its tools first and won't save on failure.
+- **Skills** are saved know-how in the `SKILL.md` format (four marketing skills ship built in).
+  Agents open published skills with the SDK's `open_skill` when a task matches.
+- **Save as skill.** After a long, clean run you started (no taint, several steps, success), the
+  host offers once to save it as a skill. It lands as a draft; only you can publish it.
+
+**Why:** MCP gets us thousands of existing tools without writing connectors, but those servers are
+someone else's code. Treating their output as untrusted and their unmarked tools as writes keeps
+them inside the same safety model as everything else.
+
 ## Routines and events
 
 - A routine is a prompt plus a trigger, owned by one agent, run in its own private conversation,
   and posted to a channel. Each run gets the previous report, so "what changed since last time"
   just works.
 - **Triggers:** a schedule in your local time, once at a date and time, a webhook, or **On events**.
+- **Webhooks** are signed (HMAC) or protected by a secret, rate-limited, and ignore replays.
 - **On events** polls a connector's watch (e.g. new Hacker News stories matching a query). The
   first poll only records what's there. Nothing new means no model call, so quiet watches cost
   nothing. New items wake the agent once, as one batch, and the run is treated as tainted.
@@ -183,6 +212,8 @@ reach a host you didn't approve.
   duplicates. Notes about you are shared by all your agents.
 - **Living docs.** The Positioning brief and Audience insights are documents the team maintains.
   Agents update one section at a time, citing sources; every save is a version you can revert.
+- **Memory before compaction.** Just before older turns are summarised, the agent gets one silent
+  turn to save anything worth keeping, so nothing important is lost to the summary.
 - **Context you can see.** The header shows how much of the model's context the current topic
   uses. Prompt caching keeps the system prompt identical between runs, so follow-ups are mostly
   read from cache (we measured 99% and about 13× cheaper).
@@ -207,6 +238,14 @@ Clerk sign-in with organisations as workspaces. Every record carries its workspa
 goes through a tenant-scoped layer, so nothing reads across workspaces. Without Clerk keys it runs
 as a single-user local app.
 
+- **You own your agents.** Share one with teammates **for use only**: they get their own chat with
+  it and it acts for them, with their keys and their spend. Only you can change it. `@scout` always
+  means your own Scout first.
+- **Channels hold people and agents.** The creator sets the channel up; members invite people and
+  agents they can use. Members can leave; the creator archives the channel instead. When someone
+  leaves the organisation, their agents and channels are archived, not deleted.
+- **Approvals belong to whoever started the run.** A teammate can't approve your agent's write.
+
 ## Demo moments worth filming
 
 1. **Agents build a connector live.** Ask an agent to connect to a service with no connector. Watch
@@ -223,5 +262,7 @@ as a single-user local app.
 6. **Durability.** Kill the server mid-run, restart it, and watch the run pick up where it stopped.
 7. **Stop and recover.** Stop a long hand-off; the caller explains what got done and offers a
    narrower retry.
-8. **"What did you just do?"** The agent inspects its own run and answers with the real steps and
+8. **Plug in an MCP server.** Add a server from chat: it lists its tools and their effects, a
+   read-only tool runs straight away, and an unmarked one asks first.
+9. **"What did you just do?"** The agent inspects its own run and answers with the real steps and
    timings.

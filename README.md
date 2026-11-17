@@ -3,6 +3,7 @@
 A workspace where you and a team of AI agents work together, built on **Inngest Agents** and
 **Inngest Sandboxes**. Agents chat with you, hand work to each other, run routines on a schedule or
 when something happens, build their own connectors in Lua, and keep durable memory and living docs.
+Plug in MCP servers and skills, and share agents with teammates.
 It ships set up as a marketing team that watches Hacker News, X and the web and builds your
 positioning and audience insight over time.
 
@@ -67,4 +68,9 @@ pnpm typecheck
 pnpm test
 ```
 
-Tests are short and critical-path only; the whole suite runs in a few seconds.
+Tests are short and critical-path only; the whole suite runs in a few seconds. One end-to-end
+check runs the real stack with a mock model (about 40 seconds, no key or network needed):
+
+```bash
+pnpm smoke
+```
