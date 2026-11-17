@@ -33,7 +33,11 @@ export const agentsApi = new Hono()
   })
   .post("/agents", async (c) => {
     const b = await body(c, CreateAgentBody);
-    return c.json(await createAgent({ name: b.name, description: b.description, starter: b.starter, model: b.model, config: b.config }));
+    const agent = await createAgent({ name: b.name, description: b.description, starter: b.starter, model: b.model, config: b.config });
+    // Name-only creation (§2.1): the agent writes its starting role from its name and description
+    // right away, then refines it from what the user says. Background, so creating stays instant.
+    if (!b.starter && !b.config?.persona && !b.config?.role) void writeInitialRole(agent.id, b.name, b.description ?? null);
+    return c.json(agent);
   })
   .patch("/agents/:id", async (c) => {
     const b = await body(c, UpdateAgentBody);
@@ -168,4 +172,17 @@ const deleteImpact = async (id: string) => {
   if (waiting.length) blockers.push(`${waiting.length} write${waiting.length === 1 ? " is" : "s are"} waiting in the outbox.`);
   const routines = await d.select().from(schema.routines).where(and(eq(schema.routines.agentId, id), eq(schema.routines.deleted, false)));
   return { blockers, routines: routines.map((r) => ({ id: r.id, name: r.name })) };
+};
+
+/** A starting role from the name alone, so a new agent knows what it's for before the first message. */
+const writeInitialRole = async (agentId: string, name: string, description: string | null) => {
+  const role = await oneShot({
+    system: "Write a one or two sentence starting role for a new AI agent from its name and description. Plain, specific, second person ('You …'). It will be refined as the user talks to it.",
+    prompt: `Name: ${name}\nDescription: ${description ?? "(none)"}`,
+    output: z.object({ role: z.string().max(400) }),
+  }).catch(() => null);
+  if (!role?.role) return;
+  const current = await getAgent(agentId);
+  // Only if nothing has set a role in the meantime.
+  if (current && !current.config.role) await updateAgentConfig(agentId, { role: role.role, roleLocked: false });
 };

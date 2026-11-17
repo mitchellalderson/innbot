@@ -4,10 +4,11 @@ import type { RunCtx } from "../context";
 import { builtinSpecs } from "./builtins";
 import { connectorCall, connectorDraft, connectorTest } from "./connectors";
 import { delegate, readReport, spawnSubagents } from "./team";
+import { MANAGE_TOOL_NAMES, manageToolsFor } from "./manage";
 import { makeTool, type ToolSpec } from "./wrap";
 
 /** Children can never manage routines, set waits, build or activate tools, or hand work on. */
-const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draft", "connector_test", "delegate", "spawn_subagents", "read_report", "propose_channel"]);
+const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draft", "connector_test", "delegate", "spawn_subagents", "read_report", "propose_channel", ...MANAGE_TOOL_NAMES]);
 
 export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
   const scope = ctx.config.toolScope;
@@ -19,6 +20,7 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
     delegate: delegate as unknown as ToolSpec<never>,
     spawn_subagents: spawnSubagents as unknown as ToolSpec<never>,
     read_report: readReport as unknown as ToolSpec<never>,
+    ...Object.fromEntries(manageToolsFor(ctx).map((t) => [t.name, t])),
     connector_draft: connectorDraft as unknown as ToolSpec<never>,
     connector_test: connectorTest as unknown as ToolSpec<never>,
     ...(scope.packages.length
@@ -31,7 +33,9 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
       enabled.has(n) ||
       (n === "connector_call" && scope.packages.length > 0) ||
       // Whoever can hand work out can read the rest of a cut report.
-      (n === "read_report" && (enabled.has("delegate") || enabled.has("spawn_subagents"))),
+      (n === "read_report" && (enabled.has("delegate") || enabled.has("spawn_subagents"))) ||
+      // Workspace management: the Chief of Staff, and every agent for its own routines.
+      MANAGE_TOOL_NAMES.includes(n),
   );
   const parent = ctx.data.parent;
   if (parent) {
