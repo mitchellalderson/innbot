@@ -71,7 +71,16 @@ answering, streaming runs with work cards, send-while-working, sub-agents and ha
 taint, Lua connectors in sandboxes (create, test, activate), routines (repeating and once) posting to channels,
 memory, secrets (write-only), Tasks page, activity ledger (hash chain), and the marketing seed.
 Stubbed (UI and API present, minimal logic): webhooks, event-watch triggers, bundles, MCP servers,
-Telegram gateway, paired devices, code mode, skills auto-offer, security audit.
+paired devices, code mode, skills auto-offer, security audit.
+
+## Out of scope for this project
+- **Telegram and all chat gateways** (spec §5.6, §2.6 "chat gateways", §4.1 "sent to a chat target"):
+  not built, not stubbed. Routines post to channels only; "Also send to" stays hidden.
+
+## Decided, not yet built
+- **Accounts and orgs with Clerk** (research: `docs/research/accounts-and-orgs.md`): users own agents
+  and can share them; channels hold both people and agents.
+- **File uploads** (research: `docs/research/file-uploads.md`) are stored per user in S3.
 
 ## Work split (sessions)
 1. **This session**: design system (in progress), monorepo scaffold, `packages/shared` API/SSE contract, git init. Then integration, end-to-end testing and merge.
