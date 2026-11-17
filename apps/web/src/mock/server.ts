@@ -160,7 +160,7 @@ export class MockServer {
         spendToday: { usd: this.db.spendUsd, capUsd: this.db.settings.dailySpendCapUsd },
         modelReady: this.db.modelReady,
         connectorDriver: "wasm",
-        features: ["connectors", "routines", "webhooks", "memory", "ledger"],
+        features: ["connectors", "routines", "webhooks", "memory", "docs", "ledger"],
       };
     },
     listStarters: () => this.db.starters,
@@ -519,6 +519,17 @@ export class MockServer {
     updateMemory: (p, b) => { const m = this.db.memory.find((x) => x.id === p.id)!; m.text = b.text; m.unverified = false; m.updatedAt = nowIso(); this.ledger("memory_write", `Edited memory: ${b.text.slice(0, 40)}`, "user"); return m; },
     deleteMemory: (p) => { this.db.memory = this.db.memory.filter((m) => m.id !== p.id); this.ledger("memory_write", "Deleted a memory", "user"); return { ok: true }; },
 
+    listDocs: () => this.db.docs,
+    getDoc: (p) => this.doc(p.id!),
+    docHistory: (p) => this.db.docVersions.filter((v) => v.docId === this.doc(p.id!).id).sort((a, b) => b.version - a.version),
+    updateDoc: (p, b) => this.saveDoc(this.doc(p.id!), b.body.trimEnd() + "\n", b.note?.trim() || "Edited by you", false),
+    revertDoc: (p, b) => {
+      const d = this.doc(p.id!);
+      const v = this.db.docVersions.find((x) => x.id === b.versionId && x.docId === d.id);
+      if (!v) throw new ApiError(400, "bad_request", "That version is not part of this doc.");
+      return this.saveDoc(d, v.body, `Reverted to version ${v.version}`, v.unverified);
+    },
+
     tasks: () => this.tasks(),
     usage: () => ({
       today: { usd: this.db.spendUsd, inputTokens: 1_240_000, outputTokens: 38_000, cacheHitRate: 0.71 },
@@ -592,6 +603,22 @@ export class MockServer {
       initiative: b.initiative ?? "digest", quietHours: b.quietHours ?? null, urgent: b.urgent ?? false, gate: b.gate ?? null,
       caps: b.caps ?? { runsPerDay: null, usdPerDay: null, tokensPerRun: null }, autonomy: b.autonomy ?? null, nextRunAt: next, scheduleText: text,
     };
+  }
+
+  doc(ref: string) {
+    const d = this.db.docs.find((x) => x.id === ref || x.slug === ref);
+    if (!d) throw new ApiError(404, "not_found", "Doc not found.");
+    return d;
+  }
+
+  saveDoc(d: DB["docs"][number], body: string, note: string, unverified: boolean) {
+    if (body === d.body) return d;
+    const version = d.version + 1;
+    this.db.docVersions.push({ id: mkId("dv"), docId: d.id, version, body, author: "user", authorAgentId: null, note, section: null, unverified, runId: null, createdAt: nowIso() });
+    Object.assign(d, { body, version, updatedAt: nowIso(), updatedBy: "user", tainted: unverified });
+    this.ledger("doc", `You updated ${d.title}`, "user");
+    this.emit({ type: "doc.updated", doc: { ...d } });
+    return { ...d };
   }
 
   ledger(kind: DB["ledger"][number]["kind"], summary: string, actor: string) {

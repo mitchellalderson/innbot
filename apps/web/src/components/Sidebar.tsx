@@ -5,6 +5,7 @@ import {
   Boxes,
   Brain,
   ChevronRight,
+  FileText,
   Hash,
   House,
   ListChecks,
@@ -177,6 +178,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <LibRow route={{ page: "tasks" }} icon={<ListChecks size={16} strokeWidth={1.5} />} label="Tasks" onNavigate={onNavigate} />
         <LibRow route={{ page: "routines" }} icon={<Repeat size={16} strokeWidth={1.5} />} label="Routines" onNavigate={onNavigate} />
         <LibRow route={{ page: "connectors", id: null }} icon={<Plug size={16} strokeWidth={1.5} />} label="Connections" onNavigate={onNavigate} />
+        {features.has("docs") && <LibRow route={{ page: "docs", id: null }} icon={<FileText size={16} strokeWidth={1.5} />} label="Docs" onNavigate={onNavigate} />}
         {features.has("memory") && <LibRow route={{ page: "memory" }} icon={<Brain size={16} strokeWidth={1.5} />} label="Memory" onNavigate={onNavigate} />}
         {features.has("mcp") && <LibRow route={{ page: "connectors", id: null }} icon={<Server size={16} strokeWidth={1.5} />} label="MCP servers" onNavigate={onNavigate} />}
         {features.has("bundles") && <LibRow route={{ page: "connectors", id: null }} icon={<Boxes size={16} strokeWidth={1.5} />} label="Bundles" onNavigate={onNavigate} />}

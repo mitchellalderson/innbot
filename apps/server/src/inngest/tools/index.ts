@@ -32,7 +32,7 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
     if (parent.toolAllowlist) names = names.filter((n) => parent.toolAllowlist!.includes(n) || ["memory_search", "search_history"].includes(n));
     if (!parent.mayPost) names = names.filter((n) => n !== "post_to_channel");
     // Read-only children keep connector_call, limited to read tools (enforced in the tool).
-    if (parent.readOnly) names = names.filter((n) => n !== "create_routine");
+    if (parent.readOnly) names = names.filter((n) => n !== "create_routine" && n !== "doc_update");
   }
   return names.map((n) => all[n]!);
 };

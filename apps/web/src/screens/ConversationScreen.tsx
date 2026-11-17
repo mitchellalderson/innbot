@@ -15,7 +15,7 @@ import { StreamScroller } from "../components/stream/Stream";
 import { AgentMessage, QuietNote, SessionDivider, StreamingMessage, UserMessage } from "../components/stream/Message";
 import { WorkCard } from "../components/stream/WorkCard";
 import { ApprovalCard, BulkApprovals, RepeatedApprovals, SecretRequestCard, answerApproval } from "../components/stream/ApprovalCard";
-import { ConnectorCard, DelegationPointer, FanoutCard, PointerCard, SuggestionCard } from "../components/stream/Cards";
+import { ConnectorCard, DelegationPointer, DocCard, FanoutCard, PointerCard, SuggestionCard } from "../components/stream/Cards";
 import { Avatar, Button, Dot, Spinner } from "../components/ui";
 
 type Item =
@@ -153,6 +153,8 @@ function PostView({ post, t, topic, channel }: { post: Post; t: Timeline; topic:
         return <ConnectorCard key={i} packageId={at.packageId} />;
       case "pointer":
         return <PointerCard key={i} channelId={at.channelId} label={at.label} />;
+      case "doc_card":
+        return <DocCard key={i} slug={at.slug} text={post.kind === "system" ? post.text : `${at.title}${at.section ? ` · ${at.section}` : ""}`} unverified={post.tainted} />;
     }
   });
 
@@ -171,6 +173,8 @@ function PostView({ post, t, topic, channel }: { post: Post; t: Timeline; topic:
       return <SessionDivider post={post} />;
     case "system":
     case "moved_marker":
+      // A doc update is its own quiet line: the card carries the note's text.
+      if (post.attachments.length === 1 && post.attachments[0]!.type === "doc_card") return <>{attachments}</>;
       return attachments.length ? (
         <div className="flex flex-col gap-2">
           {post.text && <QuietNote>{post.text}</QuietNote>}

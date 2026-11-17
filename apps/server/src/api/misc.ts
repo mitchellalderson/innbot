@@ -34,7 +34,7 @@ export const bootstrapApi = new Hono().get("/bootstrap", async (c) => {
     modelReady: await modelReady(),
     connectorDriver: driverKind(),
     // Hidden if absent (§6.10): stubbed features (mcp, bundles, gateways, devices, code mode, audit) are left out.
-    features: ["routines", "connectors", "memory", "ledger", "webhooks", "waits", "outbox"],
+    features: ["routines", "connectors", "memory", "docs", "ledger", "webhooks", "waits", "outbox"],
   });
 });
 

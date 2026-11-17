@@ -11,6 +11,7 @@ import { isValidCron } from "../../lib/schedule";
 import { env } from "../../env";
 import { createPost, getChannelRow, joinChannel, memberIds, publishChannel } from "../../services/channels";
 import { deliverPost } from "../../services/dispatch";
+import { applySectionEdit, getDocRow, listDocRows, saveDoc, splitSections } from "../../services/docs";
 import { toMemory, toSecretRequest } from "../../services/map";
 import { getRunRow, updateRun } from "../../services/runs";
 import { createRoutineRow } from "../../services/routines";
@@ -182,6 +183,78 @@ export const memorySearch: ToolSpec<{ query: string }> = {
     // Recalling an unverified memory taints the reader.
     if (rows.some((r) => r.unverified)) await taint(c);
     return rows.map((r) => ({ ...toMemory(r), text: truncate(r.text, 800) }));
+  },
+};
+
+// ---------- living docs ----------
+
+export const docRead: ToolSpec<{ slug: string }> = {
+  name: "doc_read",
+  description: "Read a living doc of the workspace (e.g. positioning-brief, audience-insights). Returns its markdown, split into `## ` sections.",
+  input: z.object({ slug: z.string().min(1) }),
+  effect: "read",
+  summary: (i) => `Read doc ${i.slug}`,
+  run: async (input, c) => {
+    const row = await getDocRow(input.slug);
+    if (!row) {
+      const all = await listDocRows();
+      return toolError(`No doc "${input.slug}". Docs: ${all.map((d) => d.slug).join(", ") || "none"}.`);
+    }
+    // Reading an unverified doc taints the reader, like recalling an unverified memory.
+    if (row.tainted) await taint(c);
+    return {
+      slug: row.slug,
+      title: row.title,
+      version: row.version,
+      updatedBy: row.updatedBy,
+      updatedAt: row.updatedAt.toISOString(),
+      unverified: row.tainted,
+      sections: splitSections(row.body).sections.map((s) => s.heading),
+      body: row.body,
+    };
+  },
+};
+
+export const docUpdate: ToolSpec<{ slug: string; section?: string; content: string; note: string; whole?: boolean }> = {
+  name: "doc_update",
+  description:
+    "Update one `## ` section of a living doc: replaces that section's content, or appends it as a new section if it doesn't exist. Give the section's markdown (no `## ` heading inside it; use `###` for sub-headings) with sources as links, and a one-line change note. Only set whole=true when the user asked to rewrite the whole doc. Never asks.",
+  input: z.object({
+    slug: z.string().min(1),
+    section: z.string().min(1).max(80).optional(),
+    content: z.string().min(1).max(8000),
+    note: z.string().min(1).max(200),
+    whole: z.boolean().optional(),
+  }),
+  effect: "write", // deliberate exception, like memory saves: never asks; tainted updates are unverified
+  summary: (i) => `Update doc ${i.slug}${i.section ? ` · ${i.section}` : ""}: ${truncate(i.note, 60)}`,
+  run: async (input, c) => {
+    const row = await getDocRow(input.slug);
+    if (!row) return toolError(`No doc "${input.slug}". Use doc_read with a known slug first.`);
+    const edit = applySectionEdit(row.body, input);
+    if (!edit.ok) return toolError(edit.error);
+    if (edit.body === row.body) return { ok: true, unchanged: true };
+    const run = await getRunRow(c.runId);
+    const unverified = !!run?.tainted;
+    const { doc, version } = await saveDoc({
+      docId: row.id,
+      body: edit.body,
+      author: c.run.agent.slug,
+      authorAgentId: c.run.agent.id,
+      note: input.note,
+      section: edit.section,
+      unverified,
+      runId: c.runId,
+    });
+    await createPost({
+      channelId: c.run.channel.id,
+      kind: "system",
+      text: `${c.run.agent.name} updated ${doc.title}${edit.section ? ` · ${edit.section}` : ""}`,
+      runId: c.runId,
+      tainted: unverified,
+      attachments: [{ type: "doc_card", docId: doc.id, slug: doc.slug, title: doc.title, section: edit.section, versionId: version.id }],
+    });
+    return { ok: true, mode: edit.mode, section: edit.section, version: version.version, unverified };
   },
 };
 
@@ -492,6 +565,8 @@ export const builtinSpecs = {
   search_history: searchHistory,
   memory_save: memorySave,
   memory_search: memorySearch,
+  doc_read: docRead,
+  doc_update: docUpdate,
   request_secret: requestSecret,
   web_read: webRead,
   web_read_text: webReadText,

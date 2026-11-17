@@ -19,6 +19,7 @@ const KINDS: { value: LedgerEntry["kind"] | "all"; label: string }[] = [
   { value: "secret", label: "Secrets" },
   { value: "routine", label: "Routines" },
   { value: "agent", label: "Agents" },
+  { value: "doc", label: "Docs" },
 ];
 
 function brokenSeq(entries: LedgerEntry[]): number | null {
@@ -34,6 +35,7 @@ function open(e: LedgerEntry): (() => void) | null {
   const { type, id } = e.ref;
   if (type === "routine") return () => useUI.setState({ routineEditor: { routineId: id } });
   if (type === "connector") return () => go({ page: "connectors", id });
+  if (type === "doc") return () => go({ page: "docs", id });
   return null;
 }
 

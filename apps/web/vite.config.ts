@@ -7,7 +7,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      "/api": { target: "http://localhost:3001", changeOrigin: true },
+      "/api": { target: process.env.API_TARGET ?? "http://localhost:3001", changeOrigin: true },
     },
   },
 });

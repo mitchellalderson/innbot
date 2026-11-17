@@ -26,7 +26,7 @@ export const BUILTIN_TOOLS = [
 ] as const;
 
 /** Every agent keeps these regardless of its tool scope (§2.1). */
-export const ALWAYS_TOOLS = ["post_to_channel", "search_history", "memory_save", "memory_search", "request_secret"];
+export const ALWAYS_TOOLS = ["post_to_channel", "search_history", "memory_save", "memory_search", "doc_read", "doc_update", "request_secret"];
 
 const COLORS = ["#7147f1", "#1365d6", "#ba4210", "#0f7b6c", "#b4235a", "#8a5a00", "#3f6212", "#57534e"];
 export const avatarFor = (seed: string) => {

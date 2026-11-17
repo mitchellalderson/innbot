@@ -140,6 +140,16 @@ export const buildSystem = async (ctx: RunCtx): Promise<string> => {
   if (ctx.isRoutine) parts.push(ROUTINE_RULES);
   if (ctx.isChild) parts.push(CHILD_RULES(ctx.conv.label ?? "task", !!data.parent?.mayPost));
 
+  const docs = await db().select({ slug: schema.docs.slug, title: schema.docs.title, ownerAgentId: schema.docs.ownerAgentId }).from(schema.docs);
+  if (docs.length) {
+    const owners = new Map((await db().select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents)).map((a) => [a.id, a.slug]));
+    parts.push(
+      `## Living docs\nShared workspace docs. Read with doc_read; update one \`## \` section at a time with doc_update, citing sources. Owners keep them current; others update only when asked.\n${docs
+        .map((d) => `- ${d.slug}: ${d.title}${d.ownerAgentId && owners.get(d.ownerAgentId) ? ` (owner @${owners.get(d.ownerAgentId)}${d.ownerAgentId === agent.id ? ", that's you" : ""})` : ""}`)
+        .join("\n")}`,
+    );
+  }
+
   const profile = await db()
     .select()
     .from(schema.memories)

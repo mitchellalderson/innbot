@@ -11,6 +11,8 @@ import {
   Autonomy,
   Channel,
   ConnectorPackage,
+  Doc,
+  DocVersion,
   ConnectorTestResult,
   Initiative,
   LedgerEntry,
@@ -160,6 +162,10 @@ export const ConnectorValidation = z.object({
 });
 export const ConnectorTestBody = z.object({ tool: z.string(), input: z.unknown(), account: z.string().optional() });
 
+// ---- Living docs ----
+export const UpdateDocBody = z.object({ body: z.string(), note: z.string().max(200).optional() });
+export const RevertDocBody = z.object({ versionId: z.string() });
+
 // ---- Misc ----
 export const UsageResponse = z.object({
   today: z.object({ usd: z.number(), inputTokens: z.number(), outputTokens: z.number(), cacheHitRate: z.number() }),
@@ -233,6 +239,13 @@ export const routes = {
   listMemory: { method: "GET", path: "/memory", res: z.array(Memory) },
   updateMemory: { method: "PATCH", path: "/memory/:id", body: z.object({ text: z.string() }), res: Memory },
   deleteMemory: { method: "DELETE", path: "/memory/:id", res: z.object({ ok: z.boolean() }) },
+
+  // `:id` is a doc id or slug.
+  listDocs: { method: "GET", path: "/docs", res: z.array(Doc) },
+  getDoc: { method: "GET", path: "/docs/:id", res: Doc },
+  docHistory: { method: "GET", path: "/docs/:id/history", res: z.array(DocVersion) },
+  updateDoc: { method: "PUT", path: "/docs/:id", body: UpdateDocBody, res: Doc },
+  revertDoc: { method: "POST", path: "/docs/:id/revert", body: RevertDocBody, res: Doc },
 
   tasks: { method: "GET", path: "/tasks", res: z.array(TaskItem) },
   usage: { method: "GET", path: "/usage", res: UsageResponse },
