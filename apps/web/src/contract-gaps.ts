@@ -48,7 +48,6 @@ export const gapRoutes = {
  * Other gaps (no new route, handled in the client):
  * - Wait has no channelId; the client finds the channel through conversationId.
  * - No workcard.updated event; a card ends when its run reaches a terminal status.
- * - run.delta / run.reasoning are treated as incremental chunks (appended), not full text.
  * - Session divider posts: first line of `text` is the reason, the rest is the carried summary.
  * - Approval batching for read-only requests is derived client-side (same runId, effect "read").
  * - No theme setting in Settings; theme is a per-device preference in localStorage.

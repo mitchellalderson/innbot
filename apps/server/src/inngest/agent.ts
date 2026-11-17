@@ -19,6 +19,7 @@ import { updateAgentConfig } from "../services/agents";
 import { agents, messageSent } from "./client";
 import { buildSystem, loadRunCtx, msgData, type RunCtx } from "./context";
 import { modelForConfig, oneShot } from "./models";
+import { throttledSink, type SinkFactory } from "./chatStream";
 import { buildTools } from "./tools";
 import { bindWorker } from "./tools/team";
 import { z } from "zod";
@@ -143,6 +144,22 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
   return { runId, catchUp: lines.join("\n\n") };
 };
 
+/**
+ * Where a reply streams to while it is written (§8.2): the conversation's active run, in its channel.
+ * Resolved at each model call, inside its step, since a batch can claim a fresh run row. Children and
+ * routines post nothing to a channel, so they don't stream.
+ */
+const streamTo = (ctx: RunCtx): SinkFactory | undefined => {
+  if (ctx.conv.kind !== "channel") return undefined;
+  return async () => {
+    const [conv] = await db().select({ runId: schema.conversations.activeRunId }).from(schema.conversations).where(eq(schema.conversations.id, ctx.conv.id));
+    const runId = conv?.runId;
+    if (!runId) return null;
+    const channelId = ctx.channel.id;
+    return throttledSink((kind, text) => bus.publish({ type: kind === "text" ? "run.delta" : "run.reasoning", runId, channelId, text }));
+  };
+};
+
 /** Records a turn: usage, spend, models used, and the phase (§8.2). */
 const recordTurn = async (ctx: RunCtx, runId: string, turn: AgentTurn) => {
   const run = await getRunRow(runId);
@@ -252,7 +269,7 @@ export const worker = agents.agent(
     discovery: false,
     model: async ({ event }) => {
       const ctx = await loadRunCtx(event);
-      return modelForConfig(ctx.data.parent ? ctx.config.subAgentModel ?? ctx.config.model : ctx.config.model, ctx.config.fallbacks);
+      return modelForConfig(ctx.data.parent ? ctx.config.subAgentModel ?? ctx.config.model : ctx.config.model, ctx.config.fallbacks, streamTo(ctx));
     },
     system: async ({ event }) => buildSystem(await loadRunCtx(event)),
     tools: async ({ event }) => buildTools(await loadRunCtx(event)),

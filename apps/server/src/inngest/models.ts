@@ -1,5 +1,6 @@
 // Model adapters (spec §5.3): anthropic() from the SDK, an OpenAI-compatible agentModel() adapter,
 // and a fallback chain. Model strings are "provider:model", e.g. "anthropic:claude-sonnet-5-5".
+import Anthropic from "@anthropic-ai/sdk";
 import { NonRetriableError } from "inngest";
 import {
   agentModel,
@@ -13,6 +14,7 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { env } from "../env";
 import { readSecret } from "../services/secrets";
+import { parseArgs, readChatStream, toUsage, type OaUsage, type SinkFactory, type StreamSink } from "./chatStream";
 
 export const CHEAP_ANTHROPIC = "claude-haiku-5-5";
 
@@ -92,7 +94,7 @@ const toOaMessages = (request: AgentModelRequest): OaMessage[] =>
     return m.results.map((r) => ({ role: "tool", tool_call_id: r.toolCallId, content: r.content }));
   });
 
-export const openaiCompatible = (opts: {
+export interface OpenAiCompatibleOptions {
   model: string;
   apiKey: string;
   baseUrl: string;
@@ -100,25 +102,68 @@ export const openaiCompatible = (opts: {
   headers?: Record<string, string>;
   /** Extra request fields, e.g. OpenRouter's `usage: { include: true }` for cost. */
   extra?: Record<string, unknown>;
-}): AgentModel => {
+  /** Stream the reply (SSE) and report the text so far to the sink this returns, per call. */
+  stream?: SinkFactory;
+  /**
+   * Explicit prompt-cache breakpoints for Anthropic models behind this endpoint (OpenRouter's
+   * `anthropic/*`). Other providers cache on their own, so nothing is added for them.
+   */
+  anthropicCache?: boolean;
+}
+
+const EPHEMERAL = { type: "ephemeral" } as const;
+
+/** Text content as one part carrying a cache breakpoint. Non-text content is left alone. */
+const cachePart = (content: unknown): unknown => {
+  if (typeof content === "string") return content ? [{ type: "text", text: content, cache_control: EPHEMERAL }] : content;
+  if (Array.isArray(content) && content.length) {
+    const parts = content.map((p) => (p && typeof p === "object" ? { ...(p as object) } : p)) as Record<string, unknown>[];
+    const last = parts[parts.length - 1];
+    if (last && typeof last === "object" && last.type === "text") last.cache_control = EPHEMERAL;
+    return parts;
+  }
+  return content;
+};
+
+/**
+ * Two of Anthropic's four breakpoints: the system prompt (which, with the tools before it, is the
+ * stable prefix) and the last message, so the history read so far is cached for the next turn.
+ */
+const withCacheBreakpoints = (messages: OaMessage[]): OaMessage[] => {
+  const out = messages.map((m) => ({ ...m }));
+  const sys = out.find((m) => m.role === "system");
+  if (sys) sys.content = cachePart(sys.content);
+  const last = out[out.length - 1];
+  if (last && last !== sys && last.content) last.content = cachePart(last.content);
+  return out;
+};
+
+/** The chat.completions request body for one model call. */
+export const chatRequestBody = (opts: OpenAiCompatibleOptions, request: AgentModelRequest): Record<string, unknown> => {
+  const system = request.system ?? "";
+  const plain: OaMessage[] = [...(system ? [{ role: "system", content: system }] : []), ...toOaMessages(request)];
+  const messages = opts.anthropicCache && opts.model.startsWith("anthropic/") ? withCacheBreakpoints(plain) : plain;
+  const tc = request.toolChoice;
+  return {
+    ...(opts.extra ?? {}),
+    model: opts.model,
+    messages,
+    ...(opts.stream ? { stream: true } : {}),
+    ...(request.tools.length
+      ? {
+          tools: request.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } })),
+          tool_choice: !tc || tc === "auto" ? "auto" : tc === "none" ? "none" : tc === "required" ? "required" : { type: "function", function: { name: tc.tool } },
+        }
+      : {}),
+  };
+};
+
+export const openaiCompatible = (opts: OpenAiCompatibleOptions): AgentModel => {
   const m = agentModel(async (request: AgentModelRequest): Promise<AgentModelResponse> => {
-    const system = request.system ?? "";
-    const messages = [...(system ? [{ role: "system", content: system }] : []), ...toOaMessages(request)];
-    const tc = request.toolChoice;
     const res = await fetch(`${opts.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", ...(opts.headers ?? {}), ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) },
-      body: JSON.stringify({
-        ...(opts.extra ?? {}),
-        model: opts.model,
-        messages,
-        ...(request.tools.length
-          ? {
-              tools: request.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } })),
-              tool_choice: !tc || tc === "auto" ? "auto" : tc === "none" ? "none" : tc === "required" ? "required" : { type: "function", function: { name: tc.tool } },
-            }
-          : {}),
-      }),
+      body: JSON.stringify(chatRequestBody(opts, request)),
     });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
@@ -126,34 +171,20 @@ export const openaiCompatible = (opts: {
       if (res.status >= 400 && res.status < 500 && ![401, 403, 408, 409, 429].includes(res.status)) throw new NonRetriableError(err.message, { cause: err });
       throw err;
     }
+    if (opts.stream) return readChatStream(res, opts.model, await opts.stream().catch(() => null));
     const body = (await res.json()) as {
       model?: string;
       choices: { message: { content: string | null; tool_calls?: { id: string; function: { name: string; arguments: string } }[] }; finish_reason: string }[];
-      usage?: { prompt_tokens: number; completion_tokens: number; cost?: number; prompt_tokens_details?: { cached_tokens?: number } };
+      usage?: OaUsage;
     };
     const choice = body.choices[0];
     if (!choice) throw new ModelError(`${opts.model} returned no choices`, 500);
-    const toolCalls = (choice.message.tool_calls ?? []).map((c) => {
-      let input: unknown = {};
-      try {
-        input = JSON.parse(c.function.arguments || "{}");
-      } catch {
-        input = { _raw: c.function.arguments };
-      }
-      return { id: c.id, name: c.function.name, input };
-    });
+    const toolCalls = (choice.message.tool_calls ?? []).map((c) => ({ id: c.id, name: c.function.name, input: parseArgs(c.function.arguments) }));
     return {
       message: { role: "assistant", content: { role: "assistant", ...choice.message } },
       text: choice.message.content ?? undefined,
       toolCalls,
-      usage: body.usage
-        ? {
-            input: body.usage.prompt_tokens,
-            output: body.usage.completion_tokens,
-            ...(typeof body.usage.cost === "number" ? { usd: body.usage.cost } : {}),
-            ...(body.usage.prompt_tokens_details?.cached_tokens ? { cacheRead: body.usage.prompt_tokens_details.cached_tokens } : {}),
-          }
-        : undefined,
+      usage: toUsage(body.usage),
       model: body.model ?? opts.model,
       details: { finishReason: choice.finish_reason, model: body.model ?? opts.model },
     };
@@ -170,8 +201,7 @@ export class ModelError extends Error {
 
 // ---------- Resolution and fallback ----------
 
-/** Builds one model from "provider:model". Null when its provider has no key. */
-const openRouterModel = (model: string, apiKey: string) =>
+const openRouterModel = (model: string, apiKey: string, stream?: SinkFactory) =>
   openaiCompatible({
     model,
     apiKey,
@@ -179,20 +209,60 @@ const openRouterModel = (model: string, apiKey: string) =>
     headers: OPENROUTER_HEADERS,
     extra: { usage: { include: true } },
     contextWindow: 200_000,
+    stream,
+    anthropicCache: true,
   });
 
-export const buildModel = async (spec: string): Promise<AgentModel | null> => {
+/**
+ * anthropic() with our own SDK client, so its streamed reply (`stream: true`) can be watched through
+ * the SDK's MessageStream events. The SDK still builds the request and reads the final message.
+ */
+const streamingAnthropic = (model: string, apiKey: string, baseURL: string | null, stream: SinkFactory): AgentModel => {
+  const real = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}), timeout: 300_000, maxRetries: 0 });
+  let sink: StreamSink | null = null;
+  const client = {
+    messages: {
+      create: (params: unknown, options?: unknown) => real.messages.create(params as never, options as never) as never,
+      stream: (params: unknown, options?: unknown) => {
+        const s = real.messages.stream(params as never, options as never);
+        const k = sink;
+        if (k) {
+          s.on("text", (_delta, snapshot) => k.text(snapshot));
+          s.on("thinking", (_delta, snapshot) => k.reasoning(snapshot));
+        }
+        return s as never;
+      },
+    },
+  };
+  const inner = anthropic({ model, client, stream: true });
+  const m = agentModel(async (request: AgentModelRequest) => {
+    sink = await stream().catch(() => null);
+    try {
+      return await inner(request);
+    } finally {
+      sink?.flush();
+      sink = null;
+    }
+  });
+  return Object.assign(m, { contextWindow: inner.contextWindow, placesBriefing: inner.placesBriefing });
+};
+
+/** Builds one model from "provider:model". Null when its provider has no key. `stream` turns on streaming. */
+export const buildModel = async (spec: string, stream?: SinkFactory): Promise<AgentModel | null> => {
   const { prefix, model } = splitModel(spec);
   const p = await resolveProvider(prefix);
   if (!p) {
     // No direct key: route a known model through OpenRouter when it is set up.
     const or = prefix === "openrouter" ? null : await resolveProvider("openrouter");
     const orId = toOpenRouterId(prefix, model);
-    return or && orId ? openRouterModel(orId, or.apiKey) : null;
+    return or && orId ? openRouterModel(orId, or.apiKey, stream) : null;
   }
-  if (p.kind === "openrouter") return openRouterModel(model, p.apiKey);
-  if (p.kind === "anthropic") return anthropic({ model, apiKey: p.apiKey, ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) });
-  return openaiCompatible({ model, apiKey: p.apiKey, baseUrl: p.baseUrl ?? "https://api.openai.com/v1" });
+  if (p.kind === "openrouter") return openRouterModel(model, p.apiKey, stream);
+  if (p.kind === "anthropic") {
+    if (stream) return streamingAnthropic(model, p.apiKey, p.baseUrl, stream);
+    return anthropic({ model, apiKey: p.apiKey, ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) });
+  }
+  return openaiCompatible({ model, apiKey: p.apiKey, baseUrl: p.baseUrl ?? "https://api.openai.com/v1", stream });
 };
 
 /** Overload, timeout and auth failures move to the next model; refusals and bad requests never do. */
@@ -230,16 +300,16 @@ export const fallbackChain = (chain: { spec: string; model: AgentModel }[]): Age
 };
 
 /** The primary model plus fallbacks, skipping any without a key. Throws a plain error if none. */
-export const modelForConfig = async (primary: string, fallbacks: string[]): Promise<AgentModel> => {
+export const modelForConfig = async (primary: string, fallbacks: string[], stream?: SinkFactory): Promise<AgentModel> => {
   const chain: { spec: string; model: AgentModel }[] = [];
   for (const spec of [primary, ...fallbacks]) {
-    const model = await buildModel(spec);
+    const model = await buildModel(spec, stream);
     if (model) chain.push({ spec, model });
   }
   if (chain.length === 0) {
     // Last resort: any configured provider.
     for (const spec of [`anthropic:claude-sonnet-5-5`, OPENROUTER_DEFAULT, `openai:gpt-5.1`]) {
-      const model = await buildModel(spec);
+      const model = await buildModel(spec, stream);
       if (model) chain.push({ spec, model });
     }
   }

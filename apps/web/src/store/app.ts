@@ -287,7 +287,9 @@ export function applyEvent(e: StreamEvent) {
     case "run.delta":
     case "run.reasoning": {
       const cur = get().streams[e.runId] ?? { runId: e.runId, channelId: e.channelId, text: "", reasoning: "", startedAt: Date.now() };
-      const next = e.type === "run.delta" ? { ...cur, text: cur.text + e.text } : { ...cur, reasoning: cur.reasoning + e.text };
+      // Each event carries the full text so far for the current model call, so a later turn or a
+      // fallback model replaces what was there.
+      const next = e.type === "run.delta" ? { ...cur, text: e.text } : { ...cur, reasoning: e.text };
       set({ streams: { ...get().streams, [e.runId]: next } });
       return;
     }
