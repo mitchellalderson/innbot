@@ -6,6 +6,7 @@ import { connectorCall, connectorDraft, connectorTest } from "./connectors";
 import { FILE_TOOLS, fileSpecs } from "./files";
 import { delegate, readReport, spawnSubagents } from "./team";
 import { MANAGE_TOOL_NAMES, manageToolsFor } from "./manage";
+import { inspectWork } from "./inspect";
 import { makeTool, type ToolSpec } from "./wrap";
 
 /** Children can never manage routines, set waits, build or activate tools, or hand work on. */
@@ -23,6 +24,7 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
     delegate: delegate as unknown as ToolSpec<never>,
     spawn_subagents: spawnSubagents as unknown as ToolSpec<never>,
     read_report: readReport as unknown as ToolSpec<never>,
+    inspect_work: inspectWork as unknown as ToolSpec<never>,
     ...Object.fromEntries(manageToolsFor(ctx).map((t) => [t.name, t])),
     connector_draft: connectorDraft as unknown as ToolSpec<never>,
     connector_test: connectorTest as unknown as ToolSpec<never>,
@@ -38,7 +40,9 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
       // Whoever can hand work out can read the rest of a cut report.
       (n === "read_report" && (enabled.has("delegate") || enabled.has("spawn_subagents"))) ||
       // Workspace management: the Chief of Staff, and every agent for its own routines.
-      MANAGE_TOOL_NAMES.includes(n),
+      MANAGE_TOOL_NAMES.includes(n) ||
+      // Every agent can look at its own work.
+      n === "inspect_work",
   );
   const parent = ctx.data.parent;
   if (parent) {
