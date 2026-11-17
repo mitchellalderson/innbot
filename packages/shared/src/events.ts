@@ -7,6 +7,7 @@ import {
   AgentSummary,
   Approval,
   Channel,
+  Doc,
   OutboxItem,
   Post,
   Routine,
@@ -51,6 +52,7 @@ export const StreamEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("agent.updated"), agent: AgentSummary }),
   z.object({ type: z.literal("routine.updated"), routine: Routine }),
   z.object({ type: z.literal("tasks.changed"), items: z.array(TaskItem) }),
+  z.object({ type: z.literal("doc.updated"), doc: Doc }),
   z.object({
     type: z.literal("notify"),
     kind: z.enum(["run_finished", "approval", "secret", "signin", "routine"]),

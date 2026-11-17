@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { serve as inngestServe } from "inngest/hono";
 import { agentsApi } from "./api/agents";
 import { channelsApi } from "./api/channels";
+import { docsApi } from "./api/docs";
 import { HttpError } from "./api/http";
 import { bootstrapApi, connectorsApi, memoryApi, miscApi } from "./api/misc";
 import { hooksApi, routinesApi } from "./api/routines";
@@ -33,6 +34,7 @@ export const createApp = () => {
   app.route("/api", routinesApi);
   app.route("/api", connectorsApi);
   app.route("/api", memoryApi);
+  app.route("/api", docsApi);
   app.route("/api", miscApi);
   app.route("/api", streamApi);
   app.route("/api/hooks", hooksApi);

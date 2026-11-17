@@ -85,6 +85,7 @@ const STREAM_TYPES: StreamEvent["type"][] = [
   "agent.updated",
   "routine.updated",
   "tasks.changed",
+  "doc.updated",
   "notify",
   "spend.updated",
 ];

@@ -20,6 +20,7 @@ import type {
 import type { RouteRes } from "../lib/api";
 import { api } from "../lib/api";
 import type { ConnState } from "../lib/api";
+import { docUpdated } from "./docs";
 
 export type Bootstrap = RouteRes<"bootstrap">;
 
@@ -360,6 +361,9 @@ export function applyEvent(e: StreamEvent) {
       return;
     case "tasks.changed":
       set({ tasks: e.items });
+      return;
+    case "doc.updated":
+      docUpdated(e.doc);
       return;
     case "notify":
       notify(e);

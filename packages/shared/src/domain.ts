@@ -153,6 +153,8 @@ export const PostAttachment = z.discriminatedUnion("type", [
   z.object({ type: z.literal("channel_suggestion"), suggestionId: Id }),
   z.object({ type: z.literal("connector_card"), packageId: Id, versionHash: z.string() }),
   z.object({ type: z.literal("pointer"), channelId: Id, postId: Id.optional(), label: z.string() }),
+  /** A living doc was updated by an agent; opens the doc (additive). */
+  z.object({ type: z.literal("doc_card"), docId: Id, slug: z.string(), title: z.string(), section: z.string().nullable(), versionId: Id }),
 ]);
 export type PostAttachment = z.infer<typeof PostAttachment>;
 
@@ -510,12 +512,44 @@ export const Memory = z.object({
 });
 export type Memory = z.infer<typeof Memory>;
 
+// ---------- Living docs ----------
+
+/** A workspace document the agents maintain (Positioning brief, Audience insights). */
+export const Doc = z.object({
+  id: Id,
+  slug: z.string(),
+  title: z.string(),
+  body: z.string(), // markdown, sections are `## ` headings
+  ownerAgentId: Id.nullable(),
+  version: z.number().int(),
+  updatedAt: IsoDate,
+  updatedBy: z.string(), // "user" | "seed" | agent slug
+  tainted: z.boolean(), // the latest version came from a tainted run (unverified)
+});
+export type Doc = z.infer<typeof Doc>;
+
+/** One saved version. `body` is the doc after this save; the previous body is the version before. */
+export const DocVersion = z.object({
+  id: Id,
+  docId: Id,
+  version: z.number().int(),
+  body: z.string(),
+  author: z.string(), // "user" | "seed" | agent slug
+  authorAgentId: Id.nullable(),
+  note: z.string(),
+  section: z.string().nullable(),
+  unverified: z.boolean(),
+  runId: Id.nullable(),
+  createdAt: IsoDate,
+});
+export type DocVersion = z.infer<typeof DocVersion>;
+
 // ---------- Oversight (§5.5) ----------
 
 export const LedgerEntry = z.object({
   id: Id,
   seq: z.number().int(),
-  kind: z.enum(["approval", "effect", "grant", "activation", "connection", "memory_write", "secret", "routine", "agent"]),
+  kind: z.enum(["approval", "effect", "grant", "activation", "connection", "memory_write", "secret", "routine", "agent", "doc"]),
   summary: z.string(),
   actor: z.string(), // "user" | agent slug
   ref: z.object({ type: z.string(), id: Id }).nullable(),

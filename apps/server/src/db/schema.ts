@@ -466,3 +466,40 @@ export const wakeLog = pgTable("wake_log", {
   postId: text("post_id").notNull(),
   createdAt: createdAt(),
 });
+
+// ---------- Living docs ----------
+
+/** Workspace documents the agents maintain. `body` is markdown split into `## ` sections. */
+export const docs = pgTable("docs", {
+  id: text("id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  ownerAgentId: text("owner_agent_id"),
+  version: integer("version").notNull().default(1),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  /** "user" | "seed" | agent slug. */
+  updatedBy: text("updated_by").notNull(),
+  /** The latest version came from a tainted run. */
+  tainted: boolean("tainted").notNull().default(false),
+  createdAt: createdAt(),
+});
+
+/** One row per save; `body` is the doc after that save, so the previous body is the row before. */
+export const docVersions = pgTable(
+  "doc_versions",
+  {
+    id: text("id").primaryKey(),
+    docId: text("doc_id").notNull(),
+    version: integer("version").notNull(),
+    body: text("body").notNull(),
+    author: text("author").notNull(),
+    authorAgentId: text("author_agent_id"),
+    note: text("note").notNull(),
+    section: text("section"),
+    unverified: boolean("unverified").notNull().default(false),
+    runId: text("run_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("dv_doc_version").on(t.docId, t.version)],
+);

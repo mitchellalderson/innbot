@@ -11,6 +11,7 @@ import { RoutinesPage } from "./screens/RoutinesPage";
 import { ConnectorsPage } from "./screens/ConnectorsPage";
 import { ActivityPage } from "./screens/ActivityPage";
 import { MemoryPage } from "./screens/MemoryPage";
+import { DocsPage } from "./screens/DocsPage";
 import { SettingsWindow } from "./components/SettingsWindow";
 import { AgentSheet } from "./components/AgentSheet";
 import { RoutineEditor } from "./components/RoutineEditor";
@@ -115,6 +116,7 @@ export function App() {
             {route.page === "connectors" && <ConnectorsPage id={route.id} />}
             {route.page === "activity" && <ActivityPage />}
             {route.page === "memory" && <MemoryPage />}
+            {route.page === "docs" && <DocsPage id={route.id} />}
           </div>
         </main>
         {showPanel && roomForPanel && <RightPanel channelId={(route.page === "channel" && route.id) || boot.homeChannelId} />}

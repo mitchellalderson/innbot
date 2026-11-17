@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, CornerDownRight, GitFork, Hash, Plug } from "lucide-react";
+import { ChevronRight, CornerDownRight, FileText, GitFork, Hash, Plug } from "lucide-react";
 import type { SubagentBatch } from "@innbot/shared";
 import { callGap } from "../../lib/api";
 import { api } from "../../lib/api";
@@ -170,6 +170,27 @@ export function ConnectorCard({ packageId }: { packageId: string }) {
       <Plug size={14} strokeWidth={1.75} className="text-muted" />
       <span className="text-text">A connector is ready to review</span>
       <span className="ml-auto text-link">Review</span>
+    </button>
+  );
+}
+
+/** A living doc was updated: one quiet line that opens the doc. */
+export function DocCard({ slug, text, unverified }: { slug: string; text: string; unverified: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={() => go({ page: "docs", id: slug })}
+      className="card mx-auto flex h-control w-full max-w-[480px] items-center gap-2 px-3 text-left text-sm hover:bg-surface-1"
+    >
+      <FileText size={14} strokeWidth={1.75} className="shrink-0 text-muted" />
+      <span className="min-w-0 flex-1 truncate text-text">{text}</span>
+      {unverified && (
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted">
+          <Dot status="needs_you" />
+          Unverified
+        </span>
+      )}
+      <span className="shrink-0 text-link">Open</span>
     </button>
   );
 }

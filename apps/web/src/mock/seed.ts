@@ -4,6 +4,8 @@ import type {
   Approval,
   Channel,
   ConnectorPackage,
+  Doc,
+  DocVersion,
   LedgerEntry,
   Memory,
   ModelProvider,
@@ -22,6 +24,7 @@ import type {
 } from "@innbot/shared";
 import type { ChannelSuggestion } from "../contract-gaps";
 import { cronToWords, nextRuns } from "../lib/cron";
+import { seedDocs } from "./docs";
 
 export type DB = {
   settings: Settings;
@@ -40,6 +43,8 @@ export type DB = {
   routines: Routine[];
   connectors: ConnectorPackage[];
   memory: Memory[];
+  docs: Doc[];
+  docVersions: DocVersion[];
   ledger: LedgerEntry[];
   secrets: SecretMeta[];
   providers: ModelProvider[];
@@ -389,6 +394,7 @@ export function seed(): DB {
     post({ channelId: mk, kind: "user", text: "@strategist what should we change in the brief based on this week?", mentions: [strat.id], createdAt: ago(60 * 5) }),
     post({ channelId: mk, kind: "system", text: "Sent to @strategist", createdAt: ago(60 * 5) }),
   );
+  const docSeed = seedDocs({ strategist: strat.id, analyst: analyst.id });
   const rStrat = run({ id: "run_strat_old", agentId: strat.id, conversationId: conv(mk, strat.id), startedAt: ago(300), endedAt: ago(290) });
   runs.push(rStrat);
   const bFan: SubagentBatch = {
@@ -404,6 +410,7 @@ export function seed(): DB {
     post({ channelId: mk, kind: "agent", authorAgentId: strat.id, runId: rStrat.id, text: "I asked three agents.", attachments: [{ type: "fanout", batchId: bFan.id }], createdAt: ago(299) }),
     post({ channelId: mk, kind: "system", text: "Blocked a wake: Analyst already woke Strategist 3 times this hour", createdAt: ago(296) }),
     post({ channelId: mk, kind: "agent", authorAgentId: strat.id, runId: rStrat.id, tainted: true, reasoningMs: 9_000, text: "Two changes to the brief:\n\n1. Lead with **“less infra than Temporal”**. It is how people already describe us.\n2. Add a pricing FAQ. Most negative mentions are confusion, not cost.\n\nAnalyst's signup numbers failed to load; I'll retry tomorrow.", createdAt: ago(290) }),
+    post({ channelId: mk, kind: "system", runId: rStrat.id, tainted: true, text: "Strategist updated Positioning brief · Messaging", attachments: [{ type: "doc_card", ...docSeed.briefCard }], createdAt: ago(289) }),
   );
 
   // ---------------- #competitors ----------------
@@ -491,6 +498,8 @@ export function seed(): DB {
     routines,
     connectors,
     memory,
+    docs: docSeed.docs,
+    docVersions: docSeed.versions,
     ledger,
     secrets: [
       { name: "NOTION_TOKEN", createdAt: ago(60 * 24 * 5), updatedAt: ago(60 * 24 * 5) },
