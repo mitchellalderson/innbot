@@ -149,6 +149,33 @@ export const PostKind = z.enum([
 ]);
 export type PostKind = z.infer<typeof PostKind>;
 
+// ---------- Files (docs/research/file-uploads.md) ----------
+
+export const FileKind = z.enum(["image", "pdf", "document", "sheet", "text", "other"]);
+export type FileKind = z.infer<typeof FileKind>;
+
+/** An uploaded file. Bytes live in the file store; posts, events and threads carry only this. */
+export const FileRef = z.object({
+  id: Id,
+  name: z.string(),
+  mime: z.string(), // sniffed on the server, not trusted from the client
+  size: z.number().int(),
+  kind: FileKind,
+  /** uploading → processing (text extraction) → ready, or failed with `error`. */
+  status: z.enum(["uploading", "processing", "ready", "failed"]),
+  error: z.string().nullable(),
+  pages: z.number().int().nullable(), // PDFs
+  textChars: z.number().int().nullable(), // extracted text size, when there is text
+  origin: z.enum(["user", "agent"]),
+  /** Uploaded files are untrusted (they may hold injected instructions); reading them taints a run. */
+  trusted: z.boolean(),
+  createdAt: IsoDate,
+});
+export type FileRef = z.infer<typeof FileRef>;
+
+/** Limits, stated plainly in the UI. */
+export const FILE_LIMITS = { maxFileBytes: 25 * 1024 * 1024, maxFilesPerMessage: 10, maxMessageBytes: 50 * 1024 * 1024 } as const;
+
 export const PostAttachment = z.discriminatedUnion("type", [
   z.object({ type: z.literal("approval"), approvalId: Id }),
   z.object({ type: z.literal("secret_request"), secretRequestId: Id }),
@@ -160,6 +187,8 @@ export const PostAttachment = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pointer"), channelId: Id, postId: Id.optional(), label: z.string() }),
   /** A living doc was updated by an agent; opens the doc (additive). */
   z.object({ type: z.literal("doc_card"), docId: Id, slug: z.string(), title: z.string(), section: z.string().nullable(), versionId: Id }),
+  /** A file sent with the message (additive). Opens a preview in the right column. */
+  z.object({ type: z.literal("file"), fileId: Id, name: z.string(), mime: z.string(), size: z.number().int(), kind: FileKind }),
 ]);
 export type PostAttachment = z.infer<typeof PostAttachment>;
 

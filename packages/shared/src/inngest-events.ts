@@ -12,6 +12,8 @@ export const EV = {
   waitCancelled: "innbot/wait.cancelled",
   runStop: "innbot/run.stop",
   outboxApproved: "innbot/outbox.approved",
+  /** A file was uploaded: extract its text (server-internal). */
+  fileUploaded: "innbot/file.uploaded",
 } as const;
 
 export const MessageEventData = z.object({
@@ -40,6 +42,8 @@ export const MessageEventData = z.object({
     })
     .nullable(),
   routineId: z.string().nullable(),
+  /** Files sent with the message: references only, never bytes (threads are capped at ~4MB). */
+  files: z.array(z.object({ id: z.string(), name: z.string(), mime: z.string(), size: z.number().int(), kind: z.string() })).optional(),
 });
 export type MessageEventData = z.infer<typeof MessageEventData>;
 

@@ -2,6 +2,7 @@
 // The web client and the server both import these schemas; the server validates bodies with them.
 import { z } from "zod";
 import {
+  FileRef,
   ActivationPlan,
   Agent,
   AgentConfig,
@@ -102,7 +103,10 @@ export const TimelineResponse = z.object({
 });
 
 export const SendMessageBody = z.object({
-  text: z.string().min(1),
+  /** May be empty when files are attached; the server requires text or files. */
+  text: z.string(),
+  /** Files uploaded first with POST /files (status ready or processing). */
+  fileIds: z.array(z.string()).max(10).optional(),
   quotePostId: z.string().optional(),
   clientId: z.string(), // idempotency for retry ("Not sent" → Retry)
 });
@@ -248,6 +252,13 @@ export const routes = {
   revertDoc: { method: "POST", path: "/docs/:id/revert", body: RevertDocBody, res: Doc },
   docDeleteImpact: { method: "GET", path: "/docs/:id/delete-impact", res: z.object({ versions: z.number().int(), routines: z.array(z.object({ id: z.string(), name: z.string() })) }) },
   deleteDoc: { method: "DELETE", path: "/docs/:id", res: z.object({ ok: z.boolean() }) },
+
+  // Files. Upload is multipart (field "file"), so it has no JSON body schema here: the client
+  // posts FormData to POST /api/files and gets { file: FileRef } back.
+  getFile: { method: "GET", path: "/files/:id", res: FileRef },
+  /** Extracted text, a slice of it: ?from=0&to=20000 (characters). */
+  fileText: { method: "GET", path: "/files/:id/text", res: z.object({ text: z.string(), from: z.number().int(), to: z.number().int(), total: z.number().int() }) },
+  // GET /files/:id/content streams the original bytes (for previews and Download).
 
   tasks: { method: "GET", path: "/tasks", res: z.array(TaskItem) },
   usage: { method: "GET", path: "/usage", res: UsageResponse },
