@@ -29,6 +29,13 @@
       "when": 1794885343789,
       "tag": "0003_doc_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1794885525359,
+      "tag": "0004_conversation_context",
+      "breakpoints": true
     }
   ]
 }

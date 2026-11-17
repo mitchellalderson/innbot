@@ -9,7 +9,7 @@ import { bus } from "../lib/bus";
 import { newId, truncate } from "../lib/ids";
 import { localDay } from "../lib/schedule";
 import { parseMentions } from "../lib/routing";
-import { ACTIVE_RUN, createPost } from "../services/channels";
+import { ACTIVE_RUN, createPost, publishChannel } from "../services/channels";
 import { deliverPost } from "../services/dispatch";
 import { createRun, finishRun, getConversation, getRunRow, setPhase, taintRun, updateRun } from "../services/runs";
 import { deliverRoutineResult } from "../services/routineDelivery";
@@ -19,7 +19,7 @@ import { sweepMemories } from "../services/memorySweep";
 import { updateAgentConfig } from "../services/agents";
 import { agents, messageSent } from "./client";
 import { buildSystem, loadRunCtx, msgData, type RunCtx } from "./context";
-import { modelForConfig, oneShot } from "./models";
+import { contextWindowFor, modelForConfig, oneShot } from "./models";
 import { throttledSink, type SinkFactory } from "./chatStream";
 import { buildTools } from "./tools";
 import { bindWorker } from "./tools/team";
@@ -177,6 +177,13 @@ const recordTurn = async (ctx: RunCtx, runId: string, turn: AgentTurn) => {
   await updateRun(runId, { usage, modelsUsed: models });
   await addSpend(ctx, turn.usage.input, turn.usage.output, turn.usage.cacheRead ?? 0, usd);
   await setPhase(runId, turn.toolCalls.length ? "tool" : "writing", turn.toolCalls.length ? `Running ${turn.toolCalls.map((t) => t.name).join(", ")}` : null);
+  // Context meter (the current topic): what this call held, against the answering model's window.
+  const spec = details.model?.includes(":") ? details.model : ctx.data.parent ? ctx.config.subAgentModel ?? ctx.config.model : ctx.config.model;
+  await db()
+    .update(schema.conversations)
+    .set({ contextTokens: turn.usage.input + turn.usage.output, contextLimit: await contextWindowFor(spec) })
+    .where(eq(schema.conversations.id, ctx.conv.id));
+  if (ctx.conv.kind === "channel") await publishChannel(ctx.channel.id);
 };
 
 const addSpend = async (ctx: RunCtx, input: number, output: number, cacheRead: number, usd: number) => {

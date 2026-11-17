@@ -43,6 +43,23 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
     .from(schema.routines)
     .where(and(inArray(schema.routines.postToChannelId, ids), eq(schema.routines.deleted, false)))
     .groupBy(schema.routines.postToChannelId);
+  // The current topic's conversation per channel: the owner's (Home, DMs) or the lead's (topics).
+  const convs = await d
+    .select({
+      channelId: schema.conversations.channelId,
+      agentId: schema.conversations.agentId,
+      used: schema.conversations.contextTokens,
+      limit: schema.conversations.contextLimit,
+      createdAt: schema.conversations.createdAt,
+    })
+    .from(schema.conversations)
+    .where(and(inArray(schema.conversations.channelId, ids), eq(schema.conversations.kind, "channel")))
+    .orderBy(desc(schema.conversations.createdAt));
+  const contextOf = (r: ChannelRow) => {
+    const agentId = r.kind === "topic" ? r.leadAgentId : r.agentId;
+    const c = agentId ? convs.find((x) => x.channelId === r.id && x.agentId === agentId) : undefined;
+    return c?.used && c.limit ? { used: c.used, limit: c.limit, agentId: c.agentId } : null;
+  };
   return rows.map((r) => {
     const mem = members.filter((m) => m.channelId === r.id).map((m) => m.agentId);
     // Lead first.
@@ -65,6 +82,7 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
       waitingCount:
         (waiting.find((w) => w.channelId === r.id)?.n ?? 0) + (secretsWaiting.find((w) => w.channelId === r.id)?.n ?? 0),
       routineCount: routines.find((x) => x.channelId === r.id)?.n ?? 0,
+      context: contextOf(r),
       createdAt: r.createdAt.toISOString(),
     };
   });

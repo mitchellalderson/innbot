@@ -477,7 +477,7 @@ export function seed(): DB {
   ];
 
   return {
-    settings: { globalAutonomy: "mostly", initiativeDial: 0, vacation: false, quietHours: { start: "22:00", end: "07:00" }, timezone: "America/New_York", showReasoning: true, thinking: "medium", dailySpendCapUsd: 10, defaultModel: "anthropic:claude-sonnet-5-5", fastModel: "anthropic:claude-haiku-5-5" },
+    settings: { globalAutonomy: "mostly", initiativeDial: 0, vacation: false, quietHours: { start: "22:00", end: "07:00" }, timezone: "America/New_York", showReasoning: true, thinking: "high", dailySpendCapUsd: 10, defaultModel: "anthropic:claude-sonnet-5-5", fastModel: "anthropic:claude-haiku-5-5" },
     modelReady: !new URLSearchParams(location.search).has("nomodel"),
     agents,
     status: {

@@ -124,7 +124,7 @@ export const agentsApi = new Hono()
     const rows = await db()
       .select()
       .from(schema.memories)
-      .where(or(and(inArray(schema.memories.scope, ["agent_private", "agent_profile"]), eq(schema.memories.agentId, id)), eq(schema.memories.scope, "user_profile")))
+      .where(or(and(inArray(schema.memories.scope, ["agent_private", "agent_profile", "shared"]), eq(schema.memories.agentId, id)), eq(schema.memories.scope, "user_profile")))
       .orderBy(desc(schema.memories.updatedAt));
     return c.json(rows.map(toMemory));
   })

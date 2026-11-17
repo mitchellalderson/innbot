@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { maybeWelcome } from "../services/onboarding";
 import { and, desc, eq, gt, inArray, isNotNull } from "drizzle-orm";
 import { ConnectorDraftBody, ConnectorTestBody, ModelProvider, Settings, type TaskItem } from "@innbot/shared";
 import { z } from "zod";
@@ -187,6 +188,8 @@ export const miscApi = new Hono()
       .values({ id, kind: b.kind, label: b.label, baseUrl: b.baseUrl, secretName, models: check.models })
       .onConflictDoUpdate({ target: schema.providers.id, set: { label: b.label, baseUrl: b.baseUrl, secretName, models: check.models } });
     await appendLedger({ kind: "connection", summary: `Model provider saved: ${b.label}`, actor: "user", ref: { type: "provider", id } });
+    // First model connected on a fresh install: the Chief of Staff says hello in Home.
+    void maybeWelcome().catch(() => undefined);
     return c.json({ ok: true, message: `Key works — ${check.models.length} models`, provider: { id, kind: b.kind, label: b.label, baseUrl: b.baseUrl, keySet: !!secretName, models: check.models } });
   });
 

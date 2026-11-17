@@ -4,6 +4,7 @@ import { initDb } from "./db/client";
 import { env } from "./env";
 import { setSecretsKey } from "./lib/crypto";
 import { seed } from "./seed/seed";
+import { maybeWelcome } from "./services/onboarding";
 
 const main = async () => {
   setSecretsKey(env.secretsKey);
@@ -17,6 +18,9 @@ const main = async () => {
   // proxy in between may then leave the browser on a dead connection, so turn it off.
   const http = server as unknown as { requestTimeout?: number; keepAliveTimeout?: number };
   http.requestTimeout = 0;
+  // First run with a model already configured: the Chief of Staff welcomes the user. Wait a moment
+  // so the Inngest app is synced before the event goes out.
+  setTimeout(() => void maybeWelcome().catch((err) => console.warn("welcome skipped:", (err as Error).message)), 3000);
 };
 
 main().catch((err) => {

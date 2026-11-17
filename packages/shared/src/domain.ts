@@ -128,6 +128,11 @@ export const Channel = z.object({
   working: z.boolean(),
   waitingCount: z.number().int(),
   routineCount: z.number().int(),
+  /**
+   * Context used by the current topic's conversation (the owner's in Home and DMs, the lead's in a
+   * topic channel) against that model's own window. Null until a model has answered in this topic.
+   */
+  context: z.object({ used: z.number().int(), limit: z.number().int(), agentId: Id }).nullable().optional(),
   createdAt: IsoDate,
 });
 export type Channel = z.infer<typeof Channel>;

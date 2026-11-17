@@ -201,7 +201,40 @@ export class ModelError extends Error {
 
 // ---------- Resolution and fallback ----------
 
-const openRouterModel = (model: string, apiKey: string, stream?: SinkFactory, thinking: Settings["thinking"] = "off") =>
+// ---------- Context windows (per model; spec §13 lesson: never one fixed limit) ----------
+
+const DEFAULT_CONTEXT = 200_000;
+let openRouterWindows: { at: number; byId: Map<string, number> } | null = null;
+
+/** OpenRouter's public model list (no key needed), cached for an hour. */
+const openRouterContextWindows = async (): Promise<Map<string, number>> => {
+  if (openRouterWindows && Date.now() - openRouterWindows.at < 3_600_000) return openRouterWindows.byId;
+  try {
+    const res = await fetch(`${OPENROUTER_BASE}/models`);
+    const body = (await res.json()) as { data?: { id: string; context_length?: number }[] };
+    const byId = new Map((body.data ?? []).filter((m) => m.context_length).map((m) => [m.id, m.context_length!] as const));
+    openRouterWindows = { at: Date.now(), byId };
+  } catch {
+    openRouterWindows = { at: Date.now(), byId: openRouterWindows?.byId ?? new Map() };
+  }
+  return openRouterWindows.byId;
+};
+
+/** The context window, in tokens, of the model a spec ("provider:model") resolves to. */
+export const contextWindowFor = async (spec: string): Promise<number> => {
+  const rows = await db().select({ models: schema.providers.models }).from(schema.providers);
+  for (const r of rows) {
+    const hit = r.models.find((m) => m.id === spec && m.contextWindow);
+    if (hit?.contextWindow) return hit.contextWindow;
+  }
+  const { prefix, model } = splitModel(spec);
+  const direct = await resolveProvider(prefix);
+  const orId = prefix === "openrouter" ? model : !direct || direct.kind === "openrouter" ? toOpenRouterId(prefix, model) : null;
+  if (orId) return (await openRouterContextWindows()).get(orId) ?? DEFAULT_CONTEXT;
+  return DEFAULT_CONTEXT;
+};
+
+const openRouterModel = async (model: string, apiKey: string, stream?: SinkFactory, thinking: Settings["thinking"] = "off") =>
   openaiCompatible({
     model,
     apiKey,
@@ -210,7 +243,7 @@ const openRouterModel = (model: string, apiKey: string, stream?: SinkFactory, th
     // OpenRouter maps effort to each provider's own thinking setting and ignores it for models
     // that can't think.
     extra: { usage: { include: true }, ...(thinking !== "off" ? { reasoning: { effort: thinking } } : {}) },
-    contextWindow: 200_000,
+    contextWindow: (await openRouterContextWindows()).get(model) ?? DEFAULT_CONTEXT,
     stream,
     anthropicCache: true,
   });

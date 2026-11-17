@@ -6,9 +6,36 @@ import { Folder, Hash, PanelRight, Plus, Repeat, Settings2, Star } from "lucide-
 import type { Channel } from "@innbot/shared";
 import { api } from "../lib/api";
 import { useApp } from "../store/app";
+import { tokens } from "../lib/format";
 import { useUI } from "../store/ui";
 import { Avatar, Button, Dialog, Field, IconButton, STATUS_WORD, Select, Status, Toggle, Tooltip, cx } from "./ui";
 import { toast } from "./Toasts";
+
+/**
+ * How much of the model's context the current topic uses, against that model's own window (spec
+ * §13 lesson: never one fixed limit). Words and a bar, amber near the limit.
+ */
+function ContextMeter({ channel }: { channel: Channel }) {
+  const c = channel.context;
+  if (!c) return null;
+  const pct = Math.min(100, Math.round((c.used / c.limit) * 100));
+  const high = pct >= 80;
+  return (
+    <Tooltip
+      side="bottom"
+      text={`This topic uses ${c.used.toLocaleString()} of ${c.limit.toLocaleString()} tokens of context. Near the limit, older turns are summarised. New topic starts fresh.`}
+    >
+      <span tabIndex={0} className="inline-flex items-center gap-2 text-sm text-muted" aria-label={`Context ${pct}% used`}>
+        <span className="relative h-1 w-12 overflow-hidden rounded-full bg-surface-3" aria-hidden>
+          <span className={cx("absolute inset-y-0 left-0 rounded-full", high ? "bg-waiting" : "bg-accent")} style={{ width: `${Math.max(pct, 2)}%` }} />
+        </span>
+        <span className={cx("tabular-nums", high && "text-waiting-text")}>
+          {tokens(c.used)} of {tokens(c.limit)}
+        </span>
+      </span>
+    </Tooltip>
+  );
+}
 
 export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boolean }) {
   const agents = useApp((s) => s.agents);
@@ -26,7 +53,8 @@ export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boole
         {a && channel.kind !== "home" && <Avatar name={a.name} avatar={a.avatar} />}
         {a && channel.kind !== "home" && <span className="font-medium text-text">{a.name}</span>}
         {a && <Status status={a.status} className="text-sm" />}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-3">
+          <ContextMeter channel={channel} />
           <IconButton label="Side panel (⌘⌥I)" onClick={togglePanel}>
             <PanelRight size={16} strokeWidth={1.5} />
           </IconButton>
@@ -65,6 +93,7 @@ export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boole
       </div>
       <AddAgents channel={channel} />
       <div className="ml-auto hidden items-center gap-3 text-sm text-muted md:flex">
+        <ContextMeter channel={channel} />
         {channel.routineCount > 0 && (
           <span className="inline-flex items-center gap-1" title="Routines posting here">
             <Repeat size={14} strokeWidth={1.75} /> {channel.routineCount}

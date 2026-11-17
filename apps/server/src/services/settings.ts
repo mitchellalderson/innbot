@@ -9,7 +9,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quietHours: { start: "22:00", end: "07:30" },
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   showReasoning: true,
-  thinking: "medium",
+  thinking: "high",
   dailySpendCapUsd: null,
   defaultModel: "anthropic:claude-sonnet-5-5",
   fastModel: "anthropic:claude-haiku-5-5",

@@ -117,6 +117,9 @@ export const conversations = pgTable(
     activeRunId: text("active_run_id"),
     /** Catch-up digest cursor: the newest post this agent has seen in the channel. */
     lastSeenPostId: text("last_seen_post_id"),
+    /** Context used at the latest model call (input + output tokens) and that model's window. */
+    contextTokens: integer("context_tokens"),
+    contextLimit: integer("context_limit"),
     createdAt: createdAt(),
   },
   (t) => [index("conv_channel_agent").on(t.channelId, t.agentId, t.kind)],
