@@ -94,7 +94,7 @@ const toOaMessages = (request: AgentModelRequest): OaMessage[] =>
     return m.results.map((r) => ({ role: "tool", tool_call_id: r.toolCallId, content: r.content }));
   });
 
-export const openaiCompatible = (opts: {
+export interface OpenAiCompatibleOptions {
   model: string;
   apiKey: string;
   baseUrl: string;
@@ -104,26 +104,66 @@ export const openaiCompatible = (opts: {
   extra?: Record<string, unknown>;
   /** Stream the reply (SSE) and report the text so far to the sink this returns, per call. */
   stream?: SinkFactory;
-}): AgentModel => {
+  /**
+   * Explicit prompt-cache breakpoints for Anthropic models behind this endpoint (OpenRouter's
+   * `anthropic/*`). Other providers cache on their own, so nothing is added for them.
+   */
+  anthropicCache?: boolean;
+}
+
+const EPHEMERAL = { type: "ephemeral" } as const;
+
+/** Text content as one part carrying a cache breakpoint. Non-text content is left alone. */
+const cachePart = (content: unknown): unknown => {
+  if (typeof content === "string") return content ? [{ type: "text", text: content, cache_control: EPHEMERAL }] : content;
+  if (Array.isArray(content) && content.length) {
+    const parts = content.map((p) => (p && typeof p === "object" ? { ...(p as object) } : p)) as Record<string, unknown>[];
+    const last = parts[parts.length - 1];
+    if (last && typeof last === "object" && last.type === "text") last.cache_control = EPHEMERAL;
+    return parts;
+  }
+  return content;
+};
+
+/**
+ * Two of Anthropic's four breakpoints: the system prompt (which, with the tools before it, is the
+ * stable prefix) and the last message, so the history read so far is cached for the next turn.
+ */
+const withCacheBreakpoints = (messages: OaMessage[]): OaMessage[] => {
+  const out = messages.map((m) => ({ ...m }));
+  const sys = out.find((m) => m.role === "system");
+  if (sys) sys.content = cachePart(sys.content);
+  const last = out[out.length - 1];
+  if (last && last !== sys && last.content) last.content = cachePart(last.content);
+  return out;
+};
+
+/** The chat.completions request body for one model call. */
+export const chatRequestBody = (opts: OpenAiCompatibleOptions, request: AgentModelRequest): Record<string, unknown> => {
+  const system = request.system ?? "";
+  const plain: OaMessage[] = [...(system ? [{ role: "system", content: system }] : []), ...toOaMessages(request)];
+  const messages = opts.anthropicCache && opts.model.startsWith("anthropic/") ? withCacheBreakpoints(plain) : plain;
+  const tc = request.toolChoice;
+  return {
+    ...(opts.extra ?? {}),
+    model: opts.model,
+    messages,
+    ...(opts.stream ? { stream: true } : {}),
+    ...(request.tools.length
+      ? {
+          tools: request.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } })),
+          tool_choice: !tc || tc === "auto" ? "auto" : tc === "none" ? "none" : tc === "required" ? "required" : { type: "function", function: { name: tc.tool } },
+        }
+      : {}),
+  };
+};
+
+export const openaiCompatible = (opts: OpenAiCompatibleOptions): AgentModel => {
   const m = agentModel(async (request: AgentModelRequest): Promise<AgentModelResponse> => {
-    const system = request.system ?? "";
-    const messages = [...(system ? [{ role: "system", content: system }] : []), ...toOaMessages(request)];
-    const tc = request.toolChoice;
     const res = await fetch(`${opts.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", ...(opts.headers ?? {}), ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) },
-      body: JSON.stringify({
-        ...(opts.extra ?? {}),
-        model: opts.model,
-        messages,
-        ...(opts.stream ? { stream: true } : {}),
-        ...(request.tools.length
-          ? {
-              tools: request.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } })),
-              tool_choice: !tc || tc === "auto" ? "auto" : tc === "none" ? "none" : tc === "required" ? "required" : { type: "function", function: { name: tc.tool } },
-            }
-          : {}),
-      }),
+      body: JSON.stringify(chatRequestBody(opts, request)),
     });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
@@ -170,6 +210,7 @@ const openRouterModel = (model: string, apiKey: string, stream?: SinkFactory) =>
     extra: { usage: { include: true } },
     contextWindow: 200_000,
     stream,
+    anthropicCache: true,
   });
 
 /**

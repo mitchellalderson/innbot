@@ -42,7 +42,7 @@ export interface OaUsage {
   prompt_tokens: number;
   completion_tokens: number;
   cost?: number;
-  prompt_tokens_details?: { cached_tokens?: number };
+  prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
 }
 
 export const toUsage = (u: OaUsage | undefined | null): AgentModelResponse["usage"] =>
@@ -52,6 +52,7 @@ export const toUsage = (u: OaUsage | undefined | null): AgentModelResponse["usag
         output: u.completion_tokens,
         ...(typeof u.cost === "number" ? { usd: u.cost } : {}),
         ...(u.prompt_tokens_details?.cached_tokens ? { cacheRead: u.prompt_tokens_details.cached_tokens } : {}),
+        ...(u.prompt_tokens_details?.cache_write_tokens ? { cacheWrite: u.prompt_tokens_details.cache_write_tokens } : {}),
       }
     : undefined;
 
