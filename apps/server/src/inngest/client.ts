@@ -41,6 +41,12 @@ export const topicSummarize = eventType(TOPIC_SUMMARIZE, {
 export const CHILD_ANSWERED = "innbot/child.answered";
 export const childAnswered = eventType(CHILD_ANSWERED, { schema: z.object({ actor, runId: z.string(), text: z.string() }) });
 
+/** Weekly housekeeping (server-internal): tidy one person's memory; check one doc for stale sections. */
+export const MEMORY_TIDY = "innbot/memory.tidy";
+export const memoryTidy = eventType(MEMORY_TIDY, { schema: z.object({ actor, week: z.string() }) });
+export const DOC_REVIEW = "innbot/doc.review";
+export const docReview = eventType(DOC_REVIEW, { schema: z.object({ actor, docId: z.string(), week: z.string() }) });
+
 /** Send an event from outside a function (API routes). */
 export const send = async (payload: { name: string; data: unknown; id?: string } | { name: string; data: unknown; id?: string }[]) => {
   // Typed wrappers above validate inside functions; the API validates with the shared schemas first.

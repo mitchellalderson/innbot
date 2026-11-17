@@ -312,6 +312,32 @@ function SettingsBody() {
       ),
     },
     {
+      id: "memoryTidy", section: "general", label: "Tidy memory weekly", keywords: "memory housekeeping duplicates merge consolidate clean",
+      node: (
+        <ToggleRow
+          label="Tidy memory weekly"
+          note="Merges duplicate notes and flags ones that look out of date. You can undo it on the Memory page."
+          checked={settings.memoryTidy !== false}
+          onChange={(v) => void save({ memoryTidy: v })}
+          changed={changed("memoryTidy")}
+          onReset={reset("memoryTidy")}
+        />
+      ),
+    },
+    {
+      id: "docRefresh", section: "general", label: "Refresh stale docs", keywords: "docs living stale sections housekeeping outdated update",
+      node: (
+        <ToggleRow
+          label="Refresh stale docs"
+          note="Once a week, asks a doc's agent to refresh sections that are old or out of step with newer notes."
+          checked={settings.docRefresh !== false}
+          onChange={(v) => void save({ docRefresh: v })}
+          changed={changed("docRefresh")}
+          onReset={reset("docRefresh")}
+        />
+      ),
+    },
+    {
       id: "thinking", section: "general", label: "Thinking", keywords: "reasoning effort think model extended",
       node: (
         <Row

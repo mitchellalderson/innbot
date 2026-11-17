@@ -20,6 +20,7 @@ import {
   Initiative,
   LedgerEntry,
   Memory,
+  MemoryConsolidation,
   ModelProvider,
   OutboxItem,
   Post,
@@ -330,6 +331,11 @@ export const routes = {
   listMemory: { method: "GET", path: "/memory", res: z.array(Memory) },
   updateMemory: { method: "PATCH", path: "/memory/:id", body: z.object({ text: z.string() }), res: Memory },
   deleteMemory: { method: "DELETE", path: "/memory/:id", res: z.object({ ok: z.boolean() }) },
+  /** Added: keep a note (the weekly tidy-up never touches kept notes). */
+  pinMemory: { method: "POST", path: "/memory/:id/pin", body: z.object({ pinned: z.boolean() }), res: Memory },
+  /** Added: recent weekly tidy-ups, newest first, with undo. */
+  listConsolidations: { method: "GET", path: "/memory/consolidations", res: z.array(MemoryConsolidation) },
+  undoConsolidation: { method: "POST", path: "/memory/consolidations/:id/undo", res: MemoryConsolidation },
 
   // `:id` is a doc id or slug.
   listDocs: { method: "GET", path: "/docs", res: z.array(Doc) },

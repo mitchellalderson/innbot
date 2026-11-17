@@ -1,7 +1,7 @@
 // Built-in tools: channels, history, memory, secrets, web, channel suggestions, routines, waits.
 import { step } from "inngest";
 import { safeFetch } from "../../lib/egress";
-import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { COMPOSIO_KEY_NAME, sharedComposioOn } from "../../services/sharedComposio";
 import { db, schema } from "../../db/client";
@@ -182,6 +182,7 @@ export const memorySearch: ToolSpec<{ query: string }> = {
             and(eq(schema.memories.scope, "agent_private"), eq(schema.memories.agentId, c.run.agent.id)),
             and(eq(schema.memories.scope, "agent_profile"), eq(schema.memories.agentId, c.run.agent.id)),
           ),
+          isNull(schema.memories.deletedAt),
           terms.length ? or(...terms.map((t) => ilike(schema.memories.text, `%${t}%`))) : sql`true`,
         ),
       )

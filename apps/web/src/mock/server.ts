@@ -574,6 +574,9 @@ export class MockServer {
     listMemory: () => this.db.memory,
     updateMemory: (p, b) => { const m = this.db.memory.find((x) => x.id === p.id)!; m.text = b.text; m.unverified = false; m.updatedAt = nowIso(); this.ledger("memory_write", `Edited memory: ${b.text.slice(0, 40)}`, "user"); return m; },
     deleteMemory: (p) => { this.db.memory = this.db.memory.filter((m) => m.id !== p.id); this.ledger("memory_write", "Deleted a memory", "user"); return { ok: true }; },
+    pinMemory: (p, b) => { const m = this.db.memory.find((x) => x.id === p.id)!; m.pinned = b.pinned; if (b.pinned) { m.flag = null; m.flagNote = null; } return m; },
+    listConsolidations: () => [],
+    undoConsolidation: () => { throw new Error("Nothing to undo"); },
 
     listDocs: () => this.db.docs,
     getDoc: (p) => this.doc(p.id!),

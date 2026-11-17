@@ -246,6 +246,8 @@ export const PostAttachment = z.discriminatedUnion("type", [
   z.object({ type: z.literal("file"), fileId: Id, name: z.string(), mime: z.string(), size: z.number().int(), kind: FileKind }),
   /** The host's one-time "Save this as a skill?" offer after a long, clean run (§3.5, additive). */
   z.object({ type: z.literal("skill_offer"), runId: Id }),
+  /** A quiet line that opens a page (additive), e.g. "Tidied memory: merged 4, flagged 1" → Memory. */
+  z.object({ type: z.literal("page_link"), page: z.enum(["memory"]), label: z.string() }),
   /**
    * A sign-in link a connector returned (`sign_in` in its output, additive): the user opens it to
    * connect an app. The host checks it's https and on the connector's own domain before posting.
@@ -684,8 +686,29 @@ export const Memory = z.object({
   unverified: z.boolean(),
   createdAt: IsoDate,
   updatedAt: IsoDate,
+  /** Added: kept by the user; the weekly tidy-up never removes, rewrites or flags it. */
+  pinned: z.boolean().optional(),
+  /** Added: the weekly tidy-up thinks it contradicts a newer note or looks outdated. */
+  flag: z.enum(["contradicted", "outdated"]).nullable().optional(),
+  flagNote: z.string().nullable().optional(),
 });
 export type Memory = z.infer<typeof Memory>;
+
+/** Added: one weekly memory tidy-up of one group (about you, shared, or one agent's notes), undoable. */
+export const MemoryConsolidation = z.object({
+  id: Id,
+  /** "user_profile" | "shared" | "agent:<agentId>". */
+  groupKey: z.string(),
+  agentId: Id.nullable(),
+  week: z.string(),
+  merged: z.number().int(),
+  flagged: z.number().int(),
+  /** Plain lines: what was merged into what, what was flagged and why. */
+  lines: z.array(z.string()),
+  undone: z.boolean(),
+  createdAt: IsoDate,
+});
+export type MemoryConsolidation = z.infer<typeof MemoryConsolidation>;
 
 // ---------- Living docs ----------
 
@@ -764,6 +787,10 @@ export const Settings = z.object({
   fastModel: z.string(),
   /** Added: Home and DMs start a new session after this many idle hours (§5.1). Server default 6. */
   sessionIdleHours: z.number().min(1).max(168).optional(),
+  /** Added: weekly memory tidy-up (merge duplicates, flag contradictions). Default on. */
+  memoryTidy: z.boolean().optional(),
+  /** Added: weekly check for stale doc sections; wakes the doc's agent to refresh them. Default on. */
+  docRefresh: z.boolean().optional(),
 });
 export type Settings = z.infer<typeof Settings>;
 

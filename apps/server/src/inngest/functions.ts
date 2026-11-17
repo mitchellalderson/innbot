@@ -1,6 +1,9 @@
 // Plain Inngest functions beside the worker agent: routine scheduler and firing, waits, outbox,
 // stop, and housekeeping.
-import { and, eq, inArray, lt, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { getSettings } from "../services/settings";
+import { isoWeek, memoryGroups, postTidyNote, tidyGroup } from "../services/memoryTidy";
+import { recordAndWake, reviewDoc } from "../services/docRefresh";
 import { safeFetch } from "../lib/egress";
 import { EV, type MessageEventData } from "@innbot/shared";
 import { db, schema } from "../db/client";
@@ -19,7 +22,7 @@ import { finishRun, getConversation, getRunRow } from "../services/runs";
 
 const STALE_RUN_MS = 3 * 3600_000;
 const STALE_WAITING_MS = 12 * 3600_000;
-import { connectorTestEvent, fileUploaded, inngest, messageSent, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
+import { DOC_REVIEW, MEMORY_TIDY, connectorTestEvent, docReview, fileUploaded, memoryTidy, inngest, messageSent, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
 import { driverKind, runConnectorTool, runConnectorWatch } from "../services/connectors";
 import { dueWatchPolls, planWatchPoll, recordWatchPoll } from "../services/watches";
 import { extractAndStore, markFailed } from "../services/files";
@@ -429,6 +432,86 @@ export const connectorTestRun = inngest.createFunction(
   },
 );
 
-export const functions = [connectorTestRun, routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog];
+// ---------- Weekly housekeeping ----------
+
+/** Mondays 03:00 UTC: one tidy-up per person per week (the event id makes a second send a no-op). */
+export const memoryTidyScheduler = inngest.createFunction(
+  { id: "memory-tidy-scheduler", name: "Memory tidy-up scheduler", triggers: [{ cron: "0 3 * * 1" }], concurrency: { limit: 1 } },
+  async ({ step }) => {
+    const week = isoWeek(new Date());
+    const people = await step.run("scan", () =>
+      asSystem(() => db().selectDistinct({ orgId: schema.memories.orgId, userId: schema.memories.userId }).from(schema.memories).where(isNull(schema.memories.deletedAt))),
+    );
+    if (people.length) {
+      await step.sendEvent(
+        "tidy",
+        people.map((p) => ({ name: MEMORY_TIDY, id: `memtidy:${p.orgId}:${p.userId}:${week}`, data: { actor: { orgId: p.orgId, initiatorUserId: p.userId }, week } })),
+      );
+    }
+    return { people: people.length, week };
+  },
+);
+
+/** One person's tidy-up: each group in its own step, then one quiet line in Home. */
+export const memoryTidyRun = inngest.createFunction(
+  {
+    id: "memory-tidy",
+    name: "Memory tidy-up",
+    triggers: [memoryTidy],
+    idempotency: "event.data.actor.orgId + ':' + event.data.actor.initiatorUserId + ':' + event.data.week",
+    retries: 2,
+  },
+  async ({ event, step }) => {
+    const { week } = event.data;
+    const groups = await step.run("groups", async () => ((await getSettings()).memoryTidy === false ? null : memoryGroups()));
+    if (!groups) return { skipped: "off" };
+    let merged = 0;
+    let flagged = 0;
+    for (const g of groups) {
+      const r = await step.run(`tidy-${g}`, () => tidyGroup(g, week));
+      merged += r?.merged ?? 0;
+      flagged += r?.flagged ?? 0;
+    }
+    await step.run("note", () => postTidyNote(merged, flagged));
+    return { merged, flagged };
+  },
+);
+
+/** Mondays 04:00 UTC: check each doc that has an owning agent, once per doc per week. */
+export const docReviewScheduler = inngest.createFunction(
+  { id: "doc-review-scheduler", name: "Stale doc sections scheduler", triggers: [{ cron: "0 4 * * 1" }], concurrency: { limit: 1 } },
+  async ({ step }) => {
+    const week = isoWeek(new Date());
+    const docs = await step.run("scan", () =>
+      asSystem(() =>
+        db()
+          .select({ id: schema.docs.id, orgId: schema.docs.orgId, ownerUserId: schema.docs.ownerUserId })
+          .from(schema.docs)
+          .where(and(isNull(schema.docs.deletedAt), isNotNull(schema.docs.ownerAgentId))),
+      ),
+    );
+    if (docs.length) {
+      await step.sendEvent(
+        "review",
+        docs.map((d) => ({ name: DOC_REVIEW, id: `docreview:${d.id}:${week}`, data: { actor: { orgId: d.orgId, initiatorUserId: d.ownerUserId }, docId: d.id, week } })),
+      );
+    }
+    return { docs: docs.length, week };
+  },
+);
+
+/** One doc: work out what's stale (a model call only with newer evidence), then wake its agent once. */
+export const docReviewRun = inngest.createFunction(
+  { id: "doc-review", name: "Stale doc sections", triggers: [docReview], idempotency: "event.data.docId + ':' + event.data.week", retries: 2 },
+  async ({ event, step }) => {
+    const { docId, week } = event.data;
+    const plan = await step.run("check", async () => ((await getSettings()).docRefresh === false ? null : reviewDoc(docId, week, new Date())));
+    if (!plan) return { skipped: true };
+    const runId = await step.run("wake", () => recordAndWake(plan, week));
+    return { stale: plan.stale.length, checked: plan.checked, runId };
+  },
+);
+
+export const functions = [memoryTidyScheduler, memoryTidyRun, docReviewScheduler, docReviewRun, connectorTestRun, routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog];
 
 
