@@ -23,6 +23,12 @@ export const outboxApproved = eventType(EV.outboxApproved, {
   schema: z.object({ outboxId: z.string(), input: z.unknown() }),
 });
 
+/** New topic: write the carry-over for the new sessions (§5.1). Server-internal. */
+export const TOPIC_SUMMARIZE = "innbot/topic.summarize";
+export const topicSummarize = eventType(TOPIC_SUMMARIZE, {
+  schema: z.object({ channelId: z.string(), sessionIds: z.array(z.string()) }),
+});
+
 /** Send an event from outside a function (API routes). */
 export const send = async (payload: { name: string; data: unknown; id?: string } | { name: string; data: unknown; id?: string }[]) => {
   // Typed wrappers above validate inside functions; the API validates with the shared schemas first.

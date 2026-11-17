@@ -15,7 +15,8 @@ import { publishRoutine } from "../services/routines";
 import { finishRun, getConversation, getRunRow } from "../services/runs";
 
 const STALE_RUN_MS = 3 * 3600_000;
-import { inngest, outboxApproved, routineFire, runStop, waitCancelled, waitCreated } from "./client";
+import { inngest, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated } from "./client";
+import { summarizeTopic } from "../services/sessions";
 import { loadRunCtx } from "./context";
 import { worker } from "./agent";
 import { executorFor } from "./tools";
@@ -261,6 +262,17 @@ export const outboxExecute = inngest.createFunction(
   },
 );
 
+// ---------- New topic ----------
+
+/** Writes the carry-over summary for a New topic in the background. Idempotent per divider. */
+export const topicSummarizer = inngest.createFunction(
+  { id: "topic-summarize", name: "Summarise last topic", triggers: [topicSummarize], retries: 2 },
+  async ({ event, step }) => {
+    const text = await step.run("summarize", () => summarizeTopic(event.data.channelId, event.data.sessionIds));
+    return { chars: text.length };
+  },
+);
+
 // ---------- Stop ----------
 
 /** Stops the live run of a conversation's thread. */
@@ -272,6 +284,6 @@ export const runStopper = inngest.createFunction(
   },
 );
 
-export const functions = [routineScheduler, routineRun, waitRunner, outboxExecute, runStopper];
+export const functions = [routineScheduler, routineRun, waitRunner, outboxExecute, runStopper, topicSummarizer];
 
 

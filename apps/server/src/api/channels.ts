@@ -20,6 +20,7 @@ import {
 import { deliverPost } from "../services/dispatch";
 import { toApproval, toBatch, toOutbox, toPost, toSecretRequest, toWait, toWorkCard } from "../services/map";
 import { createConversation } from "../services/runs";
+import { send, TOPIC_SUMMARIZE } from "../inngest/client";
 import { bad, body, conflict, notFound } from "./http";
 
 const ensureUniqueSlug = async (slug: string, except?: string) => {
@@ -133,14 +134,21 @@ export const channelsApi = new Hono()
     if (!ch) throw notFound("Channel");
     const convs = await db().select().from(schema.conversations).where(and(eq(schema.conversations.channelId, id), eq(schema.conversations.kind, "channel")));
     if (convs.some((x) => x.busy)) throw conflict("Work is running here. Stop it or wait for it to finish.");
-    // A fresh conversation (and Inngest thread) per agent; the old ones keep their history.
+    // A fresh conversation (and Inngest thread) per agent; the old ones keep their history. Each new
+    // session starts with a carry-over of the last (§5.1), written in the background.
+    const divider = await createPost({ channelId: id, kind: "session_divider", text: "New topic\n\nSummarising the last topic…" });
     const seen = new Set<string>();
+    const sessionIds: string[] = [];
     for (const conv of convs.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())) {
       if (seen.has(conv.agentId)) continue;
       seen.add(conv.agentId);
-      await createConversation({ channelId: id, agentId: conv.agentId, kind: "channel" });
+      const fresh = await createConversation({ channelId: id, agentId: conv.agentId, kind: "channel" });
+      await db().update(schema.sessions).set({ reason: "new_topic" }).where(eq(schema.sessions.id, fresh.currentSessionId!));
+      // The catch-up digest starts after the divider, so the old topic isn't replayed as new posts.
+      await db().update(schema.conversations).set({ lastSeenPostId: divider.id }).where(eq(schema.conversations.id, fresh.id));
+      sessionIds.push(fresh.currentSessionId!);
     }
-    await createPost({ channelId: id, kind: "session_divider", text: "New topic" });
+    await send({ name: TOPIC_SUMMARIZE, data: { channelId: id, sessionIds }, id: `topic-${divider.id}` });
     return c.json({ ok: true });
   })
   .post("/channels/:id/read", async (c) => {

@@ -200,7 +200,7 @@ export function SessionDivider({ post }: { post: Post }) {
         </button>
         <div className="h-px flex-1 bg-[var(--border-subtle)]" />
       </div>
-      {open && summary && <p className="mx-auto mt-2 max-w-[560px] text-center text-sm text-muted fade-in">{summary}</p>}
+      {open && summary && <p className="mx-auto mt-2 max-w-[560px] whitespace-pre-line text-left text-sm text-muted fade-in">{summary}</p>}
     </div>
   );
 }

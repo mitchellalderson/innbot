@@ -258,7 +258,9 @@ export const runConnectorTool = async (opts: {
   const pkg = await getPackageRow(opts.packageId);
   const v = pkg ? await getVersion(pkg.id, opts.hash) : null;
   if (!pkg || !v) throw new Error("Connector version not found");
-  const driver = getDriver();
+  // Sandboxes need an Inngest step. Calls from outside a function (the Test button) use WASM.
+  let driver = getDriver();
+  if (driver.kind === "inngest-sandbox" && !opts.sandbox && rt.wasmDriver) driver = rt.wasmDriver;
   let replayed = false;
   const rec = recorder(pkg.id, opts.mode === "test" ? "record" : "off");
   const bridge: HttpBridge = rt.createHttpBridge

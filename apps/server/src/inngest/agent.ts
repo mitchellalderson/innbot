@@ -14,6 +14,7 @@ import { deliverPost } from "../services/dispatch";
 import { createRun, finishRun, getConversation, getRunRow, setPhase, taintRun, updateRun } from "../services/runs";
 import { deliverRoutineResult } from "../services/routineDelivery";
 import { getSettings } from "../services/settings";
+import { carryOverFor } from "../services/sessions";
 import { updateAgentConfig } from "../services/agents";
 import { agents, messageSent } from "./client";
 import { buildSystem, loadRunCtx, msgData, type RunCtx } from "./context";
@@ -92,6 +93,12 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
 
   const settings = await getSettings();
   const lines: string[] = [`Now: ${fmtTime(new Date().toISOString())} (user's timezone ${settings.timezone}).`];
+
+  // First run after New topic: what was carried over from the last topic (§5.1).
+  if (batchNo === 1) {
+    const carry = await carryOverFor(ctx.conv).catch(() => null);
+    if (carry) lines.push(`The user started a new topic. Carried over from the last one (for context; the old thread is closed):\n${carry}`);
+  }
 
   // Catch-up digest: the newest posts by others since this agent last looked (§2.2).
   if (ctx.conv.kind === "channel" && ctx.channel.kind === "topic") {
