@@ -1,0 +1,203 @@
+# Hosting innbot
+
+What you need to set up to run innbot for real users, and every setting it reads. For running it
+on your laptop, see the [README](../README.md).
+
+## The shape of a hosted install
+
+```
+ Browser ──▶ web (static files) ──/api/*──▶ server (Node, one instance) ──▶ Postgres
+    │                                           │  ▲
+    │ WebSocket (Realtime)                      │  │ outbound Connect
+    └──────────────▶ Inngest Cloud ◀────────────┘  │
+                       │ Sandboxes                 └──▶ S3 (files)
+                       ▼
+                 Lua connectors ──shim──▶ server's HTTP bridge
+```
+
+- **The server is a long-running Node process**, not a serverless function. It holds an outbound
+  Connect worker open to Inngest, so it needs a host that runs containers or processes: Fly.io,
+  Render, Railway, ECS or a VM.
+- **Run one server instance** for now. A few things are kept in memory per process: live event
+  fan-out, webhook rate limits, hop counters. Two instances would each enforce their own limits.
+- **The web app is static files** (`vite build`). It calls `/api/*` on its own origin, so the host
+  serving it must forward `/api/*` to the server (see [Web app](#web-app)).
+- **Nothing calls into the server from Inngest.** With Connect the worker dials out, so the server
+  only needs to be reachable by browsers and by incoming webhooks.
+
+## Accounts to set up
+
+| Service | What for | What you need from it |
+|---|---|---|
+| **Inngest Cloud** | Runs every agent run, routine and step; Realtime for live updates; Sandboxes for connectors | An app environment (Production, or a branch environment for staging). Its **event key** and **signing key**. Sandboxes need a plan that includes them; check the environment's sandbox concurrency limit (we hit it earlier in the demo org). |
+| **Postgres** | All state | A database URL. Postgres 15+. Neon, Supabase, RDS or Fly Postgres all work. |
+| **S3-compatible storage** | Uploaded files | A private bucket and an access key limited to it. AWS S3, Cloudflare R2 or MinIO. |
+| **Clerk** | Sign-in and organisations (workspaces) | An application, with **Organizations turned on** for shared workspaces. Publishable key, secret key, and optionally the JWT public key and a webhook. |
+| **A model provider** | The agents | Per user by default: each person adds their own key in Settings. Optionally a shared OpenRouter key (see `SHARED_MODEL_KEYS`). |
+| **Brave or Exa** (optional) | Web search tool | An API key. Without one, agents have no search but can still read pages. |
+
+## Step by step
+
+### 1. Inngest Cloud
+
+1. In the Inngest dashboard, pick the environment (Production or a branch environment).
+2. Copy the **signing key** and an **event key** (Manage → Event keys).
+3. Set `INNGEST_SIGNING_KEY`, `INNGEST_EVENT_KEY`, and leave `INNGEST_DEV` unset.
+4. Keep `INNGEST_TRANSPORT=connect`. The app appears in the dashboard as `innbot` once the server
+   starts and its worker connects; there is no URL to register.
+5. For a branch environment, also set `INNGEST_ENV` to the branch name.
+
+### 2. Postgres
+
+1. Create a database and set `DATABASE_URL` (`postgres://user:pass@host:5432/innbot`, with
+   `?sslmode=require` if your provider wants it).
+2. Nothing else: **migrations run on server start.**
+3. Moving from your local install? The local PGlite data in `.data/innbot` doesn't move across
+   automatically. A hosted install starts empty, and the first person to sign in gets the seeded
+   marketing team.
+
+### 3. File storage
+
+1. Create a **private** bucket. Uploads and downloads go through the server, so the bucket needs no
+   public access and no CORS rules.
+2. Create an access key that can read, write and delete in that bucket only.
+3. Set `FILE_STORE=s3`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_REGION`
+   (`auto` for R2). Set `S3_ENDPOINT` for anything that isn't AWS (R2:
+   `https://<account>.r2.cloudflarestorage.com`). `S3_PREFIX` puts everything under a folder if the
+   bucket is shared.
+
+### 4. Clerk
+
+1. Create a Clerk application and turn on **Organizations**. Each organisation is a shared workspace;
+   everyone also gets a personal one.
+2. Set `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` on the server, and the same publishable key as
+   `VITE_CLERK_PUBLISHABLE_KEY` when **building** the web app (Vite bakes it in at build time).
+3. Set `CLERK_AUTHORIZED_PARTIES` to your web origin, e.g. `https://app.example.com`.
+4. Recommended: paste the **JWT public key** (Clerk → API keys) into `CLERK_JWT_KEY`, so token checks
+   need no network call. One line with `\n` for newlines is fine.
+5. Recommended: add a webhook in Clerk pointing to `https://<server>/api/webhooks/clerk`, subscribed
+   to `user.created`, `user.updated`, `organization.created`, `organization.updated` and
+   `organizationMembership.deleted`. Set its signing secret as
+   `CLERK_WEBHOOK_SIGNING_SECRET`. It keeps names current and archives the things of people who leave
+   an organisation. Without it, sign-in still works, but leaving is only handled from innbot's own
+   members screen.
+6. Add your production domain to Clerk's allowed origins and redirect URLs.
+
+With `CLERK_SECRET_KEY` set, `AUTH_MODE` becomes `clerk` by itself. **Never deploy with
+`AUTH_MODE=none`**: it has no sign-in at all, which is why the server then refuses to listen on
+anything but loopback.
+
+### 5. Secrets key
+
+Generate one and keep it somewhere safe:
+
+```bash
+openssl rand -base64 48
+```
+
+Set it as `SECRETS_KEY`. It encrypts every stored secret (connector keys, model keys, MCP tokens).
+**If you lose it or change it, every stored secret becomes unreadable** and people have to enter
+their keys again. Never use the default `dev-only-change-me…` value outside your laptop. The server
+doesn't refuse the default yet, so setting it is on you.
+
+### 6. The server
+
+- **Runtime:** Node 22, pnpm 11. Install from the repo root with `pnpm install --frozen-lockfile`,
+  then start with `pnpm --filter ./apps/server start` (runs TypeScript directly with `tsx`; there is
+  no separate build step for the server).
+- **Port:** `PORT` or `SERVER_PORT` (default 3001). With Clerk on, the server listens on all
+  interfaces; leave `HOST` unset unless you need to pin it.
+- **`PUBLIC_URL`:** the server's public base URL, e.g. `https://app.example.com`. It builds the URLs
+  shown for webhook routines and the MCP OAuth redirect (`<PUBLIC_URL>/api/mcp/callback`). If it's
+  wrong, webhook routines show a bad URL and MCP sign-in fails.
+- **Health check:** `GET /api/health` returns `{"ok":true}`.
+- **Disk:** none needed with Postgres and S3. (`DATA_DIR` only matters for PGlite.)
+- **Restarts are safe:** runs are durable in Inngest, so a deploy mid-run resumes where it stopped.
+
+### 7. Web app
+
+Build it with the Clerk key baked in:
+
+```bash
+VITE_CLERK_PUBLISHABLE_KEY=pk_live_… pnpm --filter ./apps/web build
+```
+
+That writes static files to `apps/web/dist`. Host them anywhere, as long as `/api/*` on the same
+origin reaches the server:
+
+- **Same host as the server, behind a proxy** (Caddy, nginx, or the platform's router): serve
+  `dist/` at `/` with a fallback to `index.html`, and proxy `/api/*` to the server.
+- **Vercel, Netlify or Cloudflare Pages:** add a rewrite from `/api/:path*` to
+  `https://<server>/api/:path*`, and a fallback to `/index.html` for client routes.
+
+The server doesn't serve the web build itself today. If you'd rather run one process, that's a
+small change (static files from `apps/web/dist` in `app.ts`).
+
+Live updates don't go through your proxy: the browser gets a short-lived token from
+`/api/live/token` and opens a WebSocket straight to Inngest Realtime.
+
+## Every setting
+
+**Required for a hosted install**
+
+| Variable | Value |
+|---|---|
+| `INNGEST_SIGNING_KEY` | From the Inngest environment |
+| `INNGEST_EVENT_KEY` | From the Inngest environment |
+| `DATABASE_URL` | Postgres URL |
+| `SECRETS_KEY` | 32+ random characters; back it up |
+| `CLERK_PUBLISHABLE_KEY` | `pk_live_…` |
+| `CLERK_SECRET_KEY` | `sk_live_…` |
+| `VITE_CLERK_PUBLISHABLE_KEY` | Same as `CLERK_PUBLISHABLE_KEY`, at web build time |
+| `PUBLIC_URL` | `https://app.example.com` |
+| `FILE_STORE` | `s3` |
+| `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION` | Your bucket |
+
+**Recommended**
+
+| Variable | Value |
+|---|---|
+| `CLERK_AUTHORIZED_PARTIES` | Your web origin(s), comma-separated |
+| `CLERK_JWT_KEY` | Clerk's JWT public key (PEM) |
+| `CLERK_WEBHOOK_SIGNING_SECRET` | From the Clerk webhook |
+| `INNBOT_WORKSPACE_ID` | A name unique to this install, e.g. `prod`. Names the Realtime channel, so two installs sharing one Inngest environment don't see each other's live events. |
+
+**Optional**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `S3_ENDPOINT` | AWS | For R2, MinIO and other S3-compatible stores |
+| `S3_PREFIX` | none | Folder inside the bucket |
+| `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | none | Server-wide model keys. With accounts they're used **only** if `SHARED_MODEL_KEYS=1`; otherwise each person adds their own. |
+| `SHARED_MODEL_KEYS` | off | `1` lets every user run on the server's model keys (you pay for everyone). |
+| `CONNECTOR_DRIVER` | `auto` | `auto` uses Inngest Sandboxes when a signing key is set. `wasm` runs Lua in-process instead, e.g. if your plan has no sandboxes or you hit the concurrency limit. |
+| `INNGEST_ENV` | none | Inngest branch environment name |
+| `INNGEST_TRANSPORT` | `connect` | `serve` mounts `/api/inngest` for Inngest to call instead; you then register that URL in the dashboard. |
+| `INNGEST_REALTIME_PUBLIC_URL` | Inngest's | Only if browsers must reach Realtime through a different URL |
+| `BRAVE_SEARCH_API_KEY`, `EXA_API_KEY` | none | Web search for agents |
+| `PORT` / `SERVER_PORT` | 3001 | Server port |
+| `AUTH_MODE` | `clerk` when Clerk keys are set | Leave unset |
+| `HOST` | all interfaces | Pin the listen address |
+
+**Local only (don't set in production):** `INNGEST_DEV`, `DATA_DIR`, `FILE_DIR`, `WEB_PORT`.
+
+## Before you open it to people
+
+1. `/api/health` is OK, and the Inngest dashboard shows the `innbot` app connected.
+2. Sign in, create an organisation, and check the Chief of Staff's welcome arrives.
+3. Add a model key in Settings and send a message: the reply streams in.
+4. Upload a file and download it again (checks S3).
+5. Run a built-in connector tool, e.g. ask Scout for today's Hacker News stories. In the Inngest
+   dashboard the run should show sandbox steps (checks Sandboxes; switch to
+   `CONNECTOR_DRIVER=wasm` if it fails on limits).
+6. Press Stop on a running reply: the run shows as cancelled in Inngest.
+7. Invite a second person to the organisation and share an agent with them.
+8. If you use MCP servers with OAuth: add one and sign in (checks `PUBLIC_URL`).
+
+## Not covered yet
+
+- **Several server instances.** It runs as one instance for now; scaling out needs the in-memory
+  limits moved to Postgres.
+- **Key rotation.** `SECRETS_KEY` can't be rotated without re-entering secrets. A proper KMS
+  key-encryption key is planned for accounts phase 3.
+- **Backups.** Use your Postgres provider's point-in-time recovery and bucket versioning.

@@ -7,7 +7,8 @@ Plug in MCP servers and skills, and share agents with teammates.
 It ships set up as a marketing team that watches Hacker News, X and the web and builds your
 positioning and audience insight over time.
 
-How it works and why: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+How it works and why: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Hosting it:
+[docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Run it
 
