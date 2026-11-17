@@ -32,10 +32,17 @@ export const env = {
   braveKey: process.env.BRAVE_SEARCH_API_KEY || "",
   exaKey: process.env.EXA_API_KEY || "",
   /**
-   * The built web app (apps/web/dist). When it exists the server serves it, so one process is the whole
-   * app. WEB_DIST points elsewhere; WEB_DIST=off turns it off.
+   * The built web app (apps/web/dist). On Inngest Cloud the server serves it when it exists, so one
+   * process is the whole app. With the Dev Server it doesn't by default: you're running Vite, and an
+   * old build here would quietly show an out-of-date app. WEB_DIST points elsewhere (and turns it on
+   * locally); WEB_DIST=off turns it off.
    */
-  webDist: process.env.WEB_DIST === "off" ? "" : process.env.WEB_DIST || new URL("../../web/dist", import.meta.url).pathname,
+  webDist:
+    process.env.WEB_DIST === "off"
+      ? ""
+      : process.env.WEB_DIST || (process.env.INNGEST_DEV === "1" || !process.env.INNGEST_SIGNING_KEY ? "" : new URL("../../web/dist", import.meta.url).pathname),
+  /** Where the dev web app runs, for the pointer page at the server's root. */
+  webPort: Number(process.env.WEB_PORT ?? 5173),
   publicUrl: process.env.PUBLIC_URL || `http://localhost:${process.env.SERVER_PORT ?? 3001}`,
   /**
    * Accounts. "clerk" when Clerk keys are set (or AUTH_MODE=clerk); "none" otherwise: one implicit

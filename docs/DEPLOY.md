@@ -125,7 +125,9 @@ VITE_CLERK_PUBLISHABLE_KEY=pk_live_… pnpm --filter ./apps/web build
 ```
 
 That writes static files to `apps/web/dist`, and **the server serves them** when that folder
-exists: one process, one origin, nothing else to host. Run the build in your container image (or
+exists and it's connected to Inngest Cloud: one process, one origin, nothing else to host. (With the
+local Dev Server it doesn't, so an old build can't hide your Vite changes; set `WEB_DIST` to try
+single-process mode locally.) Run the build in your container image (or
 build step) before starting the server, so `apps/web/dist` is on the server's disk. A Dockerfile
 boils down to:
 
@@ -186,7 +188,7 @@ Live updates don't go through your proxy: the browser gets a short-lived token f
 | `CONNECTOR_DRIVER` | `auto` | Ignored on Inngest Cloud: there every connector runs in an Inngest Sandbox, with no in-process fallback. Only matters on the Dev Server. |
 | `INNGEST_ENV` | none | Inngest branch environment name |
 | `INNGEST_TRANSPORT` | `connect` | `serve` mounts `/api/inngest` for Inngest to call instead; you then register that URL in the dashboard. |
-| `WEB_DIST` | `apps/web/dist` | Where the built web app is. `off` stops the server serving it. |
+| `WEB_DIST` | `apps/web/dist` on Cloud, unset with the Dev Server | Where the built web app is. Setting it also serves it locally; `off` stops the server serving it. |
 | `INNGEST_REALTIME_PUBLIC_URL` | Inngest's | Only if browsers must reach Realtime through a different URL |
 | `COMPOSIO_API_KEY` | none | **Recommended for hosted installs.** A Composio project key (full access, from platform.composio.dev → Settings → Project Settings → API Keys). Everyone shares the project, each as their own Composio user, so customers connect apps with one sign-in card and never need a Composio account. You pay Composio for all users. Unset: each person adds their own key. |
 | `BRAVE_SEARCH_API_KEY`, `EXA_API_KEY` | none | Web search for agents |

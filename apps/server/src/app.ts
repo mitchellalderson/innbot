@@ -81,6 +81,8 @@ export const createApp = ({ serveInngest = false, authMode = env.authMode, webDi
   app.route("/api", membersApi({ authMode }));
   app.route("/api/hooks", hooksApi);
   if (webDist && existsSync(join(webDist, "index.html"))) mountWeb(app, webDist);
+  // Not serving the web build (local development): the root points to the dev web app instead.
+  else app.get("/", (c) => c.html(`<!doctype html><meta charset="utf-8"><title>innbot API</title><body style="font:15px system-ui;padding:40px;background:#0b0b0b;color:#ddd">This is innbot's API server. Open the app at <a style="color:#7cc4ff" href="http://localhost:${env.webPort}">http://localhost:${env.webPort}</a>.</body>`));
   return app;
 };
 

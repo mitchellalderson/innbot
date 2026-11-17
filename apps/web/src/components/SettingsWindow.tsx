@@ -587,7 +587,7 @@ function SettingsBody() {
     {
       id: "fastModel", section: "models", label: "Fast model", keywords: "model haiku fast background router summary memory",
       node: (
-        <Row label="Fast model" changed={changed("fastModel")} onReset={reset("fastModel")} note="For quick background work: routing, reading pages, summaries and saving memories.">
+        <Row label="Fast model" changed={changed("fastModel")} onReset={reset("fastModel")} note="For quick background writing: reading pages, summaries, briefs and saving memories.">
           <ModelPicker ariaLabel="Fast model" value={settings.fastModel} providers={providers ?? []} onChange={(id) => void save({ fastModel: id })} />
         </Row>
       ),
