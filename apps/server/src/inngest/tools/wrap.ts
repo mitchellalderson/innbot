@@ -3,7 +3,7 @@
 import { step } from "inngest";
 import { tool } from "inngest/experimental";
 import { agent } from "inngest/experimental/agents";
-import { desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Effect } from "@innbot/shared";
 import type { z } from "zod";
 import { db, schema } from "../../db/client";
@@ -12,7 +12,7 @@ import { me } from "../../lib/tenant";
 import { bus } from "../../lib/bus";
 import { sha256 } from "../../lib/crypto";
 import { newId, truncate } from "../../lib/ids";
-import { decideApproval } from "../../lib/approvals";
+import { LEARN_WINDOW_MS, approvalTarget, decideApproval } from "../../lib/approvals";
 import { inQuietHours } from "../../lib/schedule";
 import { toApproval, toOutbox, toToolCall } from "../../services/map";
 import { createPost, publishChannel } from "../../services/channels";
@@ -38,6 +38,8 @@ export interface GateInfo {
   reason?: string;
   /** Asks every time, once only, whatever the autonomy or grants. */
   alwaysAsk?: boolean;
+  /** What the call acts on, for learning from approvals ("connector:slack/post_message"). */
+  target?: string | null;
 }
 
 export interface ToolSpec<I> {
@@ -135,6 +137,8 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
   const decided = await step.run("approval-check", async () => {
     const run = await getRunRow(c.runId);
     const grants = await db().select().from(schema.grants).where(inWs(schema.grants, eq(schema.grants.agentId, c.run.agent.id), eq(schema.grants.grantedByUserId, me())));
+    const target = approvalTarget(spec.name, input, info);
+    const recentOnce = target ? await countRecentOnce(c.run.agent.id, spec.name, target) : 0;
     const decision = decideApproval(
       {
         tool: spec.name,
@@ -149,6 +153,9 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
         host: info.host ?? null,
         input,
         alwaysAsk: !!info.alwaysAsk,
+        target,
+        fromRoutine: !!c.run.data.routineId,
+        recentOnce,
       },
       grants,
     );
@@ -195,6 +202,8 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
         host: info.host ?? null,
         allowedScopes: decision.allowedScopes,
         taintNote: decision.taintNote,
+        target,
+        suggestAlways: !!decision.suggestAlways,
         status: quiet ? "queued" : "pending",
       })
       .returning();
@@ -293,6 +302,22 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
       message: "Nobody answered in time, so this write is queued in the outbox for the user to approve later. Tell the user it is waiting, and carry on with anything that doesn't depend on it.",
     };
   });
+};
+
+/** One-time approvals the user gave this agent for this tool and target in the learning window. */
+const countRecentOnce = async (agentId: string, tool: string, target: string) => {
+  const a = schema.approvals;
+  const [row] = await db()
+    .select({ n: sql<number>`count(*)::int` })
+    .from(a)
+    .where(
+      inWs(
+        a,
+        and(eq(a.initiatorUserId, me()), eq(a.askingAgentId, agentId), eq(a.tool, tool), eq(a.target, target), eq(a.status, "approved"), eq(a.answeredScope, "once")),
+        gt(a.createdAt, new Date(Date.now() - LEARN_WINDOW_MS)),
+      ),
+    );
+  return row?.n ?? 0;
 };
 
 const agentName = async (id: string) => (await db().select().from(schema.agents).where(inWs(schema.agents, eq(schema.agents.id, id))))[0]?.name;

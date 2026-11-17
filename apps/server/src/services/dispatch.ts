@@ -142,8 +142,8 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
     quietIds = roster.filter((r) => r.quiet).map((r) => r.id);
     const candidates = roster.filter((r) => !r.quiet);
     const fallback = ch.leadAgentId ?? home.id;
-    // Only the lead could answer anyway: skip the call.
-    if (!(candidates.length === 1 && candidates[0]!.id === fallback)) picks = await pickRelevant(post.text, candidates);
+    // Only the lead could answer anyway: skip the call, unless a reply rule might say "don't".
+    if (ch.replyRule || !(candidates.length === 1 && candidates[0]!.id === fallback)) picks = await pickRelevant(post.text, candidates, undefined, ch.replyRule);
   }
 
   const decision = decideRecipients(
@@ -157,6 +157,7 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
       replyMode: ch.letAgentsDecide ? "every" : "one",
       quietIds,
       people,
+      hasReplyRule: !!ch.replyRule,
     },
     { from, authorAgentId: post.authorAgentId, mentions: post.mentions, hops: opts.hops ?? 0, quotedAgentId },
     wakesLastHour,
@@ -187,7 +188,9 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
     await systemNote(ch.id, `Sent to ${parts.join(", ")}`);
   }
   // Every member replies only when @mentioned: say so once per message rather than go silent.
-  if (from === "user" && ch.kind === "topic" && people <= 1 && decision.wake.length === 0 && post.mentions.length === 0) {
+  if (decision.outsideRule) {
+    await systemNote(ch.id, "No reply: outside this channel's reply rule. @mention an agent to ask anyway.");
+  } else if (from === "user" && ch.kind === "topic" && people <= 1 && decision.wake.length === 0 && post.mentions.length === 0) {
     await systemNote(ch.id, "Nobody here replies unless @mentioned.");
   }
 

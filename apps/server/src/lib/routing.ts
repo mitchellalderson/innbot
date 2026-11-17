@@ -27,6 +27,11 @@ export interface RoutingChannel {
   quietIds?: string[];
   /** People in the channel (accounts phase 2). With more than one, agents answer only when @mentioned (§13). */
   people?: number;
+  /**
+   * The channel has a plain-English reply rule, applied by the relevance call. Then a call that
+   * fits nobody means "no reply" rather than "the lead answers". A failed call still falls back.
+   */
+  hasReplyRule?: boolean;
 }
 
 export interface RoutingPost {
@@ -48,6 +53,8 @@ export interface RoutingDecision {
   routed: boolean;
   /** Why each routed agent was picked, from the relevance call. */
   reasons: Record<string, string>;
+  /** Nobody replies because the message is outside the channel's reply rule. */
+  outsideRule?: boolean;
 }
 
 /**
@@ -103,6 +110,11 @@ export const decideRecipients = (
         out.wake.push({ agentId: p.agentId, hops: 0 });
         out.reasons[p.agentId] = p.reason;
       }
+      return out;
+    }
+    // The channel's rule was applied and the message is outside it: nobody replies.
+    if (ch.hasReplyRule && picks !== null) {
+      out.outsideRule = true;
       return out;
     }
     // Nothing fit, or the call failed: the lead answers, unless it only replies when @mentioned.

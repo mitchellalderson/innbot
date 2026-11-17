@@ -114,6 +114,7 @@ export const toApproval = (r: Row<typeof schema.approvals>): Approval => ({
   taintNote: r.taintNote,
   status: r.status,
   answeredScope: r.answeredScope,
+  ...(r.suggestAlways ? { suggestAlways: true } : {}),
   createdAt: r.createdAt.toISOString(),
 });
 

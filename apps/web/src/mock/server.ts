@@ -470,6 +470,14 @@ export class MockServer {
       this.pushChannel(s.channelId);
       return s;
     },
+    listGrants: () => [],
+    getConnectionOffer: () => {
+      throw new Error("Not in the mock");
+    },
+    answerConnectionOffer: () => {
+      throw new Error("Not in the mock");
+    },
+    revokeGrant: () => ({ ok: true }),
     listSecrets: () => this.db.secrets,
     setSecret: (_p, b) => {
       const ex = this.db.secrets.find((x) => x.name === b.name);

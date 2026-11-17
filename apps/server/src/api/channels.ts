@@ -82,6 +82,7 @@ export const channelsApi = new Hono()
         ...(b.agentWakes !== undefined ? { agentWakes: b.agentWakes } : {}),
         // letAgentsDecide stores the reply mode: true = every relevant agent replies.
         ...(b.replyMode !== undefined ? { letAgentsDecide: b.replyMode === "every" } : b.letAgentsDecide !== undefined ? { letAgentsDecide: b.letAgentsDecide } : {}),
+        ...(b.replyRule !== undefined ? { replyRule: b.replyRule?.trim() || null } : {}),
         ...(b.archived !== undefined ? { archived: b.archived } : {}),
         ...(b.workingFolder !== undefined ? { workingFolder: b.workingFolder } : {}),
       })

@@ -11,6 +11,7 @@ import {
   AgentSummary,
   Approval,
   ApprovalScope,
+  Grant,
   Autonomy,
   Channel,
   ConnectorPackage,
@@ -40,6 +41,7 @@ import {
   McpTestResult,
   Skill,
   SkillOffer,
+  ConnectionOffer,
 } from "./domain";
 
 export const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
@@ -108,6 +110,8 @@ export const UpdateChannelBody = CreateChannelBody.partial().extend({
   letAgentsDecide: z.boolean().optional(),
   /** Additive: see Channel.replyMode. */
   replyMode: z.enum(["one", "every"]).optional(),
+  /** Additive: see Channel.replyRule. An empty string or null clears it. */
+  replyRule: z.string().max(500).nullable().optional(),
   archived: z.boolean().optional(),
   workingFolder: z.string().nullable().optional(),
 });
@@ -267,6 +271,9 @@ export const routes = {
   answerApproval: { method: "POST", path: "/approvals/:id", body: AnswerApprovalBody, res: Approval },
   answerOutbox: { method: "POST", path: "/outbox/:id", body: AnswerOutboxBody, res: OutboxItem },
   answerSecret: { method: "POST", path: "/secret-requests/:id", body: AnswerSecretBody, res: SecretRequest },
+  /** Additive: standing "always" grants, and revoking one. */
+  listGrants: { method: "GET", path: "/grants", res: z.array(Grant) },
+  revokeGrant: { method: "POST", path: "/grants/:id/revoke", res: z.object({ ok: z.boolean() }) },
   listSecrets: { method: "GET", path: "/secrets", res: z.array(SecretMeta) },
   setSecret: { method: "POST", path: "/secrets", body: SetSecretBody, res: SecretMeta },
   deleteSecret: { method: "DELETE", path: "/secrets/:name", res: z.object({ ok: z.boolean() }) },
@@ -326,6 +333,14 @@ export const routes = {
   getSkillOffer: { method: "GET", path: "/skill-offers/:runId", res: SkillOffer },
   acceptSkillOffer: { method: "POST", path: "/skill-offers/:runId/accept", res: Skill },
   dismissSkillOffer: { method: "POST", path: "/skill-offers/:runId/dismiss", res: SkillOffer },
+  /** Additive: the "Connect <app>?" card. Accept with a choice, or dismiss. */
+  getConnectionOffer: { method: "GET", path: "/connection-offers/:id", res: ConnectionOffer },
+  answerConnectionOffer: {
+    method: "POST",
+    path: "/connection-offers/:id",
+    body: z.object({ choice: z.enum(["composio", "mcp", "build", "dismiss"]) }),
+    res: ConnectionOffer,
+  },
 
   listMemory: { method: "GET", path: "/memory", res: z.array(Memory) },
   updateMemory: { method: "PATCH", path: "/memory/:id", body: z.object({ text: z.string() }), res: Memory },

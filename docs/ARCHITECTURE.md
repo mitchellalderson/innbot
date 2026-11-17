@@ -105,6 +105,17 @@ Topic channels feel alive: agents chime in when a message fits their role, witho
 The reply mode is stored in the channel's `let_agents_decide` column (true = every relevant agent),
 and `Channel.replyMode` exposes it; `letAgentsDecide` stays in the API for older clients.
 
+**A reply rule per channel.** Channel settings take an optional rule in plain English, e.g. "Reply
+to bug reports and anything mentioning a competitor" (`channels.reply_rule`, `Channel.replyRule`).
+
+- It's an extra input to the same relevance call: the fast model applies the rule as well as the
+  agents' roles.
+- With a rule, the call runs even when only the lead could answer.
+- A message outside the rule gets no reply, and a quiet line says so: "No reply: outside this
+  channel's reply rule."
+- @mentions and quotes still always get a reply.
+- If the call fails, the lead answers, as without a rule.
+
 **Limits that keep it safe:** at most 2 agent-to-agent hops from your message, a cap on
 agent-started runs per hour, one level of sub-agents, and reach that only narrows: a delegate,
 sub-agent or new agent never gets a higher autonomy ceiling, a tool or a connector its creator
@@ -134,6 +145,23 @@ model.
   row won't decrypt. They're redacted from logs, tool results and reports.
 - **Per user.** Model keys, secrets, spend, memory about you, files and unread state belong to each
   person. Runs act for whoever started them.
+
+**Learning from approvals.** Approve the same write with "Allow once" three times within 14 days
+and the next card offers **Always allow this** up front, even at "ask first". "The same write"
+means the same agent, the same tool and the same target:
+
+- a connector's package and tool (`connector:slack/post_message`);
+- an MCP server and tool (`mcp:linear/create_issue`);
+- a built-in on the same host or channel.
+
+Built-ins that name neither are never learned. The host counts the one-time approvals
+(`approvals.target`) and decides, in `decideApproval`. It never offers this for destructive tools,
+money tools, tainted runs (only "once" is offered there) or routine runs.
+
+Choosing it stores a grant that covers that target with any input (`grants.target`). Everything
+else still applies: destructive actions and tainted runs ask whatever is granted, and money is
+refused. Settings › Autonomy & safety › Always allowed lists every "always" grant, and you can
+revoke any of them (`GET /api/grants`, `POST /api/grants/:id/revoke`).
 
 **Why:** the biggest lesson from the original app was that approval fatigue is real. So the model
 is: fewer things ask, the ones that do are scoped and batched, and the dangerous edges (untrusted
@@ -202,6 +230,19 @@ connector's page. The flow:
 Agents are told to prefer, in order: Composio, an official MCP server with OAuth, a connector with
 OAuth sign-in, app-only OAuth, then an API key. They never ask anyone to paste a short-lived access
 token.
+
+**"Connect <app>?" instead of "I can't".** When an agent can't reach a service, the system prompt
+and `connector_call`'s errors steer it to `offer_connection { app, reason }`. That tool posts a
+dismissible card, and the host picks the route:
+
+- **Composio**, if the agent has the Composio connector. "Connect with Composio" goes back to the
+  agent with a host-written message to call `connect_app`, which posts the usual sign-in card.
+  The click counts as the approval for that one exact call in that conversation.
+- **Build a connector** otherwise: the agent drafts one, asks for keys and shows the activation card.
+- **Add an MCP server** is always offered and opens MCP servers.
+
+It offers at most once per app per conversation (`connection_offers`, unique on conversation and
+app), and sub-agents can't use it.
 
 **Lifecycle of an agent-built connector:**
 

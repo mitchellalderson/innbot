@@ -20,6 +20,8 @@ const SCOPE_NOTE: Record<ApprovalScope, string> = {
   always: "This tool on this account, from now on. Change it in Settings.",
 };
 
+const LEARNED_NOTE = "Always covers this tool on the same target, with any input. You can revoke it in Settings.";
+
 async function answer(a: Approval, decision: "approve" | "deny", scope?: ApprovalScope) {
   try {
     const res = await api.answerApproval({ params: { id: a.id }, body: { decision, scope } });
@@ -79,7 +81,9 @@ export function ApprovalCard({ approval: a }: { approval: Approval }) {
     await answer(a, decision, scope);
     setBusy(false);
   };
-  const standing = a.allowedScopes.filter((s) => s !== "once");
+  // Learned: the user keeps allowing this target once, so "Always allow this" sits next to Allow once.
+  const learned = !!a.suggestAlways && a.allowedScopes.includes("always");
+  const standing = a.allowedScopes.filter((s) => s !== "once" && !(learned && s === "always"));
 
   return (
     <div
@@ -127,6 +131,11 @@ export function ApprovalCard({ approval: a }: { approval: Approval }) {
           Allow once
           <span className="font-mono text-xs opacity-70">⌘⏎</span>
         </Button>
+        {learned && (
+          <Button variant="secondary" disabled={busy} onClick={() => void go("approve", "always")} title={LEARNED_NOTE}>
+            Always allow this
+          </Button>
+        )}
         {standing.length > 0 && (
           <Menu
             align="start"
@@ -144,6 +153,7 @@ export function ApprovalCard({ approval: a }: { approval: Approval }) {
           <span className="font-mono text-xs text-subtle">Esc</span>
         </Button>
       </div>
+      {learned && <p className="text-xs text-subtle">You've allowed this 3 times lately. {LEARNED_NOTE}</p>}
       {standing.length > 0 && (
         <p className="text-xs text-subtle">
           {standing.map((s) => `${SCOPE_WORD[s].replace("Allow ", "").replace("Always allow this", "Always")}: ${SCOPE_NOTE[s]}`).join(" ")}

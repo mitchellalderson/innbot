@@ -126,3 +126,20 @@ describe("parseMentions", () => {
     expect(parseMentions("hey @Scout and @analyst, mail me@scout.com, @nobody", agents)).toEqual(["1", "2"]);
   });
 });
+
+describe("channel reply rule", () => {
+  const picks: RelevancePick[] = [{ agentId: "a", score: 3, reason: "bug report" }];
+  it("outside the rule nobody replies; a failed call still falls back to the lead", () => {
+    const ch = topic({ hasReplyRule: true });
+    expect(decideRecipients(ch, user(), 0, picks).wake).toEqual([{ agentId: "a", hops: 0 }]);
+    const out = decideRecipients(ch, user(), 0, []);
+    expect(out).toMatchObject({ wake: [], outsideRule: true });
+    expect(decideRecipients(ch, user(), 0, null).wake).toEqual([{ agentId: "lead", hops: 0 }]);
+    expect(decideRecipients(ch, user(["b"]), 0, []).wake).toEqual([{ agentId: "b", hops: 0 }]);
+  });
+  it("the judge gets the rule as well as the roles", async () => {
+    oneShot.mockResolvedValueOnce({ agents: [] });
+    await pickRelevant("hi", [{ id: "x", slug: "scout", name: "Scout", role: "Social", quiet: false }], 1000, "Reply to bug reports");
+    expect(oneShot.mock.lastCall![0].system).toContain('reply rule set by the user: "Reply to bug reports"');
+  });
+});
