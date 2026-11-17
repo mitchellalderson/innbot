@@ -1,0 +1,38 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://api.ahrefs.com/v3/site-explorer/domain-rating?date=2025-11-15&target=ahrefs.com",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "credential": "AHREFS_API_KEY"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"domain_rating\":{\"domain_rating\":91,\"ahrefs_rank\":2}}",
+      "truncated": false
+    }
+  },
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://api.ahrefs.com/v3/site-explorer/backlinks-stats?date=2025-11-15&mode=domain&target=ahrefs.com",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "credential": "AHREFS_API_KEY"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"metrics\":{\"live\":1234567,\"all_time\":9876543,\"live_refdomains\":54321,\"all_time_refdomains\":123456}}",
+      "truncated": false
+    }
+  }
+]

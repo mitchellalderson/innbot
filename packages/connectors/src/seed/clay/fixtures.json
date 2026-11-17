@@ -1,0 +1,21 @@
+[
+  {
+    "request": {
+      "method": "POST",
+      "url": "https://api.clay.com/public/v0/tables/query",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"limit\":2,\"query\":{\"field_mode\":\"names\",\"select\":[{\"as\":\"company_name\",\"field\":\"Company Name\"},{\"as\":\"domain\",\"field\":\"Domain\"}],\"tables\":[{\"id\":\"t_0te9abc\"}]}}",
+      "credential": "CLAY_API_KEY"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":[{\"company_name\":{\"status\":\"success\",\"value\":\"Acme\",\"fields\":null},\"domain\":{\"status\":\"success\",\"value\":\"acme.com\",\"fields\":null}},{\"company_name\":{\"status\":\"success\",\"value\":\"Globex\",\"fields\":null},\"domain\":{\"status\":\"success\",\"value\":\"globex.io\",\"fields\":null}}],\"cursor\":\"c_2\"}",
+      "truncated": false
+    }
+  }
+]

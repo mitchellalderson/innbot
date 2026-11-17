@@ -1,0 +1,21 @@
+[
+  {
+    "request": {
+      "method": "POST",
+      "url": "https://analyticsdata.googleapis.com/v1beta/properties/123456789:runReport",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"dateRanges\":[{\"endDate\":\"today\",\"startDate\":\"28daysAgo\"}],\"dimensions\":[{\"name\":\"date\"}],\"limit\":2,\"metrics\":[{\"name\":\"activeUsers\"},{\"name\":\"sessions\"}]}",
+      "credential": "GOOGLE_ANALYTICS_ACCESS_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"dimensionHeaders\":[{\"name\":\"date\"}],\"metricHeaders\":[{\"name\":\"activeUsers\",\"type\":\"TYPE_INTEGER\"},{\"name\":\"sessions\",\"type\":\"TYPE_INTEGER\"}],\"rows\":[{\"dimensionValues\":[{\"value\":\"20251115\"}],\"metricValues\":[{\"value\":\"412\"},{\"value\":\"530\"}]},{\"dimensionValues\":[{\"value\":\"20251114\"}],\"metricValues\":[{\"value\":\"388\"},{\"value\":\"497\"}]}],\"rowCount\":28,\"metadata\":{\"currencyCode\":\"USD\",\"timeZone\":\"America/Los_Angeles\"},\"kind\":\"analyticsData#runReport\"}",
+      "truncated": false
+    }
+  }
+]

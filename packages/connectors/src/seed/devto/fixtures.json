@@ -1,0 +1,19 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://dev.to/api/articles?per_page=2&tag=inngest",
+      "headers": {
+        "Accept": "application/vnd.forem.api-v1+json"
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[{\"type_of\":\"article\",\"id\":3018315,\"title\":\"Asynchronous jobs made easy with Inngest\",\"description\":\"Queues without the queue.\",\"url\":\"https://dev.to/ishan/asynchronous-jobs-made-easy-with-inngest-2c1a\",\"comments_count\":4,\"public_reactions_count\":37,\"published_timestamp\":\"2025-11-12T18:01:50Z\",\"tag_list\":[\"inngest\",\"typescript\"],\"user\":{\"username\":\"ishan\"}},{\"type_of\":\"article\",\"id\":3011200,\"title\":\"Durable functions in Next.js\",\"description\":\"Steps, retries and sleeps.\",\"url\":\"https://dev.to/marta/durable-functions-in-nextjs-4k2b\",\"comments_count\":1,\"public_reactions_count\":12,\"published_timestamp\":\"2025-11-09T10:00:00Z\",\"tag_list\":[\"inngest\",\"nextjs\"],\"user\":{\"username\":\"marta\"}}]",
+      "truncated": false
+    }
+  }
+]

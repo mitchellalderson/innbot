@@ -103,6 +103,34 @@ describe("critical path", () => {
     expect((res.output as any).posts.length).toBeGreaterThan(0);
   });
 
+  it("every seed validates cleanly and has a recorded example for its first read tool", () => {
+    const pkgs = seedPackages();
+    expect(new Set(pkgs.map((p) => p.manifest.name)).size).toBe(pkgs.length);
+    const problems = pkgs.flatMap((p) => {
+      const name = p.manifest.name;
+      const v = validatePackage(p.manifest, p.files);
+      const firstRead = p.manifest.tools.find((t) => t.effect === "read");
+      return [
+        ...v.errors.map((e) => `${name}: ${e.code} ${e.message}`),
+        ...v.warnings.map((w) => `${name}: warning ${w.code}`),
+        ...(firstRead && !p.examples.some((e) => e.tool === firstRead.name) ? [`${name}: no example for ${firstRead.name}`] : []),
+        ...(firstRead && p.fixtures.length === 0 ? [`${name}: no fixtures`] : []),
+        ...p.manifest.credentials.filter((c) => !/^[A-Z][A-Z0-9_]+$/.test(c.name)).map((c) => `${name}: credential ${c.name}`),
+      ];
+    });
+    expect(problems).toEqual([]);
+  });
+
+  it("a pool connector (Attio) replays its search offline through the WASM driver", async () => {
+    const attio = seedPackages().find((p) => p.manifest.name === "attio")!;
+    const bridge = createHttpBridge({ manifest: attio.manifest, getSecret: async () => null, recorder: memoryRecorder("replay", attio.fixtures), rateLimiter: createTokenBucketLimiter(), fetchImpl: noNetwork });
+    const ex = attio.examples[0]!;
+    const res = await wasmDriver.run({ manifest: attio.manifest, files: attio.files, tool: ex.tool, input: ex.input, storage: {} }, bridge);
+    expect(res.error).toBeNull();
+    expect(res.replayed).toBe(true);
+    expect((res.output as any).records.map((r: any) => r.object)).toEqual(["companies", "people"]);
+  });
+
   it("WASM driver runs a seed tool end to end from a recording", async () => {
     const ex = hn.examples[0]!;
     const res = await wasmDriver.run({ manifest: hn.manifest, files: hn.files, tool: ex.tool, input: ex.input, storage: {} }, hnReplay());

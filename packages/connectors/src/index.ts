@@ -25,5 +25,5 @@ export { inngestSandboxDriver, createInngestSandboxDriver, SHIM_NAME } from "./d
 export type { InngestSandboxDriverOptions, SandboxSdk } from "./drivers/inngest-sandbox";
 export { selectDriver, driverChoice } from "./drivers/select";
 export type { DriverChoice } from "./drivers/select";
-export { seedPackages, seedFixtures, rssPackage, rssManifest } from "./seed";
+export { seedPackages, seedFixtures, rssPackage, rssManifest, templatePackage } from "./seed";
 export type { SeedPackage } from "./seed";

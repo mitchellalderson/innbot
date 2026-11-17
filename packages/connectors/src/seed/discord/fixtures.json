@@ -1,0 +1,21 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://discord.com/api/v10/channels/1200000000000000000/messages?limit=2",
+      "headers": {
+        "Accept": "application/json",
+        "User-Agent": "DiscordBot (https://github.com/inngest, 1)"
+      },
+      "credential": "DISCORD_BOT_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[{\"id\":\"1300000000000000002\",\"channel_id\":\"1200000000000000000\",\"author\":{\"id\":\"99\",\"username\":\"mira\"},\"content\":\"Is there a guide for running agents on step.ai?\",\"timestamp\":\"2025-11-15T09:00:00.000000+00:00\",\"edited_timestamp\":null},{\"id\":\"1300000000000000001\",\"channel_id\":\"1200000000000000000\",\"author\":{\"id\":\"98\",\"username\":\"theo\"},\"content\":\"Loving the new realtime streams.\",\"timestamp\":\"2025-11-15T08:59:00.000000+00:00\",\"edited_timestamp\":null}]",
+      "truncated": false
+    }
+  }
+]

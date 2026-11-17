@@ -1,0 +1,20 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://www.googleapis.com/youtube/v3/search?maxResults=2&order=relevance&part=snippet&q=durable%20workflows&type=video",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "credential": "YOUTUBE_API_KEY"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"kind\":\"youtube#searchListResponse\",\"nextPageToken\":\"CAIQAA\",\"regionCode\":\"US\",\"pageInfo\":{\"totalResults\":1000000,\"resultsPerPage\":2},\"items\":[{\"kind\":\"youtube#searchResult\",\"id\":{\"kind\":\"youtube#video\",\"videoId\":\"a1B2c3D4e5F\"},\"snippet\":{\"publishedAt\":\"2025-11-10T15:00:00Z\",\"channelId\":\"UCabc123\",\"title\":\"Durable workflows in 10 minutes\",\"description\":\"Build a retrying, resumable pipeline.\",\"channelTitle\":\"Inngest\"}},{\"kind\":\"youtube#searchResult\",\"id\":{\"kind\":\"youtube#video\",\"videoId\":\"Z9y8X7w6V5u\"},\"snippet\":{\"publishedAt\":\"2025-11-02T12:00:00Z\",\"channelId\":\"UCdef456\",\"title\":\"Why your background jobs need durability\",\"description\":\"A talk on failure modes.\",\"channelTitle\":\"Backend Weekly\"}}]}",
+      "truncated": false
+    }
+  }
+]

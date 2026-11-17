@@ -1,0 +1,20 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://us1.api.mailchimp.com/3.0/lists?count=2&fields=lists.id%2Clists.name%2Clists.stats%2Ctotal_items",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "credential": "MAILCHIMP_API_KEY"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"lists\":[{\"id\":\"a1b2c3d4e5\",\"name\":\"Newsletter\",\"stats\":{\"member_count\":15200,\"unsubscribe_count\":310,\"open_rate\":41.2,\"click_rate\":3.1,\"campaign_last_sent\":\"2025-11-13T15:00:00+00:00\"}},{\"id\":\"f6g7h8i9j0\",\"name\":\"Product updates\",\"stats\":{\"member_count\":8400,\"unsubscribe_count\":95,\"open_rate\":46.8,\"click_rate\":5.4,\"campaign_last_sent\":\"2025-11-06T15:00:00+00:00\"}}],\"total_items\":2}",
+      "truncated": false
+    }
+  }
+]

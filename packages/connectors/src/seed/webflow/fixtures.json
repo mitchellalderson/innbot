@@ -1,0 +1,20 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://api.webflow.com/v2/collections/6650c0ffee0000000000b106/items?limit=2",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "credential": "WEBFLOW_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"items\":[{\"id\":\"62b720ef280c7a7a3be8cabe\",\"lastPublished\":\"2025-11-10T13:35:20.878Z\",\"lastUpdated\":\"2025-11-10T13:30:00.000Z\",\"createdOn\":\"2025-11-09T14:51:27.809Z\",\"fieldData\":{\"name\":\"Durable agents, explained\",\"slug\":\"durable-agents-explained\"},\"isArchived\":false,\"isDraft\":false},{\"id\":\"62c880ef281c7b7b4cf9dabc\",\"lastPublished\":null,\"lastUpdated\":\"2025-11-14T09:00:00.000Z\",\"createdOn\":\"2025-11-14T09:00:00.000Z\",\"fieldData\":{\"name\":\"Launch week recap\",\"slug\":\"launch-week-recap\"},\"isArchived\":false,\"isDraft\":true}],\"pagination\":{\"limit\":2,\"offset\":0,\"total\":14}}",
+      "truncated": false
+    }
+  }
+]

@@ -1,0 +1,40 @@
+[
+  {
+    "request": {
+      "method": "POST",
+      "url": "https://api.buffer.com",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"query\":\"query { account { organizations { id name } } }\",\"variables\":{}}",
+      "credential": "BUFFER_API_KEY"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"account\":{\"organizations\":[{\"id\":\"org_6650a1\",\"name\":\"Inngest\"}]}}}",
+      "truncated": false
+    }
+  },
+  {
+    "request": {
+      "method": "POST",
+      "url": "https://api.buffer.com",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"query\":\"query { channels(input: { organizationId: \\\"org_6650a1\\\" }) { id name displayName service isQueuePaused } }\",\"variables\":{}}",
+      "credential": "BUFFER_API_KEY"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"channels\":[{\"id\":\"ch_6650b1\",\"name\":\"inngest\",\"displayName\":\"Inngest\",\"service\":\"linkedin\",\"isQueuePaused\":false},{\"id\":\"ch_6650b2\",\"name\":\"inngest\",\"displayName\":\"@inngest\",\"service\":\"twitter\",\"isQueuePaused\":false}]}}",
+      "truncated": false
+    }
+  }
+]

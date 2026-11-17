@@ -1,0 +1,20 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://mastodon.social/api/v1/timelines/tag/devtools?limit=2",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "credential": "MASTODON_ACCESS_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "[{\"id\":\"115500000000000001\",\"created_at\":\"2025-11-15T18:01:50.000Z\",\"url\":\"https://mastodon.social/@devrel/115500000000000001\",\"visibility\":\"public\",\"language\":\"en\",\"content\":\"<p>New post on durable functions for <a href=\\\"https://mastodon.social/tags/devtools\\\">#devtools</a> folks &amp; friends</p>\",\"replies_count\":1,\"reblogs_count\":3,\"favourites_count\":12,\"account\":{\"id\":\"1\",\"username\":\"devrel\",\"acct\":\"devrel\",\"display_name\":\"Dev Rel\"}},{\"id\":\"115500000000000002\",\"created_at\":\"2025-11-15T16:20:00.000Z\",\"url\":\"https://fosstodon.org/@builder/115499\",\"visibility\":\"public\",\"language\":\"en\",\"content\":\"<p>What's your favourite <a href=\\\"https://mastodon.social/tags/devtools\\\">#devtools</a> launch this month?</p>\",\"replies_count\":8,\"reblogs_count\":0,\"favourites_count\":4,\"account\":{\"id\":\"2\",\"username\":\"builder\",\"acct\":\"builder@fosstodon.org\",\"display_name\":\"Builder\"}}]",
+      "truncated": false
+    }
+  }
+]

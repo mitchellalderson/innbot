@@ -1,0 +1,20 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://graph.threads.com/v1.0/me/threads?fields=id%2Ctext%2Cpermalink%2Ctimestamp%2Cmedia_type%2Cis_quote_post&limit=2",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "credential": "THREADS_ACCESS_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":[{\"id\":\"18050000000000001\",\"media_product_type\":\"THREADS\",\"media_type\":\"TEXT_POST\",\"text\":\"Shipped: realtime streaming for agent runs.\",\"permalink\":\"https://www.threads.com/@inngest/post/DAbc1\",\"timestamp\":\"2025-11-14T15:00:00+0000\",\"is_quote_post\":false},{\"id\":\"18050000000000002\",\"media_product_type\":\"THREADS\",\"media_type\":\"IMAGE\",\"text\":\"Office hours today at 10am PT.\",\"permalink\":\"https://www.threads.com/@inngest/post/DAbc2\",\"timestamp\":\"2025-11-12T16:00:00+0000\",\"is_quote_post\":false}],\"paging\":{\"cursors\":{\"before\":\"BEFORE\",\"after\":\"AFTER\"}}}",
+      "truncated": false
+    }
+  }
+]

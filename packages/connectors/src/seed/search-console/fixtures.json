@@ -1,0 +1,21 @@
+[
+  {
+    "request": {
+      "method": "POST",
+      "url": "https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Ainngest.com/searchAnalytics/query",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"dimensions\":[\"query\"],\"endDate\":\"2025-11-13\",\"rowLimit\":2,\"startDate\":\"2025-10-17\"}",
+      "credential": "SEARCH_CONSOLE_ACCESS_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"rows\":[{\"keys\":[\"inngest\"],\"clicks\":1200,\"impressions\":4500,\"ctr\":0.2667,\"position\":1.1},{\"keys\":[\"durable functions\"],\"clicks\":40,\"impressions\":2100,\"ctr\":0.019,\"position\":8.4}],\"responseAggregationType\":\"byProperty\"}",
+      "truncated": false
+    }
+  }
+]

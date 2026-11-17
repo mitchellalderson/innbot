@@ -1,0 +1,22 @@
+[
+  {
+    "request": {
+      "method": "POST",
+      "url": "https://api.producthunt.com/v2/api/graphql",
+      "headers": {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      "body": "{\"query\":\"query($first: Int!, $order: PostsOrder, $after: DateTime, $featured: Boolean, $topic: String) {\\n  posts(first: $first, order: $order, postedAfter: $after, featured: $featured, topic: $topic) {\\n    edges { node { id name slug tagline url website votesCount commentsCount createdAt dailyRank } }\\n  }\\n}\",\"variables\":{\"after\":\"2026-11-16T00:00:00Z\",\"first\":2,\"order\":\"VOTES\"}}",
+      "credential": "PRODUCTHUNT_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":{\"posts\":{\"edges\":[{\"node\":{\"id\":\"1001\",\"name\":\"Agent Kit\",\"slug\":\"agent-kit\",\"tagline\":\"Build durable AI agents\",\"url\":\"https://www.producthunt.com/posts/agent-kit\",\"website\":\"https://www.producthunt.com/r/abc\",\"votesCount\":512,\"commentsCount\":48,\"createdAt\":\"2025-11-15T08:01:00Z\",\"dailyRank\":1}},{\"node\":{\"id\":\"1002\",\"name\":\"Launch Notes\",\"slug\":\"launch-notes\",\"tagline\":\"Changelogs people read\",\"url\":\"https://www.producthunt.com/posts/launch-notes\",\"website\":\"https://www.producthunt.com/r/def\",\"votesCount\":301,\"commentsCount\":22,\"createdAt\":\"2025-11-15T08:01:00Z\",\"dailyRank\":2}}]}}}",
+      "truncated": false
+    }
+  }
+]
