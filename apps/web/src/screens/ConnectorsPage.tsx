@@ -125,7 +125,7 @@ function ConnectorDetail({ id }: { id: string }) {
       {back}
       <PageHeader
         title={pkg.title}
-        sub={pkg.description}
+        sub={pkg.name === "composio" && sharedComposio ? pkg.description.replace(/ Get an API key.*$/, " Set up on this server: no key needed.") : pkg.description}
         actions={
           <Button variant="ghost" size="sm" className="text-danger-text" icon={<Trash2 size={14} strokeWidth={1.75} />} onClick={() => setRemoving(true)}>
             Remove
