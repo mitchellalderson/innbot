@@ -61,17 +61,19 @@ export function IconButton({
 
 export function Tooltip({ text, children, side = "top" }: { text: ReactNode; children: ReactNode; side?: "top" | "bottom" | "right" }) {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  // Where it ends up after measuring: flipped if the preferred side has no room, kept on screen.
+  const [placed, setPlaced] = useState<{ left: number; top: number } | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
+  const tip = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const show = (delay: number) => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       const el = ref.current?.firstElementChild ?? ref.current;
       if (!el) return;
-      const r = el.getBoundingClientRect();
-      if (side === "right") setPos({ x: r.right + 6, y: r.top + r.height / 2 });
-      else setPos({ x: r.left + r.width / 2, y: side === "top" ? r.top - 6 : r.bottom + 6 });
+      setAnchor(el.getBoundingClientRect());
+      setPlaced(null);
       setOpen(true);
     }, delay);
   };
@@ -80,19 +82,22 @@ export function Tooltip({ text, children, side = "top" }: { text: ReactNode; chi
     setOpen(false);
   };
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  useLayoutEffect(() => {
+    if (!open || !anchor || !tip.current || placed) return;
+    const t = tip.current.getBoundingClientRect();
+    setPlaced(placeTooltip(side, anchor, { width: t.width, height: t.height }, { width: window.innerWidth, height: window.innerHeight }));
+  }, [open, anchor, placed, side]);
   return (
     <span ref={ref} className="contents" onMouseEnter={() => show(400)} onMouseLeave={hide} onFocus={() => show(0)} onBlur={hide}>
       {children}
-      {open && pos &&
+      {open && anchor &&
         createPortal(
           <div
+            ref={tip}
             role="tooltip"
             className="pointer-events-none fixed z-tooltip max-w-[240px] rounded-sm bg-surface-3 px-2 py-1 text-xs text-text fade-in"
-            style={{
-              left: pos.x,
-              top: pos.y,
-              transform: side === "top" ? "translate(-50%, -100%)" : side === "bottom" ? "translate(-50%, 0)" : "translate(0, -50%)",
-            }}
+            // Rendered once off-screen to measure, then placed.
+            style={placed ? { left: placed.left, top: placed.top } : { left: -9999, top: -9999, visibility: "hidden" }}
           >
             {text}
           </div>,
@@ -100,6 +105,35 @@ export function Tooltip({ text, children, side = "top" }: { text: ReactNode; chi
         )}
     </span>
   );
+}
+
+const TIP_GAP = 6;
+const TIP_MARGIN = 8;
+
+/**
+ * Top-left position for a tooltip of `size` next to `anchor`. Prefers `side`, flips to the
+ * opposite side when it would leave the viewport, and keeps it within an 8px margin.
+ */
+export function placeTooltip(
+  side: "top" | "bottom" | "right",
+  anchor: { left: number; top: number; right: number; bottom: number; width: number; height: number },
+  size: { width: number; height: number },
+  viewport: { width: number; height: number },
+): { left: number; top: number } {
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, Math.max(lo, hi)));
+  if (side === "right") {
+    let left = anchor.right + TIP_GAP;
+    if (left + size.width > viewport.width - TIP_MARGIN) left = anchor.left - TIP_GAP - size.width; // flip left
+    const top = anchor.top + anchor.height / 2 - size.height / 2;
+    return { left: clamp(left, TIP_MARGIN, viewport.width - TIP_MARGIN - size.width), top: clamp(top, TIP_MARGIN, viewport.height - TIP_MARGIN - size.height) };
+  }
+  const above = anchor.top - TIP_GAP - size.height;
+  const below = anchor.bottom + TIP_GAP;
+  let top = side === "top" ? above : below;
+  if (side === "top" && above < TIP_MARGIN) top = below;
+  if (side === "bottom" && below + size.height > viewport.height - TIP_MARGIN && above >= TIP_MARGIN) top = above;
+  const left = anchor.left + anchor.width / 2 - size.width / 2;
+  return { left: clamp(left, TIP_MARGIN, viewport.width - TIP_MARGIN - size.width), top };
 }
 
 // ---- Status --------------------------------------------------------------------------------
