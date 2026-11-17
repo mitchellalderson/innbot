@@ -7,6 +7,7 @@ import type {
   Channel,
   OutboxItem,
   Post,
+  PostAttachment,
   Routine,
   Run,
   RunPhase,
@@ -53,6 +54,8 @@ export type PendingSend = {
   clientId: string;
   channelId: string;
   text: string;
+  /** Files sent with it (already uploaded), shown as chips and resent on Retry. */
+  files?: Extract<PostAttachment, { type: "file" }>[];
   status: "sending" | "failed";
   at: string;
 };
@@ -221,13 +224,14 @@ export async function loadTasks() {
 
 // ---- Sending -------------------------------------------------------------------------------
 
-export async function sendMessage(channelId: string, text: string, clientId: string = crypto.randomUUID()) {
+export async function sendMessage(channelId: string, text: string, clientId: string = crypto.randomUUID(), files?: PendingSend["files"]) {
   const at = new Date().toISOString();
   set({
-    pending: [...get().pending.filter((p) => p.clientId !== clientId), { clientId, channelId, text, status: "sending", at }],
+    pending: [...get().pending.filter((p) => p.clientId !== clientId), { clientId, channelId, text, files, status: "sending", at }],
   });
   try {
-    const res = await api.sendMessage({ params: { id: channelId }, body: { text, clientId } });
+    const fileIds = files?.length ? files.map((f) => f.fileId) : undefined;
+    const res = await api.sendMessage({ params: { id: channelId }, body: { text, clientId, fileIds } });
     applyPost(res.post);
     set({ pending: get().pending.filter((p) => p.clientId !== clientId) });
     return res;

@@ -14,6 +14,7 @@ export type Panel =
   | { kind: "info" } // side panel for the current conversation (agent or channel)
   | { kind: "run"; runId: string }
   | { kind: "conversation"; conversationId: string }
+  | { kind: "file"; fileId: string; name?: string } // preview of a file sent in chat
   | null;
 
 export type Theme = "system" | "light" | "dark";

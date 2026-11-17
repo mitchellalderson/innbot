@@ -1,11 +1,15 @@
 // Composer (§8.5, DESIGN §6.11): Enter sends, Shift+Enter newline, `@` completion,
-// queued-while-working hint, Stop, offline state.
+// queued-while-working hint, Stop, offline state. Files: paperclip, paste images, chips with
+// upload progress; Send waits for uploads in flight (drop is handled by the conversation).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, AtSign, Square } from "lucide-react";
+import { ArrowUp, AtSign, Paperclip, Square } from "lucide-react";
 import type { Channel } from "@innbot/shared";
 import { sendMessage, useApp } from "../store/app";
 import { api } from "../lib/api";
-import { Avatar, IconButton, cx } from "./ui";
+import { Avatar, IconButton, Spinner, Tooltip, cx } from "./ui";
+import { addFiles, chipsFor, clearChips, removeChip, retryChip, useUploads } from "../lib/files";
+import { chipSummary, type Chip } from "../lib/fileChips";
+import { ComposerChip, type FileAttachment } from "./FileChips";
 
 export function Composer({
   channel,
@@ -30,13 +34,19 @@ export function Composer({
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const offline = conn !== "online";
+  const chips = useUploads((s) => chipsFor(s, channel.id));
+  const files = chipSummary(chips);
+  /** Send was pressed while files were still uploading. */
+  const [waiting, setWaiting] = useState(false);
 
   // Per-channel draft, kept for the session.
   const drafts = useRef<Record<string, string>>({});
   useEffect(() => {
     setText(drafts.current[channel.id] ?? "");
     setMention(null);
+    setWaiting(false);
     ta.current?.focus();
   }, [channel.id]);
   useEffect(() => {
@@ -92,13 +102,33 @@ export function Composer({
     });
   };
 
-  const send = () => {
-    const t = text.trim();
-    if (!t || offline) return;
+  const deliver = (t: string, done: Chip[]) => {
+    const attached: FileAttachment[] = done
+      .filter((c) => c.status === "done" && c.file)
+      .map((c) => ({ type: "file", fileId: c.file!.id, name: c.file!.name, mime: c.file!.mime, size: c.file!.size, kind: c.file!.kind }));
     setText("");
     drafts.current[channel.id] = "";
-    void sendMessage(channel.id, t).catch(() => undefined);
+    clearChips(channel.id);
+    void sendMessage(channel.id, t, undefined, attached.length ? attached : undefined).catch(() => undefined);
   };
+
+  const send = () => {
+    const t = text.trim();
+    if ((!t && !chips.length) || offline || files.blocked) return;
+    if (files.busy) {
+      setWaiting(true);
+      return;
+    }
+    deliver(t, chips);
+  };
+
+  // Send once the last upload lands; an upload that fails cancels the wait.
+  useEffect(() => {
+    if (!waiting || files.busy) return;
+    setWaiting(false);
+    if (!files.blocked && !offline) deliver(text.trim(), chips);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, files.busy]);
 
   const stop = () => {
     for (const id of activeRunIds) void api.stopRun({ params: { id } });
@@ -106,7 +136,11 @@ export function Composer({
 
   const hint = offline
     ? "Reconnecting…"
-    : working
+    : waiting
+      ? "Sends when the uploads finish."
+      : files.blocked
+        ? "Remove or retry the files that didn't upload."
+        : working
       ? `${workingNames?.length ? workingNames.join(" and ") : ownerName} will read this at ${workingNames && workingNames.length > 1 ? "their" : "its"} next step. Stop ends the run.`
       : null;
 
@@ -136,6 +170,13 @@ export function Composer({
         </div>
       )}
       <div className="rounded-lg border border-strong bg-surface-1 p-3 focus-within:border-focus focus-within:ring-1 focus-within:ring-focus">
+        {chips.length > 0 && (
+          <div className="mb-2 flex max-h-[136px] flex-wrap gap-2 overflow-y-auto" aria-label="Attached files">
+            {chips.map((c) => (
+              <ComposerChip key={c.key} chip={c} onRemove={() => removeChip(channel.id, c.key)} onRetry={() => retryChip(channel.id, c.key)} />
+            ))}
+          </div>
+        )}
         <textarea
           ref={ta}
           rows={1}
@@ -147,6 +188,12 @@ export function Composer({
             updateMention(e.target.value, e.target.selectionStart);
           }}
           onClick={(e) => updateMention(text, e.currentTarget.selectionStart)}
+          onPaste={(e) => {
+            const images = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+            if (!images.length) return;
+            e.preventDefault();
+            addFiles(channel.id, images);
+          }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (mention && options.length) {
@@ -163,6 +210,21 @@ export function Composer({
           className="block max-h-[240px] w-full resize-none bg-transparent text-md text-text outline-none placeholder:text-subtle"
         />
         <div className="mt-2 flex items-center gap-1">
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              addFiles(channel.id, [...(e.target.files ?? [])]);
+              e.target.value = "";
+            }}
+          />
+          <Tooltip text="Up to 10 files, 25 MB each">
+            <button type="button" aria-label="Attach files" className="icon-btn" onClick={() => picker.current?.click()}>
+              <Paperclip size={20} strokeWidth={1.5} />
+            </button>
+          </Tooltip>
           <IconButton
             label="Mention an agent"
             onClick={() => {
@@ -191,11 +253,12 @@ export function Composer({
             <button
               type="button"
               onClick={send}
-              disabled={!text.trim() || offline}
-              aria-label="Send"
+              disabled={(!text.trim() && !chips.length) || offline || files.blocked}
+              aria-label={waiting ? "Sending when uploads finish" : "Send"}
+              aria-busy={waiting}
               className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-md bg-accent text-on-accent transition-colors duration-fast hover:bg-accent-hover active:bg-accent-pressed disabled:bg-surface-3 disabled:text-disabled"
             >
-              <ArrowUp size={16} strokeWidth={1.75} />
+              {waiting ? <Spinner size={14} /> : <ArrowUp size={16} strokeWidth={1.75} />}
             </button>
           </div>
         </div>
