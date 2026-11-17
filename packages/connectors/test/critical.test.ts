@@ -111,6 +111,23 @@ describe("critical path", () => {
     expect((res.output as any).stories.length).toBeGreaterThan(0);
   });
 
+  it("WASM driver polls a seed watch from a recording: stable ids, a cursor, GET only", async () => {
+    const ex = hn.watchExamples![0]!;
+    const res = await wasmDriver.runWatch!({ manifest: hn.manifest, files: hn.files, watch: ex.watch, state: {}, params: ex.params }, hnReplay());
+    expect(res.error).toBeNull();
+    expect(res.replayed).toBe(true);
+    expect(res.events.length).toBeGreaterThan(0);
+    expect(res.events[0]).toMatchObject({ id: expect.any(String), title: expect.any(String) });
+    expect(typeof res.state.since).toBe("number");
+
+    const m = manifest({ watches: [{ name: "poke", description: "", intervalSeconds: 60 }] });
+    const files = { "tools/fetch_thing.lua": "return function() end", "watches/poke.lua": 'return function() innbot.http.request({ method = "POST", url = "https://api.example.org/x" }) end' };
+    const post = await wasmDriver.runWatch!({ manifest: m, files, watch: "poke", state: {}, params: {} }, async () => ok({}) as never);
+    expect(post.error).toMatch(/only GET/);
+    // Every declared watch needs its file.
+    expect(validatePackage(m, { "tools/fetch_thing.lua": files["tools/fetch_thing.lua"] }).errors.map((e) => e.code)).toContain("watch_file_missing");
+  });
+
   it("sandbox driver sets up once and runs the tool through the innbot-http shim (mocked step)", async () => {
     // Stand-in for step.sandbox: records steps and runs the real run.lua in one shared wasmoon
     // factory, with io.popen routed to the real shim handler from inngest/experimental.
@@ -161,7 +178,7 @@ describe("critical path", () => {
     expect((res.output as any).stories.length).toBeGreaterThan(0);
     expect(steps[0]!.opts.name).toMatch(/^innbot-hackernews-[0-9a-f]{16}$/);
     expect(steps.some((s) => s.id.includes("install-lua"))).toBe(true);
-    expect(steps.filter((s) => s.op === "write").length).toBe(5); // 3 harness + 2 tools
+    expect(steps.filter((s) => s.op === "write").length).toBe(6); // 3 harness + 2 tools + 1 watch
     const call = steps.find((s) => s.id.includes("-call-"))!;
     expect(call.opts.shims[0]).toMatchObject({ name: SHIM_NAME, stdin: true });
   });

@@ -11,6 +11,8 @@ export interface ValidationIssue {
     | "credential_host"
     | "tool_duplicate"
     | "tool_file_missing"
+    | "watch_invalid"
+    | "watch_file_missing"
     | "file_unexpected"
     | "file_too_large"
     | "secret_literal"
@@ -38,7 +40,10 @@ export interface ValidationResult {
 
 export const MAX_FILE_BYTES = 128 * 1024;
 export const MAX_PACKAGE_BYTES = 512 * 1024;
-const FILE_PATH = /^(tools|lib)\/[a-z][a-z0-9_]{0,47}\.lua$/;
+const FILE_PATH = /^(tools|lib|watches)\/[a-z][a-z0-9_]{0,47}\.lua$/;
+const WATCH_NAME = /^[a-z][a-z0-9_]{0,47}$/;
+/** Watches poll no faster than once a minute. */
+export const MIN_WATCH_INTERVAL_SECONDS = 60;
 const CREDENTIAL_NAME = /^[A-Z][A-Z0-9_]{1,63}$/;
 
 /** Key-like literals. Matched against the raw source, comments included. */
@@ -267,7 +272,7 @@ export function validatePackage(manifest: unknown, files: Record<string, string>
   for (const [path, src] of Object.entries(files)) {
     total += Buffer.byteLength(src, "utf8");
     if (!FILE_PATH.test(path)) {
-      errors.push({ code: "file_unexpected", message: `File "${path}" is not allowed. Use tools/<name>.lua or lib/<name>.lua.`, path });
+      errors.push({ code: "file_unexpected", message: `File "${path}" is not allowed. Use tools/<name>.lua, watches/<name>.lua or lib/<name>.lua.`, path });
       continue;
     }
     if (Buffer.byteLength(src, "utf8") > MAX_FILE_BYTES) {
@@ -303,7 +308,25 @@ export function validatePackage(manifest: unknown, files: Record<string, string>
       });
     }
   });
+  // Watches: each declared watch needs its file; they poll at most once a minute.
+  const seenWatches = new Set<string>();
+  m.watches.forEach((w, i) => {
+    const p = `manifest.watches[${i}]`;
+    if (!WATCH_NAME.test(w.name)) errors.push({ code: "watch_invalid", message: `Watch "${w.name}" needs a name like new_items (lowercase, digits, underscores).`, path: `${p}.name` });
+    if (seenWatches.has(w.name)) errors.push({ code: "watch_invalid", message: `Watch "${w.name}" is declared twice.`, path: p });
+    seenWatches.add(w.name);
+    if (w.intervalSeconds < MIN_WATCH_INTERVAL_SECONDS) {
+      errors.push({ code: "watch_invalid", message: `Watch "${w.name}" polls every ${w.intervalSeconds}s. The shortest interval is ${MIN_WATCH_INTERVAL_SECONDS}s.`, path: `${p}.intervalSeconds` });
+    }
+    if (files[`watches/${w.name}.lua`] === undefined) {
+      errors.push({ code: "watch_file_missing", message: `Watch "${w.name}" has no watches/${w.name}.lua.`, path: p });
+    }
+  });
   for (const path of Object.keys(files)) {
+    const wm = /^watches\/(.+)\.lua$/.exec(path);
+    if (wm && !seenWatches.has(wm[1]!)) {
+      warnings.push({ code: "unused_file", message: `File "${path}" is not a declared watch and will not run.`, path });
+    }
     const tm = /^tools\/(.+)\.lua$/.exec(path);
     if (tm && !seenTools.has(tm[1]!)) {
       warnings.push({ code: "unused_file", message: `File "${path}" is not a declared tool and will not run.`, path });

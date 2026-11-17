@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import type { ConnectorDriver, ConnectorRunRequest, ConnectorRunResult, HttpBridge, SandboxStepContext } from "../types";
+import type { ConnectorDriver, ConnectorRunRequest, ConnectorRunResult, HttpBridge, SandboxStepContext, WatchRunRequest, WatchRunResult } from "../types";
 import { harnessFiles, parseEnvelope } from "../harness";
 import { hashPackage } from "../validate";
-import { failure, luaTransport, preflight, toRunResult } from "./common";
+import { failure, luaTransport, preflight, readOnlyBridge, toRunResult, toWatchResult, watchAsRun, watchFailure, watchPreflight } from "./common";
 
 /** The SDK pieces this driver needs. Defaults to `inngest/experimental`; tests may pass their own. */
 export interface SandboxSdk {
@@ -48,11 +48,10 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
   const root = opts.root ?? "/tmp/innbot";
   let sdkPromise: Promise<SandboxSdk> | null = opts.sdk ? Promise.resolve(opts.sdk) : null;
 
-  return {
-    kind: "inngest-sandbox",
-    async run(req: ConnectorRunRequest, bridge: HttpBridge, ctx?: SandboxStepContext): Promise<ConnectorRunResult> {
+  /** Runs a tool, or (watch) a watch shaped as a tool call: `run.lua --watch <name>`. */
+  const exec = async (req: ConnectorRunRequest, bridge: HttpBridge, ctx: SandboxStepContext | undefined, watch: boolean): Promise<ConnectorRunResult> => {
       const started = Date.now();
-      const refused = preflight(req);
+      const refused = watch ? null : preflight(req);
       if (refused) return failure(req, "inngest-sandbox", started, refused);
       const step = ctx?.step;
       if (!step?.sandbox?.create) {
@@ -84,7 +83,7 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
         // ---- One-time setup: lua5.4 and the files, guarded by a ready marker
         const check = await sb.commands.run(id("check"), ["sh", "-c", `test -f ${dir}/.ready && command -v lua5.4 >/dev/null`], { timeout: "30s" });
         if (check.exitCode !== 0) {
-          const install = await sb.commands.run(id("install-lua"), ["sh", "-c", `${INSTALL_LUA}\nmkdir -p ${dir}/tools ${dir}/lib ${dir}/calls`], { timeout: "5m" });
+          const install = await sb.commands.run(id("install-lua"), ["sh", "-c", `${INSTALL_LUA}\nmkdir -p ${dir}/tools ${dir}/lib ${dir}/watches ${dir}/calls`], { timeout: "5m" });
           if (install.exitCode !== 0) {
             const tail = String(install.stderr || install.stdout || "").trim().slice(-600);
             return failure(req, "inngest-sandbox", started, `Could not install lua5.4 in the sandbox (apt-get failed, exit ${install.exitCode}). ${tail}`.trim());
@@ -99,7 +98,7 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
         // ---- The call. Input and storage go in through the environment (kept out of the trace).
         const inputJson = JSON.stringify(req.input ?? {});
         const storageJson = JSON.stringify(req.storage ?? {});
-        const callId = shortHash(`${req.tool}\n${inputJson}\n${storageJson}`);
+        const callId = shortHash(`${watch ? "watch:" : ""}${req.tool}\n${inputJson}\n${storageJson}`);
         const inPath = `${dir}/calls/${callId}.in.json`;
         const stPath = `${dir}/calls/${callId}.storage.json`;
         // req.tool is validated against /^[a-z][a-z0-9_]{0,47}$/, so it is safe in the script.
@@ -107,7 +106,7 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
           `cd ${dir}`,
           `printf '%s' "$INNBOT_INPUT" > ${inPath}`,
           `printf '%s' "$INNBOT_STORAGE" > ${stPath}`,
-          `lua5.4 run.lua ${req.tool} ${inPath} ${stPath}`,
+          `lua5.4 run.lua ${watch ? "--watch " : ""}${req.tool} ${inPath} ${stPath}`,
           `code=$?; rm -f ${inPath} ${stPath}; exit $code`,
         ].join("\n");
 
@@ -119,7 +118,7 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
           },
         });
 
-        const res = await sb.commands.run(id(`call-${req.tool}-${callId}`), ["sh", "-c", script], {
+        const res = await sb.commands.run(id(`${watch ? "watch" : "call"}-${req.tool}-${callId}`), ["sh", "-c", script], {
           cwd: dir,
           timeout: `${timeoutS + 10}s`,
           environment: { INNBOT_INPUT: inputJson, INNBOT_STORAGE: storageJson, INNBOT_DEADLINE_SECONDS: String(timeoutS) },
@@ -136,6 +135,14 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
         const stats = { calls: Math.max(transport.stats.calls, env.httpCalls), replayed: transport.stats.replayed };
         return toRunResult(env, req, "inngest-sandbox", started, stats);
       }
+  };
+  return {
+    kind: "inngest-sandbox",
+    run: (req, bridge, ctx) => exec(req, bridge, ctx, false),
+    async runWatch(req: WatchRunRequest, bridge: HttpBridge, ctx?: SandboxStepContext): Promise<WatchRunResult> {
+      const refused = watchPreflight(req);
+      if (refused) return watchFailure(req, "inngest-sandbox", Date.now(), refused);
+      return toWatchResult(await exec(watchAsRun(req), readOnlyBridge(bridge), ctx, true), req);
     },
   };
 }

@@ -14,6 +14,8 @@ export const EV = {
   outboxApproved: "innbot/outbox.approved",
   /** A file was uploaded: extract its text (server-internal). */
   fileUploaded: "innbot/file.uploaded",
+  /** Added: poll one routine's connector watch (server-internal). */
+  watchPoll: "innbot/watch.poll",
 } as const;
 
 export const MessageEventData = z.object({
@@ -72,4 +74,10 @@ export const RoutineFireData = z.object({
   routineId: z.string(),
   slot: z.string(), // ISO minute; idempotency key routineId:slot
   manual: z.boolean(),
+  /** Added: new events from a connector watch (untrusted). At most ~20; the rest are counted in moreEvents. */
+  events: z.array(z.object({ id: z.string(), title: z.string(), data: z.unknown() })).optional(),
+  moreEvents: z.number().int().optional(),
 });
+
+/** Added: poll a routine's watch. `slot` makes the poll idempotent (routineId:slot). */
+export const WatchPollData = z.object({ routineId: z.string(), slot: z.string() });

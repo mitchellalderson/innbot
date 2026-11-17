@@ -388,7 +388,13 @@ export type SecretMeta = z.infer<typeof SecretMeta>;
 export const Trigger = z.discriminatedUnion("type", [
   z.object({ type: z.literal("repeating"), cron: z.string(), timezone: z.string() }),
   z.object({ type: z.literal("once"), at: IsoDate, timezone: z.string() }),
-  z.object({ type: z.literal("events"), packageId: Id, watch: z.string() }),
+  z.object({
+    type: z.literal("events"),
+    packageId: Id,
+    watch: z.string(),
+    /** Added: values for the watch's declared params (e.g. { query: "inngest" }). */
+    params: z.record(z.string(), z.string()).optional(),
+  }),
   z.object({ type: z.literal("webhook") }),
 ]);
 export type Trigger = z.infer<typeof Trigger>;
@@ -477,6 +483,25 @@ export const ConnectorToolDecl = z.object({
 });
 export type ConnectorToolDecl = z.infer<typeof ConnectorToolDecl>;
 
+/**
+ * A watch: `watches/<name>.lua` returns `function(state, params) return { events = {...}, state = newState } end`.
+ * Polled host-side every `intervalSeconds` (at least 60) with read-only effect.
+ */
+export const ConnectorWatchDecl = z.object({
+  name: z.string(),
+  description: z.string(),
+  intervalSeconds: z.number().int(),
+  /** Added: words after "When <title> has", with {param} filled in, e.g. "new stories matching '{query}'". */
+  label: z.string().optional(),
+  /** Added: JSON Schema object for the routine-level params the watch takes. */
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+export type ConnectorWatchDecl = z.infer<typeof ConnectorWatchDecl>;
+
+/** One event from a watch. `id` is stable: seen ids are never replayed. */
+export const WatchEvent = z.object({ id: z.string(), title: z.string(), data: z.unknown() });
+export type WatchEvent = z.infer<typeof WatchEvent>;
+
 export const ConnectorManifest = z.object({
   name: z.string().regex(/^[a-z][a-z0-9-]{1,40}$/),
   title: z.string(),
@@ -491,7 +516,7 @@ export const ConnectorManifest = z.object({
     maxResponseBytes: z.number().int().max(5_000_000),
   }),
   tools: z.array(ConnectorToolDecl).min(1),
-  watches: z.array(z.object({ name: z.string(), description: z.string(), intervalSeconds: z.number().int() })).default([]),
+  watches: z.array(ConnectorWatchDecl).default([]),
 });
 export type ConnectorManifest = z.infer<typeof ConnectorManifest>;
 

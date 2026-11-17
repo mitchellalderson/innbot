@@ -1,4 +1,5 @@
 export * from "./types";
+export { MIN_WATCH_INTERVAL_SECONDS } from "./validate";
 export { validatePackage, hashPackage, activationPlan, scanLuaSource, stripLua, canonicalJson, describeRateLimit, MAX_FILE_BYTES, MAX_PACKAGE_BYTES } from "./validate";
 export type { ValidationIssue, ValidationResult, ActivationInput } from "./validate";
 export { hostSpecProblem, matchHost, parseHostSpec } from "./hosts";
@@ -17,6 +18,7 @@ export {
   sharedOAuthTokenCache,
 } from "./bridge";
 export type { BridgeErrorCode, RateLimiter, TokenBucketOptions, Recorder, Recording, CreateBridgeExtras, OAuthToken, OAuthTokenCache } from "./bridge";
+export { readOnlyBridge, toWatchResult, MAX_WATCH_EVENTS } from "./drivers/common";
 export { harnessFiles, parseEnvelope, RESULT_MARKER } from "./harness";
 export type { ResultEnvelope } from "./harness";
 export { wasmDriver, createWasmDriver } from "./drivers/wasm";

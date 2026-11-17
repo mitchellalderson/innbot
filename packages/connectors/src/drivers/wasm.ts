@@ -1,7 +1,7 @@
 import { LuaFactory, LuaLibraries, type LuaEngine } from "wasmoon";
-import type { ConnectorDriver, ConnectorRunRequest, ConnectorRunResult, HttpBridge } from "../types";
+import type { ConnectorDriver, ConnectorRunRequest, ConnectorRunResult, HttpBridge, WatchRunRequest, WatchRunResult } from "../types";
 import { harnessFiles, normaliseEnvelope } from "../harness";
-import { failure, luaTransport, preflight, toRunResult } from "./common";
+import { failure, luaTransport, preflight, readOnlyBridge, toRunResult, toWatchResult, watchAsRun, watchFailure, watchPreflight } from "./common";
 
 let factory: LuaFactory | null = null;
 const getFactory = () => (factory ??= new LuaFactory());
@@ -38,6 +38,7 @@ local http, now, deadline = __innbot_http, __innbot_now, __innbot_deadline
 local libs = __innbot_libs
 local env = innbot._run({
   tool = __innbot_tool,
+  watch = __innbot_watch,
   source = __innbot_source,
   input = json.decode(__innbot_input, true),
   storage = json.decode(__innbot_storage, true),
@@ -56,11 +57,10 @@ export interface WasmDriverOptions {
 }
 
 export function createWasmDriver(opts: WasmDriverOptions = {}): ConnectorDriver {
-  return {
-    kind: "wasm",
-    async run(req: ConnectorRunRequest, bridge: HttpBridge): Promise<ConnectorRunResult> {
+  /** Runs a tool, or (watch) a watch shaped as a tool call with input { state, params }. */
+  const exec = async (req: ConnectorRunRequest, bridge: HttpBridge, watch: boolean): Promise<ConnectorRunResult> => {
       const started = Date.now();
-      const refused = preflight(req);
+      const refused = watch ? null : preflight(req);
       if (refused) return failure(req, "wasm", started, refused);
 
       const timeoutMs = Math.min(req.manifest.limits.timeoutMs, opts.maxTimeoutMs ?? 120_000);
@@ -85,7 +85,8 @@ export function createWasmDriver(opts: WasmDriverOptions = {}): ConnectorDriver 
         g.set("__src_json", h["json.lua"]);
         g.set("__src_innbot", h["innbot.lua"]);
         g.set("__innbot_tool", req.tool);
-        g.set("__innbot_source", req.files[`tools/${req.tool}.lua`]);
+        g.set("__innbot_watch", watch);
+        g.set("__innbot_source", req.files[`${watch ? "watches" : "tools"}/${req.tool}.lua`]);
         g.set("__innbot_input", JSON.stringify(req.input ?? {}));
         g.set("__innbot_storage", JSON.stringify(req.storage ?? {}));
         g.set("__innbot_libs", libs);
@@ -119,6 +120,14 @@ export function createWasmDriver(opts: WasmDriverOptions = {}): ConnectorDriver 
         if (running) running.then(close, close);
         else close();
       }
+  };
+  return {
+    kind: "wasm",
+    run: (req, bridge) => exec(req, bridge, false),
+    async runWatch(req: WatchRunRequest, bridge: HttpBridge): Promise<WatchRunResult> {
+      const refused = watchPreflight(req);
+      if (refused) return watchFailure(req, "wasm", Date.now(), refused);
+      return toWatchResult(await exec(watchAsRun(req), readOnlyBridge(bridge), true), req);
     },
   };
 }

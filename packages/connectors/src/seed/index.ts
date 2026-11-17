@@ -9,13 +9,15 @@ export interface SeedPackage {
   fixtures: Recording[];
   /** Calls that the fixtures cover, for tests and the connector test UI. */
   examples: { tool: string; input: Record<string, unknown> }[];
+  /** Added: first polls that the fixtures cover. */
+  watchExamples?: { watch: string; params: Record<string, string> }[];
 }
 
 const dirUrl = (name: string) => new URL(`./${name}/`, import.meta.url);
 
 function loadFiles(name: string): Record<string, string> {
   const files: Record<string, string> = {};
-  for (const sub of ["tools", "lib"]) {
+  for (const sub of ["tools", "lib", "watches"]) {
     const url = new URL(`${sub}/`, dirUrl(name));
     if (!existsSync(url)) continue;
     for (const f of readdirSync(url).sort()) {
@@ -78,7 +80,19 @@ const hackernews: ConnectorManifest = {
       },
     },
   ],
-  watches: [],
+  watches: [
+    {
+      name: "new_stories",
+      description: "New stories matching a search",
+      intervalSeconds: 300,
+      label: "new stories matching '{query}'",
+      params: {
+        type: "object",
+        properties: { query: { type: "string", description: "Keywords to match" } },
+        required: ["query"],
+      },
+    },
+  ],
 };
 
 const reddit: ConnectorManifest = {
@@ -179,7 +193,19 @@ export function rssManifest(hosts: string[] = ["news.ycombinator.com/rss"], name
         },
       },
     ],
-    watches: [],
+    watches: [
+      {
+        name: "new_items",
+        description: "New items in a feed",
+        intervalSeconds: 900,
+        label: "new feed items",
+        params: {
+          type: "object",
+          properties: { url: { type: "string", description: "Feed URL on a declared host" } },
+          required: ["url"],
+        },
+      },
+    ],
   };
 }
 
@@ -261,13 +287,18 @@ const EXAMPLES: Record<string, SeedPackage["examples"]> = {
   "webhook-poster": [{ tool: "post_message", input: { channel: "#marketing", text: "Weekly digest is ready." } }],
 };
 
+const WATCH_EXAMPLES: Record<string, NonNullable<SeedPackage["watchExamples"]>> = {
+  hackernews: [{ watch: "new_stories", params: { query: "inngest" } }],
+  rss: [{ watch: "new_items", params: { url: "https://news.ycombinator.com/rss" } }],
+};
+
 function build(manifest: ConnectorManifest, dir: string = manifest.name): SeedPackage {
-  return { manifest, files: loadFiles(dir), fixtures: loadFixtures(dir), examples: EXAMPLES[manifest.name] ?? [] };
+  return { manifest, files: loadFiles(dir), fixtures: loadFixtures(dir), examples: EXAMPLES[manifest.name] ?? [], watchExamples: WATCH_EXAMPLES[manifest.name] ?? [] };
 }
 
 /** An RSS connector for your own feed hosts. Fixtures only cover the default feed. */
 export function rssPackage(opts: { hosts: string[]; name?: string }): SeedPackage {
-  return { ...build(rssManifest(opts.hosts, opts.name ?? "rss"), "rss"), fixtures: [], examples: [] };
+  return { ...build(rssManifest(opts.hosts, opts.name ?? "rss"), "rss"), fixtures: [], examples: [], watchExamples: [] };
 }
 
 /** The connectors a new install starts with. Each arrives as a draft and needs activation. */

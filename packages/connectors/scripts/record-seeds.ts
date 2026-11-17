@@ -24,6 +24,10 @@ for (const pkg of seedPackages()) {
     const res = await wasmDriver.run({ manifest: pkg.manifest, files: pkg.files, tool: ex.tool, input: ex.input, storage: {} }, bridge);
     console.log(name, ex.tool, res.ok ? "ok" : res.error);
   }
+  for (const ex of pkg.watchExamples ?? []) {
+    const res = await wasmDriver.runWatch!({ manifest: pkg.manifest, files: pkg.files, watch: ex.watch, state: {}, params: ex.params }, bridge);
+    console.log(name, `watch ${ex.watch}`, res.ok ? `${res.events.length} events` : res.error);
+  }
   const fixtures = rec.entries().map((e) => {
     let body = e.response.body;
     if (name === "hackernews") {
