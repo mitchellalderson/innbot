@@ -119,7 +119,8 @@ function ActivityLines({ phases, topic }: { phases: LivePhase[]; topic: boolean 
       {phases.map((p) => (
         <p key={p.runId} className="flex h-5 items-center gap-2 text-sm text-muted">
           <Dot status="working" />
-          {topic && (
+          {/* "Choosing who replies…" belongs to no agent yet (server: ROUTING_PHASE_PREFIX). */}
+          {topic && !p.runId.startsWith("routing_") && (
             <>
               <span className="text-text">{agents[p.agentId]?.name ?? "Agent"}</span>
               <span className="text-subtle">·</span>

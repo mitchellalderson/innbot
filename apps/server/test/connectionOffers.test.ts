@@ -55,3 +55,19 @@ describe("always-allowed list", () => {
     expect(await listGrants()).toEqual([]);
   });
 });
+
+describe("relevance roster", () => {
+  it("uses the description, else a stored role summary, never the persona", async () => {
+    const { channelRoster } = await import("../src/services/router");
+    const { roleHash } = await import("../src/services/roleSummary");
+    const role = "Greet the user warmly. You are Scout. LinkedIn is now out of scope.";
+    const agent = (id: string, extra: object) => ({ ...tenant(), id, ownerUserId: me(), slug: id, name: id, avatar: { seed: id, color: "#000" }, dmChannelId: `dm_${id}`, configVersion: 1, ...extra });
+    await db().insert(schema.agents).values([
+      agent("ag_desc", { description: "Social listening: what people say about us" }),
+      agent("ag_sum", { roleSummary: "Tracks competitors' pricing and launches", roleSummaryHash: roleHash(role) }),
+    ] as never);
+    await db().insert(schema.agentConfigVersions).values(["ag_desc", "ag_sum"].map((agentId) => ({ ...tenant(), agentId, version: 1, config: { role } })) as never);
+    const r = await channelRoster(["ag_desc", "ag_sum"]);
+    expect(Object.fromEntries(r.map((x) => [x.id, x.about]))).toEqual({ ag_desc: "Social listening: what people say about us", ag_sum: "Tracks competitors' pricing and launches" });
+  });
+});

@@ -127,6 +127,13 @@
       "when": 1794950355359,
       "tag": "0017_learn_approvals_offers_reply_rule",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1794951152705,
+      "tag": "0018_agent_role_summary",
+      "breakpoints": true
     }
   ]
 }

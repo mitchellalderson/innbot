@@ -20,3 +20,24 @@ describe("provider errors", () => {
     expect(s).not.toContain("user_123");
   });
 });
+
+import { vi } from "vitest";
+import { z } from "zod";
+import { jsonOneShot } from "../src/inngest/models";
+
+describe("one-shot options", () => {
+  it("turns reasoning off and caps tokens on OpenRouter only", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", async (_u: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }));
+    });
+    const opts = { system: "s", prompt: "p", output: z.object({ ok: z.boolean() }), reasoning: false as const, maxTokens: 200 };
+    await jsonOneShot({ baseUrl: "https://openrouter.ai/api/v1", apiKey: "k", model: "m" }, opts);
+    await jsonOneShot({ baseUrl: "https://api.openai.com/v1", apiKey: "k", model: "m" }, opts);
+    vi.unstubAllGlobals();
+    expect(bodies[0]).toMatchObject({ reasoning: { enabled: false }, max_tokens: 200 });
+    expect(bodies[1]).not.toHaveProperty("reasoning");
+    expect(bodies[1]).not.toHaveProperty("max_tokens");
+  });
+});

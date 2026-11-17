@@ -391,7 +391,19 @@ export const oneShot = async <T>(opts: OneShotOpts<T>): Promise<T> => {
   throw new Error("No model is set up");
 };
 
-type OneShotOpts<T> = { system: string; prompt: string; output: z.ZodType<T>; fast?: boolean };
+type OneShotOpts<T> = {
+  system: string;
+  prompt: string;
+  output: z.ZodType<T>;
+  fast?: boolean;
+  /**
+   * false turns reasoning off where the provider lets us (OpenRouter: `reasoning: { enabled: false }`).
+   * Direct Anthropic one-shots don't think unless asked, and other endpoints never get the field.
+   */
+  reasoning?: false;
+  /** Caps the answer's tokens (Anthropic, OpenRouter). Other endpoints ignore it. */
+  maxTokens?: number;
+};
 
 /** How to make a one-shot call to "provider:model", or null if that provider isn't set up. */
 const oneShotTarget = async (spec: string): Promise<{ call: <T>(opts: OneShotOpts<T>) => Promise<T> } | null> => {
@@ -400,7 +412,7 @@ const oneShotTarget = async (spec: string): Promise<{ call: <T>(opts: OneShotOpt
   if (p?.kind === "anthropic") {
     return {
       call: async (opts) => {
-        const claude = anthropic({ model, apiKey: p.apiKey, maxTokens: 4000, ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) });
+        const claude = anthropic({ model, apiKey: p.apiKey, maxTokens: opts.maxTokens ?? 4000, ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) });
         const res = await claude({ system: opts.system, prompt: opts.prompt, output: opts.output });
         return res.output as never;
       },
@@ -419,9 +431,9 @@ const oneShotTarget = async (spec: string): Promise<{ call: <T>(opts: OneShotOpt
  * A typed one-shot call to any chat.completions endpoint. Sends the output's JSON Schema as a
  * structured-output request and in the prompt (for models that ignore response_format), then checks
  * the reply. One corrective retry with the validation error, then a plain error the caller turns
- * into a tool error. An endpoint that rejects json_schema is asked again without it.
+ * into a tool error. An endpoint that rejects json_schema is asked again without it. Exported for tests.
  */
-const jsonOneShot = async <T>(
+export const jsonOneShot = async <T>(
   ep: { baseUrl: string; apiKey: string; model: string; headers?: Record<string, string> },
   opts: OneShotOpts<T>,
 ): Promise<T> => {
@@ -432,6 +444,12 @@ const jsonOneShot = async <T>(
   ];
   let structured = true;
   let lastError = "";
+  // Only OpenRouter gets these fields: other OpenAI-compatible endpoints may reject unknown ones,
+  // and OpenAI's newer models refuse max_tokens.
+  const openRouter = /openrouter\.ai/.test(ep.baseUrl);
+  const extra = openRouter
+    ? { ...(opts.reasoning === false ? { reasoning: { enabled: false } } : {}), ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}) }
+    : {};
   for (let attempt = 0; attempt < 3; attempt++) {
     const res = await fetch(`${ep.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
@@ -439,6 +457,7 @@ const jsonOneShot = async <T>(
       body: JSON.stringify({
         model: ep.model,
         messages,
+        ...extra,
         ...(structured ? { response_format: { type: "json_schema", json_schema: { name: "answer", strict: false, schema } } } : {}),
       }),
     });

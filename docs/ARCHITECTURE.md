@@ -88,9 +88,24 @@ one answer. Agents have five ways to work together, each for a different job:
 Topic channels feel alive: agents chime in when a message fits their role, without being tagged.
 
 - **One relevance call per message.** When you post without an @mention, one fast-model call
-  (`Settings.fastModel`) gets the message plus each member's name and role, and returns the agents
-  it's relevant to, each with a score and a short reason. It is bounded (8 s timeout) and skipped
-  when only the lead could answer. If it fails or fits nobody, the lead answers.
+  (`Settings.fastModel`) returns the agents the message is relevant to, each with a score and a
+  reason of a few words.
+  - **What it's given:** the message, plus each member's name and one line about what it does.
+  - **When it runs:** it's bounded (8 s timeout) and skipped when only the lead could answer.
+  - **Fallback:** if it fails or fits nobody, the lead answers.
+  - **While it runs:** the channel's activity line says "Choosing who replies…".
+- **One line per agent, not its persona.** The check gets the agent's short description. Without
+  one, it gets a one-line summary of the role, made by the fast model when the role is saved and
+  stored on the agent (`agents.role_summary`), never per message. The role itself is the full
+  persona prompt, and its greetings and rules ("Greet the user warmly…") led to wrong picks. The
+  Chief of Staff is marked as the chief, picked only for planning or cross-team asks.
+- **Fast by design.** Reasoning is off for this call (`oneShot({ reasoning: false })` sends
+  `reasoning: { enabled: false }` on OpenRouter; other providers ignore it), and the answer is
+  capped at 200 tokens.
+  - **Measured** with 8 realistic messages against the #marketing team: from 2.6 s p50 / 3.6 s p90
+    and 3–4 of 8 right, down to about 1.2 s / 1.7 s and 7 of 8 right.
+  - **A faster option:** Gemini 3.5 Flash-Lite did it in 0.84 s with the same accuracy, if the
+    fast model is ever changed.
 - **The host picks, not the model.** `lib/routing.ts` turns the scores into replies, per channel:
   - **One agent** (default): the most relevant replies; ties go to the lead.
   - **Every relevant agent**: each relevant one replies, at most 3 per message.

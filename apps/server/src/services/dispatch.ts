@@ -4,6 +4,7 @@ import { EV, type Autonomy, type MessageEventData, type Post } from "@innbot/sha
 import { db, schema } from "../db/client";
 import { inWs, mine, tenant } from "../db/scope";
 import { eventActor } from "../lib/tenant";
+import { bus } from "../lib/bus";
 import { newId } from "../lib/ids";
 import { decideRecipients, type RelevancePick, type RoutingPost } from "../lib/routing";
 import { send } from "../inngest/client";
@@ -112,6 +113,10 @@ const messageFiles = async (post: Post): Promise<NonNullable<MessageEventData["f
 const fromOf = (p: Post): RoutingPost["from"] =>
   p.kind === "user" ? "user" : p.kind === "routine" ? "routine" : p.kind === "subagent" ? "subagent" : p.kind === "agent" ? "agent" : "system";
 
+/** The activity line while the relevance check runs: not a real run, so the app shows no agent name. */
+export const ROUTING_PHASE_PREFIX = "routing_";
+export const ROUTING_PHASE_TEXT = "Choosing who replies…";
+
 /** Routes a new post and wakes who should answer. Returns agent ids queued and runs started. */
 export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
   const ch = await getChannelRow(post.channelId);
@@ -143,7 +148,16 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
     const candidates = roster.filter((r) => !r.quiet);
     const fallback = ch.leadAgentId ?? home.id;
     // Only the lead could answer anyway: skip the call, unless a reply rule might say "don't".
-    if (ch.replyRule || !(candidates.length === 1 && candidates[0]!.id === fallback)) picks = await pickRelevant(post.text, candidates, undefined, ch.replyRule);
+    if (ch.replyRule || !(candidates.length === 1 && candidates[0]!.id === fallback)) {
+      // Shown at once in the channel's activity line while the check runs (about a second).
+      const line = { type: "run.phase" as const, runId: `${ROUTING_PHASE_PREFIX}${post.id}`, channelId: ch.id, agentId: fallback, detail: ROUTING_PHASE_TEXT, startedAt: new Date().toISOString() };
+      bus.publish({ ...line, phase: "waiting_agents" });
+      try {
+        picks = await pickRelevant(post.text, candidates, undefined, ch.replyRule);
+      } finally {
+        bus.publish({ ...line, phase: "idle", detail: null });
+      }
+    }
   }
 
   const decision = decideRecipients(

@@ -43,6 +43,10 @@ export const agents = pgTable("agents", {
   slug: text("slug").notNull(),
   name: text("name").notNull(),
   description: text("description"),
+  /** One line about what the agent does, from its role, for the relevance check when there's no description. */
+  roleSummary: text("role_summary"),
+  /** sha256 of the role the summary was made from, so a changed role gets a new one. */
+  roleSummaryHash: text("role_summary_hash"),
   avatar: jsonb("avatar").$type<{ seed: string; color: string }>().notNull(),
   isDefault: boolean("is_default").notNull().default(false),
   starter: text("starter"),
