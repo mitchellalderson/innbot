@@ -668,8 +668,8 @@ export class MockServer {
     let i = 0;
     while (i < text.length) {
       const n = 2 + Math.floor(Math.random() * 6);
-      this.emit({ type: kind, runId: r.id, channelId, text: text.slice(i, i + n) });
       i += n;
+      this.emit({ type: kind, runId: r.id, channelId, text: text.slice(0, i) });
       await sleep(speed);
       this.check(r);
     }

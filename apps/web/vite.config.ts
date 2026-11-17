@@ -7,7 +7,8 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
-      "/api": { target: "http://localhost:3001", changeOrigin: true },
+      // API_PORT lets a second checkout run its own server beside the default one.
+      "/api": { target: `http://localhost:${process.env.API_PORT ?? 3001}`, changeOrigin: true },
     },
   },
 });

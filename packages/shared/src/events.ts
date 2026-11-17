@@ -23,7 +23,11 @@ export const StreamEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("hello"), serverVersion: z.string(), seq: z.number() }),
   z.object({ type: z.literal("post.created"), post: Post }),
   z.object({ type: z.literal("post.updated"), post: Post }),
-  /** Streaming reply text for a run; replaced by the stored post on post.created. */
+  /**
+   * Streaming reply text for a run; replaced by the stored post on post.created. `text` is the full
+   * text so far of the current model call, not a chunk, so each event replaces the last (as does
+   * run.reasoning).
+   */
   z.object({ type: z.literal("run.delta"), runId: z.string(), channelId: z.string(), text: z.string() }),
   z.object({ type: z.literal("run.reasoning"), runId: z.string(), channelId: z.string(), text: z.string() }),
   z.object({
