@@ -17,7 +17,8 @@ import { createRun, finishRun, getConversation, getRunRow, setPhase, taintRun, u
 import { deliverRoutineResult } from "../services/routineDelivery";
 import { getSettings } from "../services/settings";
 import { carryOverFor } from "../services/sessions";
-import { sweepMemories } from "../services/memorySweep";
+import { saveFacts, sweepMemories } from "../services/memorySweep";
+import { memoryThenSummary } from "./compaction";
 import { updateAgentConfig } from "../services/agents";
 import { agents, messageSent } from "./client";
 import { buildSystem, loadRunCtx, msgData, type RunCtx } from "./context";
@@ -401,6 +402,25 @@ export const worker = agents.agent(
     let tokens = 0;
     const budget = ctx.data.parent?.tokenBudget ?? null;
 
+    // Compaction near the model's limit, with one silent memory turn first (§5.1). Children keep
+    // no memories of their own from a brief, so they only summarise.
+    const spec = ctx.data.parent ? ctx.config.subAgentModel ?? ctx.config.model : ctx.config.model;
+    const window = await step.run("context-window", () => contextWindowFor(spec));
+    const compaction = {
+      maxTokens: Math.floor(window * 0.7),
+      summarise: memoryThenSummary({
+        model: () => modelForConfig(spec, ctx.config.fallbacks),
+        system: () => buildSystem(ctx),
+        save: ctx.isChild
+          ? null
+          : async (facts) => {
+              const [conv] = await db().select({ runId: schema.conversations.activeRunId }).from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.id, ctx.conv.id)));
+              const run = conv?.runId ? await getRunRow(conv.runId) : null;
+              return saveFacts(facts, { agent: { id: ctx.agent.id, name: ctx.agent.name, slug: ctx.agent.slug }, memoryMode: ctx.config.memoryMode, channelId: ctx.channel.id, runId: run?.id ?? null, tainted: !!run?.tainted, quiet: true });
+            },
+      }),
+    };
+
     for await (const batch of inbox.batches({ max: 20 })) {
       batchNo++;
       const prep = await step.run(`prepare-${batchNo}`, () => prepareBatch(ctx, batch as { data: unknown }[], batchNo, inngestRunId ?? null));
@@ -419,8 +439,8 @@ export const worker = agents.agent(
 
       // Children: a step limit and a token budget, ending with a closing turn (§2.5).
       const run = ctx.data.parent || tokenCap
-        ? loop.with({ maxTurns: ctx.data.parent?.stepLimit ?? 40, wrapUp: CLOSING_TURN, stop })
-        : loop.with({ stop });
+        ? loop.with({ maxTurns: ctx.data.parent?.stepLimit ?? 40, wrapUp: CLOSING_TURN, stop, compaction })
+        : loop.with({ stop, compaction });
 
       // Messages the loop folds in mid-run (send while working) opened their own run rows; note them
       // so they can be closed into this run.
