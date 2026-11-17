@@ -585,8 +585,8 @@ return M
 
 function redditConnector(): ConnectorPackage {
   const manifest: ConnectorPackage["manifest"] = {
-    name: "reddit", title: "Reddit", description: "Search public subreddits through Reddit's JSON endpoints.",
-    hosts: ["www.reddit.com"], credentials: [], rateLimit: { requests: 10, perSeconds: 60 },
+    name: "reddit", title: "Reddit", description: "Search Reddit through its OAuth API (app-only). The token stays on the server.",
+    hosts: ["oauth.reddit.com", "www.reddit.com/api/v1/access_token"], credentials: [{ name: "REDDIT_APP", attach: { type: "oauth", scopes: [], authorizeUrl: "", tokenUrl: "https://www.reddit.com/api/v1/access_token" }, hosts: ["oauth.reddit.com"] }], rateLimit: { requests: 10, perSeconds: 60 },
     limits: { timeoutMs: 20_000, memoryMb: 64, maxResponseBytes: 2_000_000 },
     tools: [
       { name: "reddit_search", description: "Search posts in a subreddit or across Reddit.", effect: "read", untrusted: true, idempotent: true, movesMoney: false, input: { type: "object", properties: { query: { type: "string" }, subreddit: { type: "string" } }, required: ["query"] } },
