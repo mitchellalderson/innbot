@@ -1,9 +1,9 @@
 // Server side of Lua connectors (spec §3). Calls @innbot/connectors through its types.ts contract.
 // Until that package ships its runtime, a stub driver returns "connectors runtime not installed".
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import * as connectorsPkg from "@innbot/connectors";
 import type { BridgeResponse, ConnectorDriver, ConnectorRunResult, HttpBridge, BridgeOptions, SandboxStepContext, WatchRunResult } from "@innbot/connectors";
-import { ConnectorManifest, type ActivationPlan, type ConnectorPackage } from "@innbot/shared";
+import { ConnectorManifest, type ActivationPlan, type ConnectorPackage, type ConnectorTestRun } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { inWs, tenant } from "../db/scope";
 import { canonical, redact, sha256 } from "../lib/crypto";
@@ -178,6 +178,12 @@ export const activationPlan = async (packageId: string): Promise<ActivationPlan 
   const v = await getVersion(pkg.id, hash);
   if (!v) return null;
   const prev = pkg.activeHash && pkg.activeHash !== hash ? await getVersion(pkg.id, pkg.activeHash) : null;
+  const tests = await db()
+    .select()
+    .from(schema.connectorTestRuns)
+    .where(inWs(schema.connectorTestRuns, and(eq(schema.connectorTestRuns.packageId, pkg.id), eq(schema.connectorTestRuns.hash, hash))))
+    .orderBy(desc(schema.connectorTestRuns.createdAt))
+    .limit(20);
   const reach: string[] = [];
   if (prev) {
     for (const h of v.manifest.hosts) if (!prev.manifest.hosts.includes(h)) reach.push(`New host: ${h}`);
@@ -197,8 +203,25 @@ export const activationPlan = async (packageId: string): Promise<ActivationPlan 
     rateLimit: `${v.manifest.rateLimit.requests} requests per ${v.manifest.rateLimit.perSeconds}s`,
     tools: v.manifest.tools.map((t) => ({ name: t.name, effect: t.effect, untrusted: t.untrusted, movesMoney: t.movesMoney })),
     reachChanges: reach,
+    tests: tests.map(toTestRun),
+    untestedTools: v.manifest.tools.filter((t) => !tests.some((r) => r.tool === t.name)).map((t) => t.name),
   };
 };
+
+const toTestRun = (r: typeof schema.connectorTestRuns.$inferSelect): ConnectorTestRun => ({
+  id: r.id,
+  tool: r.tool,
+  input: r.input,
+  ok: r.ok,
+  output: r.output,
+  logs: r.logs,
+  calls: r.calls,
+  driver: r.driver,
+  replayed: r.replayed,
+  durationMs: r.durationMs,
+  by: r.by,
+  createdAt: r.createdAt.toISOString(),
+});
 
 /** Activation binds to exactly the hash shown (§3.2). User only, every time. */
 export const activate = async (packageId: string, hash: string) => {
@@ -247,6 +270,8 @@ const recorder = (packageId: string, mode: "record" | "replay" | "off") => ({
   },
 });
 
+const TEST_OUTPUT_MAX = 20_000;
+
 /** Runs one connector tool. Credentials attach host-side; output is redacted. */
 export const runConnectorTool = async (opts: {
   packageId: string;
@@ -256,6 +281,8 @@ export const runConnectorTool = async (opts: {
   account?: string;
   mode: "call" | "test";
   sandbox?: SandboxStepContext;
+  /** Tests: who ran it, shown on the activation card ("You" or the agent's name). */
+  by?: string;
 }): Promise<ConnectorRunResult & { replayed: boolean }> => {
   const pkg = await getPackageRow(opts.packageId);
   const v = pkg ? await getVersion(pkg.id, opts.hash) : null;
@@ -280,9 +307,25 @@ export const runConnectorTool = async (opts: {
         },
       })
     : async () => ({ status: 503, headers: {}, body: "connectors runtime not installed", truncated: false });
+  // Tests keep a log of every HTTP call for the activation card. The URL is what the Lua asked for;
+  // credentials attach later, host-side, and everything is redacted again below.
+  const calls: ConnectorTestRun["calls"] = [];
+  const watched: HttpBridge =
+    opts.mode === "test"
+      ? async (req) => {
+          try {
+            const res = await bridge(req);
+            calls.push({ method: req.method, url: req.url, status: res.status, ...(res.replayed ? { replayed: true } : {}) });
+            return res;
+          } catch (err) {
+            calls.push({ method: req.method, url: req.url, status: 0, error: err instanceof Error ? err.message : String(err) });
+            throw err;
+          }
+        }
+      : bridge;
   const result = await driver.run(
     { manifest: v.manifest, files: v.files, tool: opts.tool, input: opts.input, storage: pkg.storage },
-    bridge,
+    watched,
     opts.sandbox,
   );
   const secrets = await allSecretValues();
@@ -291,7 +334,29 @@ export const runConnectorTool = async (opts: {
     .update(schema.connectorPackages)
     .set({ lastDriver: result.driver, storage: result.storage ?? pkg.storage, updatedAt: new Date() })
     .where(inWs(schema.connectorPackages, eq(schema.connectorPackages.id, pkg.id)));
-  return { ...result, output: clean(result.output), error: result.error ? redact(result.error, secrets) : null, logs: result.logs.map((l) => redact(l, secrets)), replayed };
+  const out = { ...result, output: clean(result.output), error: result.error ? redact(result.error, secrets) : null, logs: result.logs.map((l) => redact(l, secrets)), replayed };
+  if (opts.mode === "test") {
+    const text = out.ok ? JSON.stringify(out.output, null, 2) : out.error ?? "Failed";
+    await db()
+      .insert(schema.connectorTestRuns)
+      .values({
+        ...tenant(),
+        id: newId("ctr"),
+        packageId: pkg.id,
+        hash: opts.hash,
+        tool: opts.tool,
+        input: clean(opts.input),
+        ok: out.ok,
+        output: text.length > TEST_OUTPUT_MAX ? `${text.slice(0, TEST_OUTPUT_MAX)}\n… (${text.length - TEST_OUTPUT_MAX} more characters)` : text,
+        logs: out.logs.slice(-50),
+        calls: clean(calls.slice(0, 50)) as ConnectorTestRun["calls"],
+        driver: out.driver,
+        replayed,
+        durationMs: Math.round(out.durationMs),
+        by: opts.by ?? "You",
+      });
+  }
+  return out;
 };
 
 /**

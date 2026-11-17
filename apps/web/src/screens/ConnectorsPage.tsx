@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft, Box, ChevronRight, Cpu, Play, Trash2, TriangleAlert, Wrench } from "lucide-react";
-import type { ActivationPlan, ConnectorManifest, ConnectorPackage, ConnectorTestResult } from "@innbot/shared";
+import type { ActivationPlan, ConnectorManifest, ConnectorPackage, ConnectorTestResult, ConnectorTestRun } from "@innbot/shared";
 import { api } from "../lib/api";
-import { dur, plural } from "../lib/format";
+import { dur, plural, relTime } from "../lib/format";
 import { useApp } from "../store/app";
 import { go } from "../store/ui";
 import { Button, Dialog, Dot, EffectTag, EmptyState, PageHeader, Select, Spinner, cx } from "../components/ui";
@@ -97,6 +97,7 @@ function ConnectorDetail({ id }: { id: string }) {
   const [removing, setRemoving] = useState(false);
   const serverDriver = useApp((s) => s.boot?.connectorDriver);
 
+  const [testsSeen, setTestsSeen] = useState(0);
   const load = useCallback(() => {
     api.getConnector({ params: { id } }).then(setPkg, (e) => setError(String(e?.message ?? e)));
   }, [id]);
@@ -138,10 +139,10 @@ function ConnectorDetail({ id }: { id: string }) {
       </div>
 
       <div className="flex flex-col gap-10">
-        {pending && <ActivationCard pkg={pkg} onChanged={load} />}
+        {pending && <ActivationCard pkg={pkg} onChanged={load} testsSeen={testsSeen} />}
         <ManifestSection manifest={pkg.manifest} />
         <FilesSection pkg={pkg} />
-        <TestSection pkg={pkg} />
+        <TestSection pkg={pkg} onTested={() => setTestsSeen((n) => n + 1)} />
       </div>
 
       {removing && (
@@ -370,7 +371,7 @@ function sampleInput(schema: Record<string, unknown>): string {
   return JSON.stringify(out, null, 2);
 }
 
-function TestSection({ pkg }: { pkg: ConnectorPackage }) {
+function TestSection({ pkg, onTested }: { pkg: ConnectorPackage; onTested?: () => void }) {
   const tools = pkg.manifest.tools;
   const [tool, setTool] = useState(tools[0]!.name);
   const [input, setInput] = useState(() => sampleInput(tools[0]!.input));
@@ -399,6 +400,7 @@ function TestSection({ pkg }: { pkg: ConnectorPackage }) {
     setRunning(true);
     try {
       setResult(await api.testConnector({ params: { id: pkg.id }, body: { tool, input: parsed, ...(account ? { account } : {}) } }));
+      onTested?.();
     } catch (e) {
       setError(String((e as Error)?.message ?? e));
     } finally {
@@ -447,7 +449,7 @@ function TestSection({ pkg }: { pkg: ConnectorPackage }) {
 
 // ---- Activation ----------------------------------------------------------------------------
 
-function ActivationCard({ pkg, onChanged }: { pkg: ConnectorPackage; onChanged: () => void }) {
+function ActivationCard({ pkg, onChanged, testsSeen }: { pkg: ConnectorPackage; onChanged: () => void; testsSeen: number }) {
   const [plan, setPlan] = useState<ActivationPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -455,7 +457,7 @@ function ActivationCard({ pkg, onChanged }: { pkg: ConnectorPackage; onChanged: 
 
   useEffect(() => {
     api.activationPlan({ params: { id: pkg.id } }).then(setPlan, (e) => setError(String(e?.message ?? e)));
-  }, [pkg.id, pkg.draftHash]);
+  }, [pkg.id, pkg.draftHash, testsSeen]);
 
   if (dismissed) return null;
   if (error) return <p className="text-sm text-danger-text">{error}</p>;
@@ -510,11 +512,117 @@ function ActivationCard({ pkg, onChanged }: { pkg: ConnectorPackage; onChanged: 
         </Row>
       </div>
 
+      <TestEvidence plan={plan} />
+
       <div className="mt-4 flex items-center gap-2">
         <Button variant="primary" loading={busy} onClick={activate}>Activate</Button>
         <Button variant="ghost" onClick={() => setDismissed(true)}>Not now</Button>
         <span className="ml-auto font-mono text-xs text-subtle">{plan.hash.slice(0, 12)}</span>
       </div>
     </section>
+  );
+}
+
+// ---- Test evidence on the activation card -------------------------------------------------------
+
+/** Every test of exactly this version: what went in, each HTTP call, what came out. */
+function TestEvidence({ plan }: { plan: ActivationPlan }) {
+  const tests = plan.tests ?? [];
+  const untested = plan.untestedTools ?? [];
+  return (
+    <div className="mt-6">
+      <h3 className="mb-1.5 text-sm font-medium text-text">What the tests showed</h3>
+      {untested.length > 0 && (
+        <p className="mb-2 flex items-start gap-2 text-base text-waiting-text">
+          <TriangleAlert size={14} strokeWidth={1.75} className="mt-[3px] shrink-0" aria-hidden />
+          <span>
+            {tests.length === 0 ? "This version hasn't been tested. " : "Not tested yet: "}
+            {tests.length === 0 ? "Run a test below to see what it does before you decide." : <span className="font-mono text-sm">{untested.join(", ")}</span>}
+          </span>
+        </p>
+      )}
+      {tests.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {tests.map((t) => (
+            <TestRunItem key={t.id} run={t} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function TestRunItem({ run }: { run: ConnectorTestRun }) {
+  const [open, setOpen] = useState(false);
+  const blocked = run.calls.filter((c) => c.status === 0).length;
+  return (
+    <li className="rounded-md border border-subtle">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left text-sm hover:bg-surface-1">
+        <ChevronRight size={14} strokeWidth={1.75} className={cx("shrink-0 text-muted transition-transform", open && "rotate-90")} aria-hidden />
+        <Dot status={run.ok ? "done" : "failed"} />
+        <span className={run.ok ? "text-text" : "text-danger-text"}>{run.ok ? "Worked" : "Failed"}</span>
+        <span className="font-mono text-text">{run.tool}</span>
+        <span className="text-muted">{plural(run.calls.length, "call")}</span>
+        {blocked > 0 && <span className="text-danger-text">{blocked} refused</span>}
+        {run.replayed && <span className="text-muted">Replayed, no network</span>}
+        <span className="ml-auto text-subtle">
+          {run.by} · {relTime(run.createdAt)} · {run.durationMs < 1000 ? "<1s" : dur(run.durationMs)}
+        </span>
+      </button>
+      {open && (
+        <div className="flex flex-col gap-3 border-t border-subtle px-3 py-3">
+          <Evidence label="Input">
+            <Pre>{JSON.stringify(run.input ?? {}, null, 2)}</Pre>
+          </Evidence>
+          <Evidence label="Network">
+            {run.calls.length === 0 ? (
+              <span className="text-sm text-muted">No HTTP calls</span>
+            ) : (
+              <ul className="flex flex-col gap-1 font-mono text-sm">
+                {run.calls.map((c, i) => (
+                  <li key={i} className="flex gap-2">
+                    <span className="w-[56px] shrink-0 text-muted">{c.method}</span>
+                    <span className="min-w-0 flex-1 break-all text-text">{c.url}</span>
+                    <span className={cx("shrink-0", c.status === 0 || c.status >= 400 ? "text-danger-text" : "text-muted")}>
+                      {c.status === 0 ? "Refused" : c.status}
+                      {c.replayed ? " · replayed" : ""}
+                    </span>
+                    {c.error && <span className="basis-full pl-[64px] text-danger-text">{c.error}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Evidence>
+          <Evidence label={run.ok ? "Output" : "Error"}>
+            <Pre danger={!run.ok}>{run.output}</Pre>
+          </Evidence>
+          {run.logs.length > 0 && (
+            <Evidence label="Logs">
+              <Pre>{run.logs.join("\n")}</Pre>
+            </Evidence>
+          )}
+          <span className="text-xs text-subtle">
+            Ran in {DRIVER_WORD[run.driver]}. Credentials were attached by the server and are hidden.
+          </span>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function Evidence({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <div className="mb-1 text-xs font-medium text-muted">{label}</div>
+      {children}
+    </div>
+  );
+}
+
+function Pre({ children, danger }: { children: ReactNode; danger?: boolean }) {
+  return (
+    <pre className={cx("max-h-[240px] overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-1 p-3 font-mono text-[13px] leading-5", danger ? "text-danger-text" : "text-text")}>
+      {children}
+    </pre>
   );
 }

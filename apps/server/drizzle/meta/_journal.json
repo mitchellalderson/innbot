@@ -92,6 +92,13 @@
       "when": 1794893526960,
       "tag": "0012_mcp_skills",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1794927696271,
+      "tag": "0013_connector_test_runs",
+      "breakpoints": true
     }
   ]
 }

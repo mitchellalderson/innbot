@@ -600,6 +600,31 @@ export const ConnectorTestResult = z.object({
 });
 export type ConnectorTestResult = z.infer<typeof ConnectorTestResult>;
 
+/** One recorded test of a connector version (additive): what went in, every HTTP call, what came out. */
+export const ConnectorTestRun = z.object({
+  id: Id,
+  tool: z.string(),
+  input: z.unknown(),
+  ok: z.boolean(),
+  output: z.string(), // pretty JSON or the error; secrets redacted, capped
+  logs: z.array(z.string()),
+  calls: z.array(
+    z.object({
+      method: z.string(),
+      url: z.string(),
+      status: z.number().int(), // 0 when the bridge refused it
+      error: z.string().optional(),
+      replayed: z.boolean().optional(),
+    }),
+  ),
+  driver: z.enum(["inngest-sandbox", "wasm"]),
+  replayed: z.boolean(),
+  durationMs: z.number(),
+  by: z.string(), // "You" or the agent's name
+  createdAt: IsoDate,
+});
+export type ConnectorTestRun = z.infer<typeof ConnectorTestRun>;
+
 /** What the activation card shows (§3.2 step 5). */
 export const ActivationPlan = z.object({
   packageId: Id,
@@ -609,6 +634,9 @@ export const ActivationPlan = z.object({
   rateLimit: z.string(),
   tools: z.array(z.object({ name: z.string(), effect: Effect, untrusted: z.boolean(), movesMoney: z.boolean() })),
   reachChanges: z.array(z.string()), // vs the active version
+  /** Additive: tests of exactly this version, newest first, and the tools no test has run. */
+  tests: z.array(ConnectorTestRun).optional(),
+  untestedTools: z.array(z.string()).optional(),
 });
 export type ActivationPlan = z.infer<typeof ActivationPlan>;
 

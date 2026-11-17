@@ -17,6 +17,7 @@ import type {
   Autonomy,
   ChildRun,
   ConnectorManifest,
+  ConnectorTestRun,
   McpAuth,
   McpTestResult,
   MessageEventData,
@@ -522,6 +523,29 @@ export const connectorVersions = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("cv_pkg_hash").on(t.packageId, t.hash)],
+);
+
+/** Tests of a connector version, shown on the activation card so the user decides on evidence. */
+export const connectorTestRuns = pgTable(
+  "connector_test_runs",
+  {
+    id: text("id").primaryKey(),
+    orgId: orgCol(),
+    packageId: text("package_id").notNull(),
+    hash: text("hash").notNull(),
+    tool: text("tool").notNull(),
+    input: jsonb("input"),
+    ok: boolean("ok").notNull(),
+    output: text("output").notNull(),
+    logs: jsonb("logs").$type<string[]>().notNull(),
+    calls: jsonb("calls").$type<ConnectorTestRun["calls"]>().notNull(),
+    driver: text("driver").$type<"inngest-sandbox" | "wasm">().notNull(),
+    replayed: boolean("replayed").notNull(),
+    durationMs: integer("duration_ms").notNull(),
+    by: text("by").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("ctr_pkg_hash").on(t.packageId, t.hash)],
 );
 
 export const connectorRecordings = pgTable(

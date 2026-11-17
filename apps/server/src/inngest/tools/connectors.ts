@@ -128,7 +128,7 @@ export const connectorTest: ToolSpec<z.infer<typeof TestInput>> = {
     if (decl.movesMoney) return toolError("Money-moving tools can't be tested.");
     const res = await step.run("connector-test", async () => {
       if (decl.untrusted) await taint(c);
-      return runConnectorTool({ packageId: pkg.id, hash: hash!, tool: input.tool, input: input.input, mode: "test" });
+      return runConnectorTool({ packageId: pkg.id, hash: hash!, tool: input.tool, input: input.input, mode: "test", by: c.run.agent.name });
     });
     return { ok: res.ok, output: res.output, error: res.error, replayed: res.replayed, driver: res.driver, logs: res.logs.slice(-20) };
   },
