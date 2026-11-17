@@ -110,7 +110,19 @@ export const createRun = async (r: {
   return row!;
 };
 
+const TERMINAL = ["completed", "failed", "stopped", "interrupted"];
+
 export const updateRun = async (id: string, patch: Partial<typeof schema.runs.$inferInsert>) => {
+  // A finished run stays finished: a later phase or turn update (from a run that hasn't noticed it
+  // was stopped yet) must never flip it back to running.
+  if (patch.status && !TERMINAL.includes(patch.status)) {
+    const [cur] = await db().select({ status: schema.runs.status }).from(schema.runs).where(eq(schema.runs.id, id));
+    if (cur && TERMINAL.includes(cur.status)) {
+      const { status: _ignored, phase: _p, phaseDetail: _d, ...rest } = patch;
+      if (!Object.keys(rest).length) return null;
+      patch = rest;
+    }
+  }
   const [row] = await db().update(schema.runs).set(patch).where(eq(schema.runs.id, id)).returning();
   if (!row) return null;
   bus.publish({ type: "run.updated", run: toRun(row), channelId: row.channelId });
@@ -154,4 +166,19 @@ export const finishRun = async (runId: string, status: "completed" | "failed" | 
 export const taintRun = async (runId: string) => {
   const row = await getRunRow(runId);
   if (row && !row.tainted) await updateRun(runId, { tainted: true });
+};
+
+/**
+ * Cancels the Inngest run behind one of our runs (DELETE /v1/runs/{id} through the SDK's API
+ * client), so Stop ends the work itself, not just our record of it. A run that's already gone
+ * (404) is fine.
+ */
+export const cancelInngestRun = async (inngestRunId: string | null | undefined): Promise<boolean> => {
+  if (!inngestRunId) return false;
+  const { inngest } = await import("../inngest/client");
+  const api = (inngest as unknown as { inngestApi?: { cancelRun: (id: string) => Promise<{ ok: boolean; error?: { status: number; error: string } }> } }).inngestApi;
+  if (!api) return false;
+  const res = await api.cancelRun(inngestRunId).catch((e: Error) => ({ ok: false, error: { status: 0, error: e.message } }));
+  if (!res.ok && res.error?.status !== 404) console.warn(`[stop] couldn't cancel Inngest run ${inngestRunId}: ${res.error?.error}`);
+  return res.ok;
 };

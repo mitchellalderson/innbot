@@ -11,7 +11,7 @@ import { send } from "../inngest/client";
 import { ACTIVE_RUN, publishChannel, updatePost } from "../services/channels";
 import { startAgentWork } from "../services/dispatch";
 import { toApproval, toOutbox, toRun, toSecretRequest, toToolCall } from "../services/map";
-import { finishRun, getConversation, getRunRow } from "../services/runs";
+import { cancelInngestRun, finishRun, getConversation, getRunRow } from "../services/runs";
 import { deleteSecret, listSecrets, setSecret } from "../services/secrets";
 import { publishAgent } from "../services/agents";
 import { bad, body, conflict, notFound } from "./http";
@@ -24,6 +24,9 @@ const stopTree = async (runId: string) => {
   for (const k of kids) await stopTree(k.id);
   if (ACTIVE_RUN.includes(run.status)) {
     await finishRun(run.id, "stopped");
+    // Cancel the Inngest run itself now; the stop event (thread.stop) and the check before every
+    // model call are backups.
+    await cancelInngestRun(run.inngestRunId);
     await send({ name: EV.runStop, data: { runId: run.id, conversationId: run.conversationId } });
     // Pending approvals of a stopped run are closed.
     const open = await db().update(schema.approvals).set({ status: "expired" }).where(and(eq(schema.approvals.runId, run.id), eq(schema.approvals.status, "pending"))).returning();

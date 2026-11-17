@@ -41,6 +41,26 @@ export const reportShare = (children: number) => Math.min(REPORT_CAP, Math.floor
 /** Keeps the full report on the child's run, for read_report. */
 const keepReport = (runId: string, text: string) => db().update(schema.runs).set({ report: text }).where(eq(schema.runs.id, runId));
 
+/**
+ * What a caller is told when work it handed out didn't finish: who stopped it or what failed, what
+ * it got done, and what to do next. A stop is the user's choice, so it isn't retried on its own;
+ * a failure gets one different approach, or a plain explanation and a question.
+ */
+export const unfinishedNote = async (name: string, runId: string, how: "stopped" | "failed", error: string | null): Promise<string> => {
+  const calls = await db()
+    .select({ summary: schema.toolCalls.summary, status: schema.toolCalls.status })
+    .from(schema.toolCalls)
+    .where(eq(schema.toolCalls.runId, runId));
+  const done = calls.filter((c) => c.status === "ok");
+  const progress = done.length
+    ? `Before that it had done ${done.length} step${done.length === 1 ? "" : "s"}, ending with: ${done.slice(-4).map((c) => c.summary).join("; ")}.`
+    : "It hadn't finished any steps yet.";
+  if (how === "stopped") {
+    return `The user pressed Stop on ${name}'s work, so it ended early and there is no report. That was their choice, not an error. ${progress} Don't retry on your own. Tell the user briefly what was and wasn't done, and ask whether to try again, perhaps with a narrower brief.`;
+  }
+  return `${name} failed${error ? `: ${error.replace(/^Failed: /, "").slice(0, 300)}` : ""}. ${progress} Either try once with a different approach (a narrower brief, another agent, or doing it yourself), or tell the user plainly what went wrong and ask whether to try again. Don't repeat the same hand-off unchanged.`;
+};
+
 const childStatus = async (runId: string): Promise<ChildRunRow["status"]> => {
   const r = await getRunRow(runId);
   if (!r) return "failed";
@@ -132,7 +152,9 @@ export const delegate: ToolSpec<{ agent: string; brief: string }> = {
     }
 
     return step.run("delegate-done", async () => {
-      const status = failed ? "failed" : await childStatus(setup.data.runId);
+      // A cancelled run makes result() throw; the user stopped it, so it's "stopped", not "failed".
+      const recorded = await childStatus(setup.data.runId);
+      const status = recorded === "stopped" ? "stopped" : failed ? "failed" : recorded;
       const child = await getRunRow(setup.data.runId);
       const full = report || (failed ? `Failed: ${failed}` : "");
       await keepReport(setup.data.runId, full);
@@ -143,7 +165,9 @@ export const delegate: ToolSpec<{ agent: string; brief: string }> = {
       await setPhase(c.runId, "thinking");
       // Taint travels with content: a tainted report taints the reader.
       if (child?.tainted) await taintRun(c.runId);
-      if (status !== "done") return toolError(`${setup.name} ${status === "stopped" ? "was stopped" : `failed: ${failed ?? child?.error ?? "unknown error"}`}.`);
+      if (status !== "done") {
+        return toolError(await unfinishedNote(setup.name, setup.data.runId, status === "stopped" ? "stopped" : "failed", failed ?? child?.error ?? null));
+      }
       return { agent: `@${slug}`, report: capped, untrustedContent: !!child?.tainted };
     });
   },
@@ -262,7 +286,8 @@ export const spawnSubagents: ToolSpec<z.infer<typeof SpawnInput>> = {
         const next = [...running];
         for (let j = 0; j < wave.length; j++) {
           const r = results[j]!;
-          const status = r.ok ? await childStatus(wave[j]!.runId) : "failed";
+          const recorded = await childStatus(wave[j]!.runId);
+          const status = recorded === "stopped" ? "stopped" : r.ok ? recorded : "failed";
           const full = r.ok ? r.text : `Failed: ${r.text}`;
           await keepReport(wave[j]!.runId, full);
           next[i + j] = { ...next[i + j]!, status, report: capReport(full, reportShare(next.length)) };
@@ -279,7 +304,17 @@ export const spawnSubagents: ToolSpec<z.infer<typeof SpawnInput>> = {
       await setPhase(c.runId, "thinking");
       const rows = await db().select().from(schema.runs).where(inArray(schema.runs.id, children.map((x) => x.runId)));
       if (rows.some((r) => r.tainted)) await taintRun(c.runId);
-      return children.map((x) => ({ label: x.label, status: x.status, report: x.report, untrustedContent: !!rows.find((r) => r.id === x.runId)?.tainted }));
+      const out = [];
+      for (const x of children) {
+        const unfinished = x.status === "stopped" || x.status === "failed";
+        out.push({
+          label: x.label,
+          status: x.status,
+          report: unfinished ? await unfinishedNote(x.label, x.runId, x.status === "stopped" ? "stopped" : "failed", rows.find((r) => r.id === x.runId)?.error ?? x.report) : x.report,
+          untrustedContent: !!rows.find((r) => r.id === x.runId)?.tainted,
+        });
+      }
+      return out;
     });
   },
 };
