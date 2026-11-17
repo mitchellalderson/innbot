@@ -120,6 +120,9 @@ function EditorSheet({ routineId, agentId, channelId }: { routineId: string | nu
     };
   }, [kind]);
 
+  const watches = connectors.find((c) => c.id === pkgId)?.manifest.watches ?? [];
+  const paramFields = watchParams(watches.find((w) => w.name === watch)?.params);
+
   const trigger: Trigger | null = useMemo(() => {
     switch (kind) {
       case "repeating":
@@ -130,13 +133,16 @@ function EditorSheet({ routineId, agentId, channelId }: { routineId: string | nu
       }
       case "events": {
         if (!pkgId || !watch) return null;
+        // Wait for the watch's required settings before previewing or saving.
+        if (paramFields.some((f) => f.required && !params[f.name]?.trim())) return null;
         const filled = Object.fromEntries(Object.entries(params).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]));
         return { type: "events", packageId: pkgId, watch, ...(Object.keys(filled).length ? { params: filled } : {}) };
       }
       case "webhook":
         return { type: "webhook" };
     }
-  }, [kind, cron, at, pkgId, watch, params]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind, cron, at, pkgId, watch, params, connectors]);
 
   useEffect(() => {
     if (!trigger || trigger.type === "webhook") {
@@ -168,8 +174,6 @@ function EditorSheet({ routineId, agentId, channelId }: { routineId: string | nu
   const channelLabel = (c: (typeof channels)[number]) =>
     c.kind === "home" ? "Home" : c.kind === "dm" ? (c.agentId && agentsMap[c.agentId]?.name) || c.title : `#${c.slug ?? c.title}`;
 
-  const watches = connectors.find((c) => c.id === pkgId)?.manifest.watches ?? [];
-  const paramFields = watchParams(watches.find((w) => w.name === watch)?.params);
 
   const save = async () => {
     setError(null);
