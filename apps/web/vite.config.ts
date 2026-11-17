@@ -3,6 +3,8 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  // The repo-root .env holds VITE_CLERK_PUBLISHABLE_KEY next to the server's settings.
+  envDir: "../..",
   server: {
     port: 5173,
     strictPort: true,

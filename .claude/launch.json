@@ -1,8 +1,81 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "server", "runtimeExecutable": "pnpm", "runtimeArgs": ["--filter", "./apps/server", "dev"], "port": 3001 },
-    { "name": "inngest", "runtimeExecutable": "npx", "runtimeArgs": ["inngest-cli@latest", "dev", "--no-discovery"], "port": 8288 },
-    { "name": "web", "runtimeExecutable": "pnpm", "runtimeArgs": ["--filter", "./apps/web", "dev", "--port", "5174", "--strictPort"], "port": 5174 }
+    {
+      "name": "server",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--filter",
+        "./apps/server",
+        "dev"
+      ],
+      "port": 3001
+    },
+    {
+      "name": "inngest",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "inngest-cli@latest",
+        "dev",
+        "--no-discovery"
+      ],
+      "port": 8288
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--filter",
+        "./apps/web",
+        "dev",
+        "--port",
+        "5174",
+        "--strictPort"
+      ],
+      "port": 5174
+    },
+    {
+      "name": "server-wt",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--filter",
+        "./apps/server",
+        "dev"
+      ],
+      "port": 3021
+    },
+    {
+      "name": "inngest-wt",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "inngest-cli@latest",
+        "dev",
+        "--no-discovery",
+        "--port",
+        "8298",
+        "--connect-gateway-port",
+        "8299",
+        "--connect-gateway-grpc-port",
+        "50062",
+        "--connect-executor-grpc-port",
+        "50063"
+      ],
+      "port": 8298
+    },
+    {
+      "name": "web-wt",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "API_PORT=3021",
+        "pnpm",
+        "--filter",
+        "./apps/web",
+        "dev",
+        "--port",
+        "5184",
+        "--strictPort"
+      ],
+      "port": 5184
+    }
   ]
 }

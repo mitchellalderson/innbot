@@ -2,6 +2,7 @@
 // uses fetch against /api plus Inngest Realtime, the mock one runs the same table in the browser.
 import type { z } from "zod";
 import { routes, type RouteName, type Routes, type StreamEvent } from "@innbot/shared";
+import { authHeaders } from "./auth";
 
 type ParamKeys<P extends string> = P extends `${string}:${infer K}/${infer Rest}`
   ? K | ParamKeys<`/${Rest}`>
@@ -107,7 +108,7 @@ export function serverTransport(base = "/api", realtime: RealtimeSubscribe = loa
   async function request(method: string, path: string, body: unknown) {
     const res = await fetch(base + path, {
       method,
-      headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+      headers: { ...(await authHeaders()), ...(body !== undefined ? { "content-type": "application/json" } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const text = await res.text();

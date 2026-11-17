@@ -1,5 +1,6 @@
 // Preview of a file sent in chat, in the right column: images inline, PDFs in the browser's own
 // viewer, text and code from the extracted text, CSV and sheets as a table. Download always.
+import { authHeaders } from "../lib/auth";
 import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import type { FileRef } from "@innbot/shared";
@@ -166,7 +167,8 @@ function SheetPreview({ file, url }: { file: FileRef; url: string }) {
   useEffect(() => {
     if (!direct) return;
     let live = true;
-    fetch(url)
+    authHeaders()
+      .then((headers) => fetch(url, { headers }))
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
       .then((s) => live && setRaw({ state: "ok", value: s }))
       .catch(() => live && setRaw({ state: "error", message: "Couldn't load the file." }));

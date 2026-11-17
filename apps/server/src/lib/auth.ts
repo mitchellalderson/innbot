@@ -30,7 +30,7 @@ export type Verifier = (req: Request) => Promise<Claims | null>;
 export type ResolveActor = (claims: Claims) => Promise<Actor>;
 
 export const clerkVerifier = (): Verifier => {
-  const clerk = createClerkClient({ secretKey: env.clerkSecretKey, publishableKey: env.clerkPublishableKey });
+  const clerk = createClerkClient({ secretKey: env.clerkSecretKey, publishableKey: env.clerkPublishableKey, telemetry: { disabled: true } });
   return async (req) => {
     const state = await clerk.authenticateRequest(req, {
       acceptsToken: "session_token",

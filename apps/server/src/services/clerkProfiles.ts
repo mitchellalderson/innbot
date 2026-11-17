@@ -5,7 +5,7 @@ import type { ProfileSource } from "./accounts";
 
 export const clerkProfiles = (): ProfileSource => {
   if (!env.clerkSecretKey) return {};
-  const clerk = createClerkClient({ secretKey: env.clerkSecretKey });
+  const clerk = createClerkClient({ secretKey: env.clerkSecretKey, telemetry: { disabled: true } });
   return {
     user: async (id) => {
       const u = await clerk.users.getUser(id);
