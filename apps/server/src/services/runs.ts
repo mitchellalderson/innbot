@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, like, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, like, or, sql } from "drizzle-orm";
 import type { Autonomy, MessageEventData, RunPhase } from "@innbot/shared";
 import { minAutonomy } from "@innbot/shared";
 import { db, schema } from "../db/client";
@@ -8,7 +8,7 @@ import { newId } from "../lib/ids";
 import { me } from "../lib/tenant";
 import { configAt, getAgentRow, publishAgent } from "./agents";
 import { ACTIVE_RUN, publishChannel, updatePost } from "./channels";
-import { toApproval, toRun, toSecretRequest } from "./map";
+import { toApproval, toRun, toSecretRequest, toToolCall } from "./map";
 import { getSettings } from "./settings";
 
 type ConvKind = (typeof schema.conversations.$inferSelect)["kind"];
@@ -156,12 +156,48 @@ export const setPhase = async (runId: string, phase: RunPhase, detail: string | 
 };
 
 /** Ends a run, frees its conversation, and refreshes fleet/channel state. */
+const OPEN_STEP_NOTE: Record<"completed" | "failed" | "stopped" | "interrupted", string> = {
+  completed: "Ended with the run.",
+  failed: "The run failed before this step finished.",
+  stopped: "Stopped before it finished.",
+  interrupted: "Interrupted before it finished.",
+};
+
+/**
+ * Steps still marked running when their run ends never finished: a stop cancels the Inngest run, so
+ * the step's own "done" record never happens. Mark them interrupted so no timer keeps counting.
+ */
+const closeOpenToolCalls = async (runId: string, channelId: string, status: keyof typeof OPEN_STEP_NOTE) => {
+  const rows = await db()
+    .update(schema.toolCalls)
+    .set({ status: "interrupted", output: OPEN_STEP_NOTE[status], endedAt: new Date() })
+    .where(inWs(schema.toolCalls, eq(schema.toolCalls.runId, runId), eq(schema.toolCalls.status, "running")))
+    .returning();
+  for (const r of rows) bus.publish({ type: "toolcall.updated", call: toToolCall(r), channelId, workCardId: r.workCardId });
+};
+
+/** At startup: steps left running by runs that already ended (from before this fix, or a crash). */
+export const closeOrphanedToolCalls = async (): Promise<number> => {
+  const rows = await db()
+    .update(schema.toolCalls)
+    .set({ status: "interrupted", output: "Interrupted before it finished.", endedAt: new Date() })
+    .where(
+      and(
+        eq(schema.toolCalls.status, "running"),
+        sql`not exists (select 1 from ${schema.runs} r where r.id = ${schema.toolCalls.runId} and r.status in (${sql.join(ACTIVE_RUN.map((x) => sql`${x}`), sql`, `)}))`,
+      ),
+    )
+    .returning({ id: schema.toolCalls.id });
+  return rows.length;
+};
+
 export const finishRun = async (runId: string, status: "completed" | "failed" | "stopped" | "interrupted", error: string | null = null) => {
   const row = await getRunRow(runId);
   if (!row) return null;
   if (!ACTIVE_RUN.includes(row.status)) return row; // already ended (e.g. stopped by the user)
   const updated = await updateRun(runId, { status, phase: "idle", phaseDetail: null, endedAt: new Date(), error });
   const d = db();
+  await closeOpenToolCalls(runId, row.channelId, status);
   if (status !== "completed") await closeOpenAsks(row);
   const conv = await getConversation(row.conversationId);
   if (conv?.activeRunId === runId) {

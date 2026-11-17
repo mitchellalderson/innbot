@@ -9,7 +9,8 @@ import { seed } from "./seed/seed";
 import { maybeWelcome } from "./services/onboarding";
 import { seededMembers } from "./services/accounts";
 import { reencryptLegacySecrets } from "./services/secrets";
-import { LOCAL_ACTOR, withActor, type Actor } from "./lib/tenant";
+import { closeOrphanedToolCalls } from "./services/runs";
+import { LOCAL_ACTOR, withActor, type Actor, asSystem } from "./lib/tenant";
 import { db, schema } from "./db/client";
 import { and, eq } from "drizzle-orm";
 import { startConnectWorker } from "./inngest/worker";
@@ -41,6 +42,8 @@ const main = async () => {
   const hostname = listenHost();
   await initDb({ url: env.databaseUrl, dataDir: env.dataDir });
   const upgraded = await reencryptLegacySecrets();
+  const orphans = await asSystem(() => closeOrphanedToolCalls());
+  if (orphans) console.log(`Closed ${orphans} steps left running by runs that had ended`);
   if (upgraded) console.log(`Re-encrypted ${upgraded} secrets bound to their workspace and owner`);
   // Seed (first boot) or upgrade seeded text for each member. In none mode that's the local owner.
   for (const a of await members()) await withActor(a, () => seed());
