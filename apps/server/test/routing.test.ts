@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { decideRecipients, parseMentions, type RelevancePick, type RoutingChannel } from "../src/lib/routing";
 import { pickRelevant, type RosterEntry } from "../src/services/router";
 
-const oneShot = vi.hoisted(() => vi.fn());
-vi.mock("../src/inngest/models", () => ({ oneShot }));
+const decide = vi.hoisted(() => vi.fn());
+vi.mock("../src/inngest/decisions", () => ({ decide, yes: (a: { type: string; noul?: number } | undefined, t = 0.5) => a?.type === "noul" && (a.noul ?? 0) >= t }));
+/** A decision-model answer: the choice plus each option's probability. */
+const chose = (choice: string, probabilities: Record<string, number>, extra: Record<string, unknown> = {}) => ({ via: "decisions", model: "test", answers: { reply: { type: "choice", choice, probabilities }, ...extra } });
 
 const topic = (over: Partial<RoutingChannel> = {}): RoutingChannel => ({
   kind: "topic",
@@ -72,16 +74,23 @@ describe("relevance call", () => {
     { id: "id-scout", slug: "scout", name: "Scout", about: "Finds leads", quiet: false },
     { id: "id-analyst", slug: "analyst", name: "Analyst", about: "Crunches numbers", quiet: false },
   ];
-  it("maps slugs to ids and drops unknowns; sends names and roles", async () => {
-    oneShot.mockResolvedValueOnce({ agents: [{ slug: "@analyst", score: 3, reason: "Revenue numbers." }, { slug: "ghost", score: 3, reason: "x" }] });
-    expect(await pickRelevant("Q3 revenue?", roster)).toEqual([{ agentId: "id-analyst", score: 3, reason: "Revenue numbers." }]);
-    expect(oneShot.mock.calls[0]![0].prompt).toContain("analyst (Analyst): Crunches numbers");
+  it("asks the decision model to choose between the agents and none; maps the choice and runners-up", async () => {
+    decide.mockResolvedValueOnce(chose("analyst", { analyst: 0.7, scout: 0.25, ghost: 0.5, none: 0.05 }));
+    expect(await pickRelevant("Q3 revenue?", roster)).toEqual([
+      { agentId: "id-analyst", score: 3, reason: "Crunches numbers" },
+      { agentId: "id-scout", score: 1, reason: "Finds leads" },
+    ]);
+    const q = decide.mock.calls[0]![0].questions.reply;
+    expect(q).toMatchObject({ type: "choice", criteria: { analyst: "Crunches numbers", scout: "Finds leads" } });
+    expect(Object.keys(q.criteria)).toContain("none");
+    decide.mockResolvedValueOnce(chose("none", { none: 0.9 }));
+    expect(await pickRelevant("lunch is here", roster)).toEqual([]);
   });
   it("returns null on failure or timeout, so the lead answers", async () => {
-    oneShot.mockRejectedValueOnce(new Error("down"));
+    decide.mockRejectedValueOnce(new Error("down"));
     expect(await pickRelevant("hi", roster)).toBeNull();
     vi.useFakeTimers();
-    oneShot.mockReturnValueOnce(new Promise(() => {}));
+    decide.mockReturnValueOnce(new Promise(() => {}));
     const p = pickRelevant("hi", roster, 100);
     await vi.advanceTimersByTimeAsync(100);
     expect(await p).toBeNull();
@@ -137,24 +146,25 @@ describe("channel reply rule", () => {
     expect(decideRecipients(ch, user(), 0, null).wake).toEqual([{ agentId: "lead", hops: 0 }]);
     expect(decideRecipients(ch, user(["b"]), 0, []).wake).toEqual([{ agentId: "b", hops: 0 }]);
   });
-  it("the judge gets the rule as well as the roles", async () => {
-    oneShot.mockResolvedValueOnce({ agents: [] });
-    await pickRelevant("hi", [{ id: "x", slug: "scout", name: "Scout", about: "Social", quiet: false }], 1000, "Reply to bug reports");
-    expect(oneShot.mock.lastCall![0].system).toContain('reply rule set by the user: "Reply to bug reports"');
+  it("the judge gets the rule as a yes/no; outside it nobody is picked", async () => {
+    const one = [{ id: "x", slug: "scout", name: "Scout", about: "Social", quiet: false }];
+    decide.mockResolvedValueOnce(chose("scout", { scout: 0.9 }, { rule: { type: "noul", noul: 0.1 } }));
+    expect(await pickRelevant("hi", one, 1000, "Reply to bug reports")).toEqual([]);
+    expect(decide.mock.lastCall![0].questions.rule.instructions).toContain('"Reply to bug reports"');
+    decide.mockResolvedValueOnce(chose("scout", { scout: 0.9 }, { rule: { type: "noul", noul: 0.9 } }));
+    expect(await pickRelevant("the export button is broken", one, 1000, "Reply to bug reports")).toHaveLength(1);
   });
 });
 
 describe("relevance call speed and inputs", () => {
-  it("sends one-line descriptions, never personas, with reasoning off and a short answer", async () => {
-    oneShot.mockResolvedValueOnce({ agents: [] });
+  it("sends one-line descriptions, never personas; the chief only for planning", async () => {
+    decide.mockResolvedValueOnce(chose("none", { none: 1 }));
     await pickRelevant("Who mentioned us on X?", [
       { id: "s", slug: "scout", name: "Scout", about: "Social listening: what people say about us", quiet: false },
       { id: "c", slug: "chief", name: "Chief of Staff", about: "Plans and coordinates the team", chief: true, quiet: false },
     ]);
-    const call = oneShot.mock.lastCall![0];
-    expect(call).toMatchObject({ reasoning: false, maxTokens: 200 });
-    expect(call.prompt).toContain("scout (Scout): Social listening: what people say about us");
-    expect(call.prompt).toContain("chief (Chief of Staff, chief): Plans");
-    expect(call.system).toContain("The chief coordinates; pick it only for planning or cross-team asks.");
+    const c = decide.mock.lastCall![0].questions.reply.criteria;
+    expect(c.scout).toBe("Social listening: what people say about us");
+    expect(c.chief).toMatch(/^Coordinates the team: planning and cross-team asks only\. Plans/);
   });
 });

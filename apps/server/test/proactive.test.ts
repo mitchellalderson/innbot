@@ -3,6 +3,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const oneShot = vi.fn();
 vi.mock("../src/inngest/models", async (orig) => ({ ...(await orig<object>()), oneShot: (o: unknown) => oneShot(o) }));
+const decide = vi.fn();
+vi.mock("../src/inngest/decisions", async (orig) => ({ ...(await orig<object>()), decide: (o: unknown) => decide(o) }));
 vi.mock("../src/inngest/client", async (orig) => ({ ...(await orig<object>()), send: vi.fn(async () => {}) }));
 
 import { eq } from "drizzle-orm";
@@ -40,7 +42,10 @@ beforeAll(async () => {
     { ...owned(), id: "agt_scout", slug: "scout", name: "Scout", avatar: { seed: "s", color: "x" }, dmChannelId: "chn_dm" },
   ]);
 });
-beforeEach(() => oneShot.mockReset());
+beforeEach(() => {
+  oneShot.mockReset();
+  decide.mockReset();
+});
 
 describe("routine offers", () => {
   const idea = { repeats: true, times: 4, pattern: "HN digest", name: "Hacker News digest", prompt: "Summarise the top Hacker News stories about AI agents.", cron: "0 9 * * 1-5", agent: "@scout" };
@@ -105,9 +110,9 @@ describe("new topic hints", () => {
     }
     const [early] = await post("chn_home", "user", "And the launch date?", ago(4));
     expect(await maybeHintTopicShift(early!.id, NOW)).toBe(false);
-    expect(oneShot).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
 
-    oneShot.mockResolvedValue({ newSubject: true, confidence: 0.9 });
+    decide.mockResolvedValue({ via: "decisions", model: "test", answers: { newSubject: { type: "noul", noul: 0.9 } } });
     const [shift] = await post("chn_home", "user", "Unrelated: can you book me a dentist?", ago(3));
     expect(await maybeHintTopicShift(shift!.id, NOW)).toBe(true);
     const [again] = await post("chn_home", "user", "Also find a plumber", ago(2));
@@ -124,5 +129,6 @@ describe("new topic hints", () => {
     expect(await maybeHintTopicShift(p!.id, NOW)).toBe(false);
     expect(await maybeOfferRoutine("run_r", new Date(NOW.getTime() + 86_400_000))).toBe(false);
     expect(oneShot).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
   });
 });

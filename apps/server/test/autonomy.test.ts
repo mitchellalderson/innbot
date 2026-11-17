@@ -14,6 +14,9 @@ import { applyFix, classifyOutcome, dismissFix, proposeFix, recordRoutineOutcome
 const send = vi.hoisted(() => vi.fn(async (_p: unknown) => {}));
 const oneShot = vi.hoisted(() => vi.fn(async (_o: unknown): Promise<unknown> => ({ loops: [] })));
 vi.mock("../src/inngest/client", async (orig) => ({ ...(await orig<object>()), send }));
+// The decision model's yes/no gates say yes, so the extraction (mocked oneShot) runs.
+const decide = vi.hoisted(() => vi.fn(async (o: { questions: Record<string, unknown> }) => ({ via: "decisions", model: "test", answers: Object.fromEntries(Object.keys(o.questions).map((k) => [k, { type: "noul", noul: 1 }])) })));
+vi.mock("../src/inngest/decisions", async (orig) => ({ ...(await orig<object>()), decide }));
 vi.mock("../src/inngest/models", async (orig) => ({ ...(await orig<object>()), modelReady: async () => true, oneShot }));
 
 const NOW = new Date("2026-11-17T09:30:00Z"); // a Tuesday morning in UTC
@@ -47,6 +50,10 @@ describe("open loops", () => {
   it("skips the model when the reply promises nothing", async () => {
     expect(mayHaveLoops("Here are the three posts you asked for.")).toBe(false);
     expect(await extractOpenLoops(loopArgs("Here are the three posts you asked for."))).toBe(0);
+    expect(oneShot).not.toHaveBeenCalled();
+    // A cue word but the decision model says no: still no extraction call.
+    decide.mockResolvedValueOnce({ via: "decisions", model: "test", answers: { hasLoop: { type: "noul", noul: 0.1 } } });
+    expect(await extractOpenLoops(loopArgs("I'll be honest, the numbers look fine."))).toBe(0);
     expect(oneShot).not.toHaveBeenCalled();
   });
 

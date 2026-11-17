@@ -1,7 +1,6 @@
 // Routine results (spec §4.1, §4.4, §4.5): post to the channel, then decide the push by initiative,
 // the global dial and quiet hours. Quiet hours hold the delivery, not the run.
 import { eq, inArray, sql } from "drizzle-orm";
-import { z } from "zod";
 import type { Initiative } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { inWs, mine, tenant } from "../db/scope";
@@ -11,7 +10,7 @@ import { newId, truncate } from "../lib/ids";
 import { parseMentions } from "../lib/routing";
 import { asSystem, me, withActor } from "../lib/tenant";
 import { inQuietHours, localDay, nextDigestAt, quietEndsAt } from "../lib/schedule";
-import { oneShot } from "../inngest/models";
+import { decide, yes } from "../inngest/decisions";
 import { createPost, systemNote } from "./channels";
 import { deliverPost } from "./dispatch";
 import { publishRoutine } from "./routines";
@@ -119,12 +118,18 @@ export const deliverRoutineResult = async (r: { routineId: string; runId: string
   let level = effectiveInitiative(routine.initiative, settings.initiativeDial, settings.vacation);
   if (r.failed && !settings.vacation) level = "interrupt"; // failures always push
   if (level === "notify") {
-    const decide = await oneShot({
-      system: "Decide whether a routine's report is worth interrupting the user now, or can wait for the next digest. Interrupt only for time-sensitive or important news.",
-      prompt: `Routine: ${routine.name}\nReport:\n${truncate(body, 3000)}`,
-      output: z.object({ interrupt: z.boolean() }),
-    }).catch(() => ({ interrupt: true }));
-    level = decide.interrupt ? "interrupt" : "digest";
+    // A yes/no for the decision model. If it can't answer, interrupt (the safe side for news).
+    const d = await decide({
+      state: `Routine: ${routine.name}\nReport:\n${truncate(body, 3000)}`,
+      questions: {
+        interrupt: {
+          type: "noul",
+          instructions: "Is this report worth interrupting the user now, rather than waiting for the next digest?",
+          criteria: { true: "Time-sensitive or important news.", false: "Routine news that can wait." },
+        },
+      },
+    }).catch(() => null);
+    level = !d || d.answers.interrupt?.type !== "noul" || yes(d.answers.interrupt) ? "interrupt" : "digest";
   }
   if (level === "silent") return afterRun(routine.id);
 

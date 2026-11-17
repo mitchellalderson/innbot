@@ -15,6 +15,7 @@ import { bus } from "../lib/bus";
 import { newId, truncate } from "../lib/ids";
 import { eventActor } from "../lib/tenant";
 import { oneShot } from "../inngest/models";
+import { decide, yes } from "../inngest/decisions";
 import { send } from "../inngest/client";
 import { toWait } from "./map";
 import { getSettings } from "./settings";
@@ -68,6 +69,17 @@ export const extractOpenLoops = async (o: {
   const open = await openLoops(o.agent.id);
   const room = Math.min(LOOPS_PER_RUN, LOOPS_OPEN_PER_AGENT - open.length);
   if (room <= 0) return 0;
+  // A yes/no gate (decision model, ~0.3s) before the extraction call: most replies hold no loop.
+  const gate = await decide({
+    state: truncate(o.answer, 4000),
+    questions: {
+      hasLoop: {
+        type: "noul",
+        instructions: "Does this reply promise a later follow-up, or say the agent is waiting on someone or something before it can finish?",
+      },
+    },
+  }).catch(() => null);
+  if (gate && gate.answers.hasLoop?.type === "noul" && !yes(gate.answers.hasLoop)) return 0;
   const now = o.now ?? new Date();
   const { timezone } = await getSettings();
   const found = await oneShot({
