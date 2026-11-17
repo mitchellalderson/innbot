@@ -7,13 +7,13 @@ import { docsApi } from "./api/docs";
 import { HttpError } from "./api/http";
 import { bootstrapApi, connectorsApi, memoryApi, miscApi } from "./api/misc";
 import { hooksApi, routinesApi } from "./api/routines";
-import { streamApi } from "./api/stream";
+import { liveApi } from "./api/live";
 import { workApi } from "./api/work";
-import { agents, inngest } from "./inngest/client";
-import "./inngest/agent";
-import { functions } from "./inngest/functions";
+import { inngest } from "./inngest/client";
+import { allFunctions } from "./inngest/worker";
 
-export const createApp = () => {
+/** `serveInngest` mounts the HTTP handler at /api/inngest (INNGEST_TRANSPORT=serve). */
+export const createApp = ({ serveInngest = false }: { serveInngest?: boolean } = {}) => {
   const app = new Hono();
   app.use("/api/*", cors());
   app.onError((err, c) => {
@@ -23,8 +23,10 @@ export const createApp = () => {
   });
   app.notFound((c) => c.json({ error: { code: "not_found", message: "No such route." } }, 404));
 
-  const handler = inngestServe({ client: inngest, functions: [...agents.functions(), ...functions] });
-  app.on(["GET", "POST", "PUT"], "/api/inngest", (c) => handler(c));
+  if (serveInngest) {
+    const handler = inngestServe({ client: inngest, functions: allFunctions() });
+    app.on(["GET", "POST", "PUT"], "/api/inngest", (c) => handler(c));
+  }
 
   app.get("/api/health", (c) => c.json({ ok: true }));
   app.route("/api", bootstrapApi);
@@ -36,7 +38,7 @@ export const createApp = () => {
   app.route("/api", memoryApi);
   app.route("/api", docsApi);
   app.route("/api", miscApi);
-  app.route("/api", streamApi);
+  app.route("/api", liveApi());
   app.route("/api/hooks", hooksApi);
   return app;
 };

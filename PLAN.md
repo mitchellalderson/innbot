@@ -19,11 +19,12 @@ Vendored docs for every session: `docs/vendor/inngest/*.md`.
 ## Architecture
 
 ```
-apps/server   Node + Hono. Serves Inngest (/api/inngest), REST API (/api/*), SSE (/api/stream).
+apps/server   Node + Hono. REST API (/api/*), Inngest Connect worker (or /api/inngest with INNGEST_TRANSPORT=serve),
+              live events over Inngest Realtime (token at /api/live/token).
               Owns all state in Postgres (Drizzle; PGlite file DB locally, DATABASE_URL in prod).
 apps/web      React + Vite + Tailwind (design-system preset). Desktop-first 3-column layout.
-              Holds no state: everything comes from the API + SSE.
-packages/shared      Zod schemas + TS types for the API contract and SSE events.
+              Holds no state: everything comes from the API + Realtime.
+packages/shared      Zod schemas + TS types for the API contract and live events.
 packages/connectors  Lua runtime: harness, http bridge, package validation, sandbox driver.
 design-system/       Tokens and component rules.
 ```
@@ -31,7 +32,7 @@ design-system/       Tokens and component rules.
 ### Why the app keeps its own database
 Inngest threads hold the model history but **cannot be read from outside a run** (by design). The
 UI needs channels, posts, work cards, approvals, routines and the ledger, so the server records
-them as runs progress (from `onTurn` and tool wrappers) and pushes them over SSE.
+them as runs progress (from `onTurn` and tool wrappers) and pushes them over Inngest Realtime.
 
 ### Mapping product concepts to Inngest Agents
 

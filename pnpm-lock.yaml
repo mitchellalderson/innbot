@@ -72,6 +72,9 @@ importers:
       '@innbot/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      inngest:
+        specifier: 4.26.3-agents.19
+        version: 4.26.3-agents.19(@anthropic-ai/sdk@1.8.0(zod@4.6.7))(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(hono@4.13.18)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
       lucide-react:
         specifier: ^1.73.0
         version: 1.73.0(@types/react@19.3.0)(react@19.3.1)

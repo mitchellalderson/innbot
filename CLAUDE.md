@@ -4,9 +4,9 @@ Agent workspace rebuilt on Inngest Agents + Inngest Sandboxes. Read `PLAN.md` fi
 spec `inngest-rebuild-feature-spec.md` for behaviour.
 
 ## Layout
-- `packages/shared` — the API, SSE and Inngest-event contract (Zod). **Change it only with care**: server and web both build against it. If you must change it, keep changes additive and say so in your report.
+- `packages/shared` — the API, live-event (StreamEvent) and Inngest-event contract (Zod). **Change it only with care**: server and web both build against it. If you must change it, keep changes additive and say so in your report.
 - `packages/connectors` — Lua connector runtime (contract in `src/types.ts`).
-- `apps/server` — Hono + Inngest (`/api/inngest`), REST (`/api/*`), SSE (`/api/stream`). Port 3001.
+- `apps/server` — Hono REST (`/api/*`) + an Inngest Connect worker (`INNGEST_TRANSPORT=serve` mounts `/api/inngest` instead). Live updates: `bus.publish` → Inngest Realtime; the browser gets a token from `/api/live/token`. Port 3001.
 - `apps/web` — React + Vite + Tailwind. Port 5173, proxies `/api` to 3001.
 - `design-system/` — tokens.css, tailwind-preset.ts, DESIGN.md. The web app must use these tokens; no ad-hoc colours.
 - `docs/vendor/inngest/` — Inngest Agents and Sandboxes docs (markdown). Use them; the API is experimental and not in model training data.
