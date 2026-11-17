@@ -187,6 +187,8 @@ export const PostAttachment = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pointer"), channelId: Id, postId: Id.optional(), label: z.string() }),
   /** A living doc was updated by an agent; opens the doc (additive). */
   z.object({ type: z.literal("doc_card"), docId: Id, slug: z.string(), title: z.string(), section: z.string().nullable(), versionId: Id }),
+  /** An agent's answer that lives in its own DM, shown where it was asked (additive). */
+  z.object({ type: z.literal("agent_message"), fromAgentId: Id, channelId: Id, postId: Id, preview: z.string() }),
   /** A file sent with the message (additive). Opens a preview in the right column. */
   z.object({ type: z.literal("file"), fileId: Id, name: z.string(), mime: z.string(), size: z.number().int(), kind: FileKind }),
 ]);

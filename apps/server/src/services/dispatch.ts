@@ -29,6 +29,8 @@ export interface StartWork {
   eventId?: string;
   /** Files sent with the message: refs only, never bytes. */
   files?: MessageEventData["files"];
+  /** Asked from another agent's DM or Home: where its answer goes back to. */
+  replyTo?: MessageEventData["replyTo"];
 }
 
 /**
@@ -86,6 +88,7 @@ export const startAgentWork = async (w: StartWork): Promise<{ runId: string; que
     parent: conv.parent ?? null,
     routineId: w.routineId ?? null,
     ...(w.files?.length ? { files: w.files } : {}),
+    ...(w.replyTo ? { replyTo: w.replyTo } : {}),
   };
   await send({ name: EV.message, data, id: w.eventId ?? `msg-${w.postId ?? newId("m")}-${w.agentId}` });
   return { runId, queued };
@@ -161,16 +164,28 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
   const startedRuns: string[] = [];
   const files = await messageFiles(post);
   for (const w of decision.wake) {
-    const text =
-      from === "user"
+    // In Home or a DM, an agent other than the channel's owner works in its own DM: its posts and
+    // cards land there, and its answer comes back here as a "Message from …" card. Topic channels
+    // are shared spaces, so everyone works in them.
+    const elsewhere = ch.kind !== "topic" && w.agentId !== ch.agentId ? await getAgentRow(w.agentId) : null;
+    const ownerName = ch.agentId ? (await getAgentRow(ch.agentId))?.name ?? "another agent" : "another agent";
+    const text = elsewhere
+      ? from === "user"
+        ? `The user asked you this from their chat with ${ownerName}. Your answer is shown there too:\n\n${post.text}`
+        : `@${author?.slug ?? "an agent"} asked you this from its chat with the user. Your answer goes back to it:\n\n${post.text}`
+      : from === "user"
         ? post.text
         : `${author ? `@${author.slug}` : post.authorLabel ?? "A routine"} mentioned you in ${where}:\n\n${post.text}`;
     if (from !== "user") {
       await d.insert(schema.wakeLog).values({ id: newId("wake"), channelId: ch.id, agentId: w.agentId, postId: post.id });
     }
+    if (elsewhere) {
+      await systemNote(ch.id, `Sent to ${elsewhere.name}. ${elsewhere.name} works in its own chat; its answer will show here.`);
+    }
     const res = await startAgentWork({
       agentId: w.agentId,
-      channelId: ch.id,
+      channelId: elsewhere ? elsewhere.dmChannelId : ch.id,
+      ...(elsewhere ? { replyTo: { channelId: ch.id, agentId: from === "user" ? null : post.authorAgentId } } : {}),
       text,
       postId: post.id,
       from: from === "user" ? "user" : "agent",

@@ -66,10 +66,12 @@ export const delegate: ToolSpec<{ agent: string; brief: string }> = {
       const target = (await handTargets(c.run)).find((a) => a.slug === slug);
       if (!target) return { error: `You can't hand work to @${slug}. Pick someone from your roster.` } as const;
       const parent = await getRunRow(c.runId);
-      const conv = await createConversation({ channelId: c.run.channel.id, agentId: target.id, kind: "delegate", parentRunId: c.runId, label: target.slug });
+      // The delegate works in its own DM, so its notes and cards land there; the caller keeps the
+      // hand-off card and the report. Approvals still wait where the top-level work is.
+      const conv = await createConversation({ channelId: target.dmChannelId, agentId: target.id, kind: "delegate", parentRunId: c.runId, label: target.slug });
       const child = await createRun({
         conversationId: conv.id,
-        channelId: c.run.channel.id,
+        channelId: target.dmChannelId,
         agentId: target.id,
         parentRunId: c.runId,
         depth: 1,
@@ -96,7 +98,7 @@ export const delegate: ToolSpec<{ agent: string; brief: string }> = {
         conversationId: conv.id,
         agentId: target.id,
         configVersion: target.configVersion,
-        channelId: c.run.channel.id,
+        channelId: target.dmChannelId,
         runId: child.id,
         text: `${c.run.agent.name} handed you this task:\n\n${input.brief}`,
         postId: null,
