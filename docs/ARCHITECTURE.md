@@ -283,6 +283,24 @@ them inside the same safety model as everything else.
   Agents update one section at a time, citing sources; every save is a version you can revert.
 - **Memory before compaction.** Just before older turns are summarised, the agent gets one silent
   turn to save anything worth keeping, so nothing important is lost to the summary.
+- **Housekeeping that runs itself.** Two weekly Inngest functions, each with a switch in
+  Settings › General (on by default), each idempotent per ISO week:
+  - **Memory tidy-up** (`memory-tidy`, Mondays 03:00 UTC, one run per person). Per group (the
+    "about you" note, shared notes, and each agent's private notes), one fast-model call finds
+    duplicates and notes a newer one contradicts or that look outdated. The host decides what
+    happens (`services/memoryTidy.ts`):
+    - merges are soft deletes with a "consolidated into" pointer, logged to the ledger and undoable
+      from the Memory page;
+    - notes you keep (the pin) are never removed, rewritten or flagged;
+    - an unverified note never overwrites a verified one, never survives over it, and can't flag it;
+    - a group with nothing new since its last tidy-up gets no model call.
+    One quiet line in Home ("Tidied memory: merged 4, flagged 1") links to the Memory page.
+  - **Stale doc sections** (`doc-review`, Mondays 04:00 UTC, one run per doc with an owning agent).
+    A `## ` section is stale when it hasn't changed in 30 days (from the version history), or when
+    one fast-model check finds it contradicts newer memories or routine reports. The check runs only
+    when there is newer evidence: no evidence, no model call. If anything is stale, the host wakes
+    the doc's agent once in its DM with a host-written list, and the agent refreshes those sections
+    with its normal `doc_update`, citing sources. `doc_reviews` holds one row per doc per week.
 - **Context you can see.** The header shows how much of the model's context the current topic
   uses. Prompt caching keeps the system prompt identical between runs, so follow-ups are mostly
   read from cache (we measured 99% and about 13× cheaper).

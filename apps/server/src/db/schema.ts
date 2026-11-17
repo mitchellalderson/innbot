@@ -594,9 +594,42 @@ export const memories = pgTable("memories", {
   agentId: text("agent_id"),
   text: text("text").notNull(),
   unverified: boolean("unverified").notNull().default(false),
+  /** Kept by the user: housekeeping never removes, rewrites or flags it. */
+  pinned: boolean("pinned").notNull().default(false),
+  /** Weekly tidy-up: set when this memory was merged into another (soft delete, undoable). */
+  deletedAt: ts("deleted_at"),
+  consolidatedInto: text("consolidated_into"),
+  /** Weekly tidy-up: "contradicted" or "outdated", with a short reason. Cleared by an edit or undo. */
+  flag: text("flag").$type<"contradicted" | "outdated">(),
+  flagNote: text("flag_note"),
   createdAt: createdAt(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
+
+/** What one weekly tidy-up did to one memory group (a person's notes, shared, or one agent's), for undo. */
+export type ConsolidationAction =
+  | { kind: "merge"; keepId: string; removedIds: string[]; textBefore: string; textAfter: string }
+  | { kind: "flag"; id: string; flag: "contradicted" | "outdated"; note: string }
+  | { kind: "profile"; id: string; textBefore: string; textAfter: string; removedLines: number };
+
+export const memoryConsolidations = pgTable(
+  "memory_consolidations",
+  {
+    orgId: orgCol(),
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    /** "user_profile" | "shared" | "agent:<id>". */
+    groupKey: text("group_key").notNull(),
+    /** ISO week, e.g. 2026-W47: one tidy-up per group per week. */
+    week: text("week").notNull(),
+    merged: integer("merged").notNull().default(0),
+    flagged: integer("flagged").notNull().default(0),
+    actions: jsonb("actions").$type<ConsolidationAction[]>().notNull().default([]),
+    undoneAt: ts("undone_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("memcons_group_week").on(t.orgId, t.userId, t.groupKey, t.week)],
+);
 
 /**
  * Append-only. One hash chain per workspace (seq per org). Each row's hash = sha256(prevHash +
@@ -720,6 +753,23 @@ export const docVersions = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("dv_doc_version").on(t.docId, t.version)],
+);
+
+/** Weekly stale-section check: at most one wake of the doc's owning agent per doc per week. */
+export const docReviews = pgTable(
+  "doc_reviews",
+  {
+    orgId: orgCol(),
+    id: text("id").primaryKey(),
+    docId: text("doc_id").notNull(),
+    week: text("week").notNull(),
+    stale: jsonb("stale").$type<{ section: string; reason: string }[]>().notNull().default([]),
+    /** Whether the cheap model check ran (only when there was newer evidence to compare). */
+    checked: boolean("checked").notNull().default(false),
+    runId: text("run_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("doc_reviews_doc_week").on(t.orgId, t.docId, t.week)],
 );
 
 // ---------- Files (docs/research/file-uploads.md). Metadata only: bytes live in the FileStore. ----------

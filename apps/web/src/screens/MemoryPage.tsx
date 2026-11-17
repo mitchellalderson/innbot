@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Trash2 } from "lucide-react";
-import type { Memory } from "@innbot/shared";
+import { Pin, Trash2 } from "lucide-react";
+import type { Memory, MemoryConsolidation } from "@innbot/shared";
 import { api } from "../lib/api";
 import { useApp } from "../store/app";
 import { Button, Dialog, Dot, EmptyState, IconButton, PageHeader, Spinner, Tooltip } from "../components/ui";
@@ -8,12 +8,13 @@ import { Button, Dialog, Dot, EmptyState, IconButton, PageHeader, Spinner, Toolt
 function useMemories() {
   const [items, setItems] = useState<Memory[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
+  const reload = useCallback(() => {
     api.listMemory().then(setItems, (e) => setError(String(e?.message ?? e)));
   }, []);
+  useEffect(reload, [reload]);
   const replace = useCallback((m: Memory) => setItems((l) => l && l.map((x) => (x.id === m.id ? m : x))), []);
   const remove = useCallback((id: string) => setItems((l) => l && l.filter((x) => x.id !== id)), []);
-  return { items, error, replace, remove };
+  return { items, error, replace, remove, reload };
 }
 
 function NoteRow({ note, onSaved, onDeleted }: { note: Memory; onSaved: (m: Memory) => void; onDeleted: (id: string) => void }) {
@@ -22,6 +23,14 @@ function NoteRow({ note, onSaved, onDeleted }: { note: Memory; onSaved: (m: Memo
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const pin = async () => {
+    try {
+      onSaved(await api.pinMemory({ params: { id: note.id }, body: { pinned: !note.pinned } }));
+    } catch (e) {
+      setError(String((e as Error)?.message ?? e));
+    }
+  };
 
   const save = async () => {
     if (!text.trim()) return;
@@ -51,6 +60,13 @@ function NoteRow({ note, onSaved, onDeleted }: { note: Memory; onSaved: (m: Memo
         <div className="flex items-start gap-2">
           <button type="button" onClick={() => setEditing(true)} className="min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-surface-1">
             <span className="block text-base text-text">{note.text}</span>
+            {note.flag && (
+              <span className="mt-1 flex items-start gap-1.5 text-sm text-muted">
+                <Dot status="needs_you" className="mt-[6px]" />
+                <span>{note.flag === "contradicted" ? "May be out of date" : "Looks outdated"}{note.flagNote ? `: ${note.flagNote}` : ""}</span>
+              </span>
+            )}
+            {note.pinned && <span className="mt-1 block text-sm text-muted">Kept</span>}
             {note.unverified && (
               <Tooltip text="Came from a web page or another agent; not confirmed by you">
                 <span className="mt-1 inline-flex items-center gap-1.5 text-sm text-muted">
@@ -60,6 +76,9 @@ function NoteRow({ note, onSaved, onDeleted }: { note: Memory; onSaved: (m: Memo
               </Tooltip>
             )}
           </button>
+          <IconButton label={note.pinned ? "Stop keeping" : "Keep (never tidied away)"} className={note.pinned ? "mt-1" : "mt-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"} onClick={() => void pin()}>
+            <Pin size={16} strokeWidth={1.5} className={note.pinned ? "text-accent-text" : undefined} />
+          </IconButton>
           <IconButton label="Delete note" className="mt-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100" onClick={() => setConfirm(true)}>
             <Trash2 size={16} strokeWidth={1.5} />
           </IconButton>
@@ -124,14 +143,64 @@ function Groups({ items, agentId, replace, remove }: { items: Memory[]; agentId?
   );
 }
 
+function TidyUps({ onUndone }: { onUndone: () => void }) {
+  const [items, setItems] = useState<MemoryConsolidation[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const agents = useApp((s) => s.agents);
+  useEffect(() => {
+    api.listConsolidations().then(setItems, () => setItems([]));
+  }, []);
+  if (!items?.length) return null;
+  const label = (c: MemoryConsolidation) =>
+    c.groupKey === "user_profile" ? "About you" : c.groupKey === "shared" ? "Shared" : (agents[c.agentId ?? ""]?.name ?? "An agent");
+  const undo = async (c: MemoryConsolidation) => {
+    setBusy(c.id);
+    try {
+      const next = await api.undoConsolidation({ params: { id: c.id } });
+      setItems((l) => l && l.map((x) => (x.id === c.id ? next : x)));
+      onUndone();
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section className="mb-8">
+      <h2 className="mb-1 text-md font-medium text-text">Recent tidy-ups</h2>
+      <ul>
+        {items.slice(0, 8).map((c) => (
+          <li key={c.id} className="flex items-start gap-3 border-b border-subtle py-[10px] last:border-b-0">
+            <div className="min-w-0 flex-1 px-2">
+              <p className="text-base text-text">
+                {label(c)} · {new Date(c.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                {c.undone && <span className="text-muted"> · undone</span>}
+              </p>
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {c.lines.map((l, i) => (
+                  <li key={i} className="text-sm text-muted">{l}</li>
+                ))}
+              </ul>
+            </div>
+            {!c.undone && (
+              <Button variant="ghost" size="sm" loading={busy === c.id} onClick={() => void undo(c)}>
+                Undo
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function MemoryPage() {
-  const { items, error, replace, remove } = useMemories();
+  const { items, error, replace, remove, reload } = useMemories();
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto w-full max-w-[720px] px-6 py-8">
         <PageHeader title="Memory" sub="What your agents remember. Edit or delete anything." />
         {error && <p className="text-base text-danger-text">{error}</p>}
         {!items && !error && <Spinner />}
+        <TidyUps onUndone={reload} />
         {items && <Groups items={items} replace={replace} remove={remove} />}
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { serversForScope } from "../services/mcp";
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { AgentSharing, CreateAgentBody, DeleteAgentBody, UpdateAgentBody } from "@innbot/shared";
 import { db, schema } from "../db/client";
@@ -157,7 +157,7 @@ export const agentsApi = new Hono()
     const rows = await db()
       .select()
       .from(schema.memories)
-      .where(mine(schema.memories, or(and(inArray(schema.memories.scope, ["agent_private", "agent_profile", "shared"]), eq(schema.memories.agentId, id)), eq(schema.memories.scope, "user_profile"))))
+      .where(mine(schema.memories, isNull(schema.memories.deletedAt), or(and(inArray(schema.memories.scope, ["agent_private", "agent_profile", "shared"]), eq(schema.memories.agentId, id)), eq(schema.memories.scope, "user_profile"))))
       .orderBy(desc(schema.memories.updatedAt));
     return c.json(rows.map(toMemory));
   })

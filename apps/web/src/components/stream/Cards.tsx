@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookOpen, ChevronRight, CornerDownRight, ExternalLink, FileText, GitFork, Hash, LogIn, Plug, Shield } from "lucide-react";
+import { BookOpen, Brain, ChevronRight, CornerDownRight, ExternalLink, FileText, GitFork, Hash, LogIn, Plug, Shield } from "lucide-react";
 import { expiresIn } from "../../lib/format";
 import type { SkillOffer, SubagentBatch } from "@innbot/shared";
 import { callGap } from "../../lib/api";
@@ -294,6 +294,21 @@ export function DocCard({ slug, text, unverified }: { slug: string; text: string
         </span>
       )}
       <span className="shrink-0 text-link">Open</span>
+    </button>
+  );
+}
+
+/** A quiet line that opens a page, e.g. "Tidied memory: merged 4, flagged 1" → Memory. */
+export function PageLinkCard({ page, label }: { page: "memory"; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => go({ page })}
+      className="card mx-auto flex h-control w-full max-w-[480px] items-center gap-2 px-3 text-left text-sm hover:bg-surface-1"
+    >
+      <Brain size={14} strokeWidth={1.75} className="shrink-0 text-muted" />
+      <span className="min-w-0 flex-1 truncate text-text">{label}</span>
+      <span className="shrink-0 text-link">Review</span>
     </button>
   );
 }

@@ -188,4 +188,7 @@ export const toMemory = (r: Row<typeof schema.memories>): Memory => ({
   unverified: r.unverified,
   createdAt: r.createdAt.toISOString(),
   updatedAt: r.updatedAt.toISOString(),
+  pinned: r.pinned,
+  flag: r.flag ?? null,
+  flagNote: r.flagNote ?? null,
 });

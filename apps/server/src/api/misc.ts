@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { maybeWelcome } from "../services/onboarding";
-import { desc, eq, gt, inArray, isNotNull } from "drizzle-orm";
+import { desc, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
+import { listConsolidations, undoConsolidation } from "../services/memoryTidy";
 import { ConnectorDraftBody, ConnectorTestBody, ModelProvider, Settings, type TaskItem } from "@innbot/shared";
 import { z } from "zod";
 import { db, schema } from "../db/client";
@@ -123,11 +124,29 @@ export const connectorsApi = new Hono()
   });
 
 export const memoryApi = new Hono()
-  .get("/memory", async (c) => c.json((await db().select().from(schema.memories).where(mine(schema.memories)).orderBy(desc(schema.memories.updatedAt))).map(toMemory)))
+  .get("/memory", async (c) => c.json((await db().select().from(schema.memories).where(mine(schema.memories, isNull(schema.memories.deletedAt))).orderBy(desc(schema.memories.updatedAt))).map(toMemory)))
+  .get("/memory/consolidations", async (c) => c.json(await listConsolidations()))
+  .post("/memory/consolidations/:id/undo", async (c) => {
+    const out = await undoConsolidation(c.req.param("id"));
+    if (!out) throw notFound("Tidy-up");
+    return c.json(out);
+  })
+  .post("/memory/:id/pin", async (c) => {
+    const b = await body(c, z.object({ pinned: z.boolean() }));
+    // Keeping a note also clears any flag on it: the user has looked at it.
+    const [row] = await db()
+      .update(schema.memories)
+      .set(b.pinned ? { pinned: true, flag: null, flagNote: null } : { pinned: false })
+      .where(mine(schema.memories, eq(schema.memories.id, c.req.param("id")), isNull(schema.memories.deletedAt)))
+      .returning();
+    if (!row) throw notFound("Memory");
+    await appendLedger({ kind: "memory_write", summary: b.pinned ? "Kept a memory" : "Stopped keeping a memory", actor: "user", ref: { type: "memory", id: row.id } });
+    return c.json(toMemory(row));
+  })
   .patch("/memory/:id", async (c) => {
     const b = await body(c, z.object({ text: z.string() }));
     // The user's edit is verified by definition.
-    const [row] = await db().update(schema.memories).set({ text: b.text, unverified: false, updatedAt: new Date() }).where(mine(schema.memories, eq(schema.memories.id, c.req.param("id")))).returning();
+    const [row] = await db().update(schema.memories).set({ text: b.text, unverified: false, flag: null, flagNote: null, updatedAt: new Date() }).where(mine(schema.memories, eq(schema.memories.id, c.req.param("id")))).returning();
     if (!row) throw notFound("Memory");
     await appendLedger({ kind: "memory_write", summary: "Edited a memory", actor: "user", ref: { type: "memory", id: row.id } });
     return c.json(toMemory(row));

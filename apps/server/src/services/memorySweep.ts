@@ -2,7 +2,7 @@
 // what the user said and the reply, and saves up to three lasting facts not already in memory.
 // Agents are told to save as they go; this catches what they missed. Never asks, like memory_save;
 // a sweep of a tainted run saves unverified memories.
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../db/client";
 import { mine, tenant } from "../db/scope";
@@ -39,6 +39,7 @@ export const sweepMemories = async (opts: {
     .where(
       mine(
         schema.memories,
+        isNull(schema.memories.deletedAt),
         or(
           inArray(schema.memories.scope, ["user_profile", "shared"]),
           and(eq(schema.memories.scope, "agent_private"), eq(schema.memories.agentId, opts.agent.id)),
@@ -87,7 +88,7 @@ export const saveFacts = async (
       }
     } else {
       const scope = opts.memoryMode === "shared" ? "shared" : "agent_private";
-      const [dup] = await d.select({ id: schema.memories.id }).from(schema.memories).where(mine(schema.memories, eq(schema.memories.scope, scope), eq(schema.memories.text, text0)));
+      const [dup] = await d.select({ id: schema.memories.id }).from(schema.memories).where(mine(schema.memories, isNull(schema.memories.deletedAt), eq(schema.memories.scope, scope), eq(schema.memories.text, text0)));
       if (dup) continue;
       id = newId("mem");
       await d.insert(schema.memories).values({ ...tenant(), userId: me(), id, scope, agentId: opts.agent.id, text: text0, unverified: opts.tainted });
