@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { BookOpen, ChevronRight, CornerDownRight, FileText, GitFork, Hash, Plug, Shield } from "lucide-react";
+import { BookOpen, ChevronRight, CornerDownRight, ExternalLink, FileText, GitFork, Hash, LogIn, Plug, Shield } from "lucide-react";
+import { expiresIn } from "../../lib/format";
 import type { SkillOffer, SubagentBatch } from "@innbot/shared";
 import { callGap } from "../../lib/api";
 import { api } from "../../lib/api";
@@ -228,6 +229,49 @@ export function ConnectorCard({ packageId }: { packageId: string }) {
       <span className="text-text">A connector is ready to review</span>
       <span className="ml-auto text-link">Review</span>
     </button>
+  );
+}
+
+/**
+ * A connector's sign-in link (Composio, or any connector that returns `sign_in`). The domain is shown
+ * so the user can see where they're signing in; the host already checked it's the connector's own.
+ */
+export function SignInLinkCard({ url, label, connector, expiresAt }: { url: string; label: string; connector: string; expiresAt: string | null }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!expiresAt) return;
+    const t = setInterval(() => tick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, [expiresAt]);
+  const expired = !!expiresAt && new Date(expiresAt).getTime() <= Date.now();
+  const host = (() => {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return url;
+    }
+  })();
+  return (
+    <div className="card mx-auto flex w-full max-w-[480px] items-center gap-3 px-3 py-3">
+      <span className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-md bg-surface-1 text-muted">
+        <LogIn size={16} strokeWidth={1.75} aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium text-text">Sign in to {label}</div>
+        <div className="truncate text-xs text-muted">
+          <span className="font-mono">{host}</span> · via {connector}
+          {expiresAt && <span className={expired ? "text-danger-text" : undefined}> · {expired ? "Expired, ask for a new link" : expiresIn(expiresAt)}</span>}
+        </div>
+      </div>
+      {expired ? (
+        <span className="shrink-0 text-sm text-subtle">Expired</span>
+      ) : (
+        <a href={url} target="_blank" rel="noopener noreferrer" className="btn btn-primary btn-sm shrink-0">
+          Open sign-in
+          <ExternalLink size={14} strokeWidth={1.75} aria-hidden />
+        </a>
+      )}
+    </div>
   );
 }
 

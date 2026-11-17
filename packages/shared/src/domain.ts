@@ -235,6 +235,17 @@ export const PostAttachment = z.discriminatedUnion("type", [
   z.object({ type: z.literal("file"), fileId: Id, name: z.string(), mime: z.string(), size: z.number().int(), kind: FileKind }),
   /** The host's one-time "Save this as a skill?" offer after a long, clean run (§3.5, additive). */
   z.object({ type: z.literal("skill_offer"), runId: Id }),
+  /**
+   * A sign-in link a connector returned (`sign_in` in its output, additive): the user opens it to
+   * connect an app. The host checks it's https and on the connector's own domain before posting.
+   */
+  z.object({
+    type: z.literal("sign_in_link"),
+    url: z.string(),
+    label: z.string(), // the app, e.g. "Gmail"
+    connector: z.string(), // the connector's title, e.g. "Composio"
+    expiresAt: IsoDate.nullable(),
+  }),
 ]);
 export type PostAttachment = z.infer<typeof PostAttachment>;
 

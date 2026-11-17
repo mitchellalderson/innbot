@@ -19,10 +19,11 @@ return function(input)
     if not config_id then error("Composio didn't create a sign-in for " .. toolkit .. ".") end
   end
   local link = c.call("POST", "/connected_accounts/link", { body = { auth_config_id = config_id, user_id = c.USER } })
+  -- `sign_in` becomes a card the user clicks (the host checks the link is on composio.dev).
+  local label = (configs.items and configs.items[1] and configs.items[1].toolkit and configs.items[1].toolkit.name) or (toolkit:sub(1, 1):upper() .. toolkit:sub(2))
   return {
     toolkit = toolkit,
-    link = link.redirect_url,
-    expires_at = link.expires_at,
-    note = "Give the user this link to sign in to " .. toolkit .. ". Once they have, list_connections shows it as ACTIVE.",
+    sign_in = { url = link.redirect_url, label = label, expires_at = link.expires_at },
+    note = "Once the user has signed in, list_connections shows " .. toolkit .. " as ACTIVE.",
   }
 end

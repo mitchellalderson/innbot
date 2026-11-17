@@ -5,7 +5,7 @@ import { truncate } from "../../lib/ids";
 import { createPost } from "../../services/channels";
 import { driverKind, getPackageRow, getVersion, runConnectorTool, saveDraft } from "../../services/connectors";
 import type { ConnectorCatalogEntry } from "../context";
-import { taint, toolError, type ToolSpec } from "./wrap";
+import { taint, toolError, type ToolRunCtx, type ToolSpec } from "./wrap";
 
 const CallInput = z.object({
   package: z.string().describe("Connector name"),
@@ -87,14 +87,58 @@ export const connectorCall = (allowedPackages: string[], catalog: ConnectorCatal
       }
       throw new Error(msg);
     }
-    return res.output;
+    // A sign-in link becomes a card the user can click, posted once even when steps replay.
+    const out = res.output;
+    if (!signInOf(out, r.v.manifest.hosts)) return out;
+    const post = () => postSignInCard(out as Record<string, unknown>, r.v.manifest, c);
+    return durable ? durable.step.run("sign-in-card", post) : post();
   },
 });
+
+type SignIn = { url: string; label: string; expiresAt: string | null };
+
+/** Registrable-ish domain: the last two labels (connect.composio.dev → composio.dev). */
+const baseDomain = (host: string) => host.toLowerCase().split(".").slice(-2).join(".");
+
+/**
+ * A connector's `sign_in: { url, label?, expires_at? }` output, if it's safe to show as a card:
+ * https, and on the same domain as one of the connector's declared hosts, so an agent-written
+ * connector can't put a lookalike sign-in page in front of the user.
+ */
+export const signInOf = (output: unknown, hosts: string[]): SignIn | null => {
+  const s = (output as { sign_in?: unknown } | null)?.sign_in as { url?: unknown; label?: unknown; expires_at?: unknown } | undefined;
+  if (!s || typeof s.url !== "string") return null;
+  let u: URL;
+  try {
+    u = new URL(s.url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || u.username || u.password) return null;
+  const allowed = hosts.map((h) => baseDomain(h.split("/")[0]!.split(":")[0]!));
+  if (!allowed.includes(baseDomain(u.hostname))) return null;
+  const exp = typeof s.expires_at === "string" && !Number.isNaN(Date.parse(s.expires_at)) ? new Date(s.expires_at).toISOString() : null;
+  return { url: u.toString(), label: typeof s.label === "string" && s.label.trim() ? s.label.trim().slice(0, 60) : "your account", expiresAt: exp };
+};
+
+const postSignInCard = async (out: Record<string, unknown>, manifest: { title: string; hosts: string[] }, c: ToolRunCtx) => {
+  const link = signInOf(out, manifest.hosts)!;
+  await createPost({
+    channelId: c.run.channel.id,
+    kind: "system",
+    text: `Sign in to ${link.label}`,
+    runId: c.runId,
+    attachments: [{ type: "sign_in_link", url: link.url, label: link.label, connector: manifest.title, expiresAt: link.expiresAt }],
+  });
+  // The model doesn't need the URL: the user has a card. Keep the rest of the output as it was.
+  const { sign_in: _, ...rest } = out;
+  return { ...rest, sign_in: { shown_to_user: true, app: link.label, expires_at: link.expiresAt }, note: `The user has a "Sign in to ${link.label}" card with the link. Don't repeat the link; tell them to use the card.` };
+};
 
 export const connectorDraft: ToolSpec<{ manifest: Record<string, unknown>; files: Record<string, string> }> = {
   name: "connector_draft",
   description:
-    "Save a draft connector: a manifest (name, hosts, credentials and how they attach, rate limit, limits, tools with effect/untrusted/idempotent/movesMoney/input schema) and Lua files at tools/<tool>.lua. A draft does nothing until the user activates it. Never put credentials in source.",
+    "Save a draft connector: a manifest (name, hosts, credentials and how they attach, rate limit, limits, tools with effect/untrusted/idempotent/movesMoney/input schema) and Lua files at tools/<tool>.lua. A draft does nothing until the user activates it. Never put credentials in source. A tool that gives the user a link to sign in or authorise should return sign_in = { url, label, expires_at }: the user gets a card with a button (only for links on the connector's own domain).",
   input: z.object({ manifest: z.record(z.string(), z.unknown()), files: z.record(z.string(), z.string()) }),
   effect: "read",
   summary: (i) => `Draft connector ${String(i.manifest.name ?? "")}`,
