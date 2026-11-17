@@ -36,8 +36,14 @@
     },
     {
       "name": "server-wt",
-      "runtimeExecutable": "pnpm",
+      "runtimeExecutable": "env",
       "runtimeArgs": [
+        "SERVER_PORT=3021",
+        "PUBLIC_URL=http://localhost:3021",
+        "INNGEST_DEV=http://127.0.0.1:8298",
+        "INNGEST_BASE_URL=http://127.0.0.1:8298",
+        "INNBOT_WORKSPACE_ID=worktree",
+        "pnpm",
         "--filter",
         "./apps/server",
         "dev"
