@@ -3,7 +3,7 @@ import { step } from "inngest";
 import { z } from "zod";
 import { truncate } from "../../lib/ids";
 import { createPost } from "../../services/channels";
-import { getPackageRow, getVersion, runConnectorTool, saveDraft } from "../../services/connectors";
+import { driverKind, getPackageRow, getVersion, runConnectorTool, saveDraft } from "../../services/connectors";
 import type { ConnectorCatalogEntry } from "../context";
 import { taint, toolError, type ToolSpec } from "./wrap";
 
@@ -55,13 +55,24 @@ export const connectorCall = (allowedPackages: string[], catalog: ConnectorCatal
     if (r.error !== null) return {};
     return { host: r.v.manifest.hosts[0] ?? null, account: input.account ?? (r.decl.effect === "read" ? null : "default"), movesMoney: r.decl.movesMoney };
   },
-  execute: async (input, c) => {
+  // With Inngest Sandboxes, the driver's own steps (create, setup, the call with its HTTP shim) are
+  // the durable record, so the body runs at the group level. The WASM driver stays in one step.
+  durableExecute: () => driverKind() === "inngest-sandbox",
+  execute: async (input, c, durable) => {
     const r = await resolveActive(input, allowedPackages);
     if (r.error !== null) throw new Error(r.error);
     if (readOnly && r.decl.effect !== "read") throw new Error("You can only call read tools in this task.");
     if (r.decl.effect !== "read" && !input.account && r.pkg.accounts.length > 1) throw new Error("Writes must name the account.");
     if (r.decl.untrusted) await taint(c);
-    const res = await runConnectorTool({ packageId: r.pkg.id, hash: r.pkg.activeHash!, tool: input.tool, input: input.input, account: input.account, mode: "call" });
+    const res = await runConnectorTool({
+      packageId: r.pkg.id,
+      hash: r.pkg.activeHash!,
+      tool: input.tool,
+      input: input.input,
+      account: input.account,
+      mode: "call",
+      ...(durable ? { sandbox: { step: durable.step } } : {}),
+    });
     if (!res.ok) throw new Error(res.error ?? "The connector failed.");
     return res.output;
   },

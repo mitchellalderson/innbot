@@ -49,10 +49,21 @@ export interface ToolSpec<I> {
    * later from the outbox. `gate` returns host/account facts for the approval card.
    */
   gate?: (input: I, ctx: ToolRunCtx) => Promise<GateInfo>;
-  execute?: (input: I, ctx: ToolRunCtx) => Promise<unknown>;
+  execute?: (input: I, ctx: ToolRunCtx, durable?: DurableCtx) => Promise<unknown>;
+  /**
+   * When true for an input, `execute` runs at the tool group's level instead of inside one
+   * `step.run`, and gets the global `step` so it can run durable steps of its own (step.sandbox).
+   * Everything it does outside those steps re-runs on replay, so only opt in when its side effects
+   * are steps.
+   */
+  durableExecute?: (input: I) => boolean;
   /** Ungated tools. May use the global `step` when `group` is true. */
   run?: (input: I, ctx: ToolRunCtx) => Promise<unknown>;
   group?: boolean;
+}
+
+export interface DurableCtx {
+  step: typeof step;
 }
 
 /** Write executors by tool name, for running an approved outbox item later (exactly once). */
@@ -290,7 +301,9 @@ export const makeTool = <I>(spec: ToolSpec<I>, run: RunCtx) => {
               await step.run("record-end", () => recordEnd(c, g.status, g.message));
               return agent.toolError(g.message);
             }
-            const out = await step.run("execute", async () => JSON.parse(JSON.stringify((await spec.execute!(input, c)) ?? null)));
+            const out = spec.durableExecute?.(input)
+              ? JSON.parse(JSON.stringify((await spec.execute!(input, c, { step })) ?? null))
+              : await step.run("execute", async () => JSON.parse(JSON.stringify((await spec.execute!(input, c)) ?? null)));
             await step.run("record-end", () => recordEnd(c, "ok", out));
             return out;
           }
