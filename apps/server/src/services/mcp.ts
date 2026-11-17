@@ -139,6 +139,9 @@ export const toolInfos = (listing: Listing): McpToolInfo[] =>
 
 // ---------- Test ----------
 
+/** Names servers reported, by URL: the SDK reuses its session, so a later test may skip initialize. */
+const knownNames = new Map<string, string>();
+
 /** Wraps fetch to read the server's own name from its initialize answer (the SDK doesn't keep it). */
 const sniffName = (base: typeof fetch = fetch) => {
   const found: { name: string | null } = { name: null };
@@ -179,8 +182,10 @@ export const testServer = async (row: { id: string; url: string; auth: McpAuth; 
       return { ok: true, message: "Sign in to finish connecting.", serverName: null, tools: [], needsSignIn: true, at };
     }
     const tools = toolInfos(listing);
-    const label = sniff.found.name ?? row.name ?? new URL(row.url).hostname;
-    return { ok: true, message: `Connected — ${label}, ${plural(tools.length, "tool")}`, serverName: sniff.found.name, tools, needsSignIn: false, at };
+    if (sniff.found.name) knownNames.set(row.url, sniff.found.name);
+    const serverName = sniff.found.name ?? knownNames.get(row.url) ?? null;
+    const label = serverName ?? row.name ?? new URL(row.url).hostname;
+    return { ok: true, message: `Connected — ${label}, ${plural(tools.length, "tool")}`, serverName, tools, needsSignIn: false, at };
   } catch (err) {
     return fail(plainError(err));
   }
