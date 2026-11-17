@@ -5,6 +5,7 @@ import { AUTONOMY_ORDER, type Agent, type Autonomy, type ModelProvider, type Sta
 import { api, ApiError, type RouteRes } from "../lib/api";
 import { loadBootstrap, useApp } from "../store/app";
 import { openChannel, useUI } from "../store/ui";
+import { SharePanel, SharedAgentView } from "./ShareAgent";
 import { AVATAR_COLORS, Avatar, Button, Dialog, Field, IconButton, Select, Sheet, Spinner, Toggle, Tooltip, Dot, cx } from "./ui";
 
 // ---- Shared pieces (also used by SettingsWindow) ---------------------------------------------
@@ -484,6 +485,15 @@ function AgentForm({ agentId }: { agentId: string | null }) {
 
   const loading = editing && !agent && !loadError;
 
+  // Shared with you for use only (§13): no settings, just who it is and your chat with it.
+  if (agent?.access === "use") {
+    return (
+      <Sheet title={agent.name} onClose={close}>
+        <SharedAgentView agent={agent} />
+      </Sheet>
+    );
+  }
+
   return (
     <>
       <Sheet title={editing ? "Edit agent" : "New agent"} onClose={close} footer={footer}>
@@ -694,6 +704,8 @@ function AgentForm({ agentId }: { agentId: string | null }) {
                 </div>
               )}
             </div>
+
+            {editing && agent && <SharePanel agent={agent} />}
 
             {editing && agent && (
               <div className="mt-2 flex flex-col gap-2 border-t border-subtle pt-5">

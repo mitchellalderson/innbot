@@ -117,6 +117,12 @@ export const routineRun = inngest.createFunction(
       const [r] = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, routineId)));
       if (!r || r.deleted) return { go: false as const, why: "gone" };
       if (r.paused && !manual) return { go: false as const, why: "paused" };
+      // A routine runs as its owner, so it pauses once they can no longer use its agent (§3).
+      const { getAgentRow } = await import("../services/agents");
+      if (!(await getAgentRow(r.agentId))) {
+        await db().update(schema.routines).set({ paused: true, pausedReason: "no_access" }).where(mine(schema.routines, eq(schema.routines.id, routineId)));
+        return { go: false as const, why: "no access to its agent" };
+      }
       // "Run now" is not blocked by caps, but counts.
       if (!manual) {
         const why = await capReached(routineId);

@@ -12,6 +12,8 @@ export interface RoutingChannel {
   memberIds: string[];
   agentWakes: boolean;
   letAgentsDecide: boolean;
+  /** People in the channel (accounts phase 2). With more than one, agents answer only when @mentioned (§13). */
+  people?: number;
 }
 
 export interface RoutingPost {
@@ -61,6 +63,8 @@ export const decideRecipients = (
       out.wake.push({ agentId: ch.ownerAgentId ?? ch.defaultAgentId, hops: 0 });
       return out;
     }
+    // Several people talking: nobody's agent butts in unless asked by name (no lead, quote or router).
+    if ((ch.people ?? 1) > 1) return out;
     if (post.quotedAgentId && ch.memberIds.includes(post.quotedAgentId)) {
       out.wake.push({ agentId: post.quotedAgentId, hops: 0 });
       return out;
@@ -99,9 +103,10 @@ export const decideRecipients = (
   return out;
 };
 
-/** Finds @slug mentions in text and maps them to agent ids. */
+/** Finds @slug mentions in text and maps them to agent ids. Where two agents share a slug, the first listed wins. */
 export const parseMentions = (text: string, agents: { id: string; slug: string }[]): string[] => {
-  const bySlug = new Map(agents.map((a) => [a.slug.toLowerCase(), a.id]));
+  const bySlug = new Map<string, string>();
+  for (const a of agents) if (!bySlug.has(a.slug.toLowerCase())) bySlug.set(a.slug.toLowerCase(), a.id);
   const ids: string[] = [];
   for (const m of text.matchAll(/(^|[^\w@])@([a-z0-9][a-z0-9_-]{0,40})/gi)) {
     const id = bySlug.get(m[2]!.toLowerCase());

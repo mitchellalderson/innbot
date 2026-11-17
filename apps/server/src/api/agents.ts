@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
-import { CreateAgentBody, DeleteAgentBody, UpdateAgentBody } from "@innbot/shared";
+import { AgentSharing, CreateAgentBody, DeleteAgentBody, UpdateAgentBody } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { inWs, mine } from "../db/scope";
 import { eventActor } from "../lib/tenant";
@@ -12,8 +12,10 @@ import {
   agentSummaries,
   createAgent,
   getAgent,
-  getAgentRow,
+  getOwnAgentRow,
+  getSharing,
   publishAgent,
+  setSharing,
   updateAgentConfig,
 } from "../services/agents";
 import { ACTIVE_RUN } from "../services/channels";
@@ -21,6 +23,7 @@ import { getPackageRow, getVersion } from "../services/connectors";
 import { toMemory } from "../services/map";
 import { publishRoutine } from "../services/routines";
 import { STARTERS } from "../seed/starters";
+import { listPeople } from "../services/people";
 import { bad, body, conflict, notFound } from "./http";
 
 const effectText: Record<string, string> = { read: "Never asks.", write: "Asks unless you chose Always allow.", destructive: "Asks every time." };
@@ -48,7 +51,7 @@ export const agentsApi = new Hono()
     return c.json(a);
   })
   .post("/agents/:id/reinfer-role", async (c) => {
-    const row = await getAgentRow(c.req.param("id"));
+    const row = await getOwnAgentRow(c.req.param("id"));
     if (!row) throw notFound("Agent");
     const posts = await db()
       .select()
@@ -67,7 +70,7 @@ export const agentsApi = new Hono()
     return c.json(await updateAgentConfig(row.id, { role, roleLocked: true }));
   })
   .post("/agents/:id/archive", async (c) => {
-    const row = await getAgentRow(c.req.param("id"));
+    const row = await getOwnAgentRow(c.req.param("id"));
     if (!row) throw notFound("Agent");
     if (row.isDefault) throw bad("The default agent can't be archived.");
     await db().update(schema.agents).set({ archived: true, updatedAt: new Date() }).where(mine(schema.agents, eq(schema.agents.id, row.id)));
@@ -79,7 +82,7 @@ export const agentsApi = new Hono()
     return c.json(await getAgent(row.id));
   })
   .post("/agents/:id/unarchive", async (c) => {
-    const row = await getAgentRow(c.req.param("id"));
+    const row = await getOwnAgentRow(c.req.param("id"));
     if (!row) throw notFound("Agent");
     await db().update(schema.agents).set({ archived: false, updatedAt: new Date() }).where(mine(schema.agents, eq(schema.agents.id, row.id)));
     await appendLedger({ kind: "agent", summary: `Restored ${row.name}`, actor: "user", ref: { type: "agent", id: row.id } });
@@ -90,7 +93,7 @@ export const agentsApi = new Hono()
   .post("/agents/:id/delete", async (c) => {
     const id = c.req.param("id");
     const b = await body(c, DeleteAgentBody);
-    const row = await getAgentRow(id);
+    const row = await getOwnAgentRow(id);
     if (!row) throw notFound("Agent");
     if (row.isDefault) throw bad("The default agent can't be deleted.");
     const impact = await deleteImpact(id);
@@ -101,18 +104,39 @@ export const agentsApi = new Hono()
       if (action === "delete") {
         await db().update(schema.routines).set({ deleted: true, paused: true }).where(mine(schema.routines, eq(schema.routines.id, r.id)));
       } else {
-        if (!(await getAgentRow(action.reassignTo))) throw bad("Reassign to an agent that exists.");
+        if (!(await getOwnAgentRow(action.reassignTo))) throw bad("Reassign to an agent that exists.");
         await db().update(schema.routines).set({ agentId: action.reassignTo }).where(mine(schema.routines, eq(schema.routines.id, r.id)));
       }
     }
     // History keeps showing a deleted agent's name.
     await db().update(schema.agents).set({ deleted: true, archived: true, updatedAt: new Date() }).where(mine(schema.agents, eq(schema.agents.id, id)));
     await db().delete(schema.channelMembers).where(inWs(schema.channelMembers, eq(schema.channelMembers.agentId, id)));
+    await db().delete(schema.agentAccess).where(inWs(schema.agentAccess, eq(schema.agentAccess.agentId, id)));
     await appendLedger({ kind: "agent", summary: `Deleted ${row.name}`, actor: "user", ref: { type: "agent", id } });
     return c.json({ ok: true });
   })
+  .get("/agents/:id/sharing", async (c) => {
+    const row = await getOwnAgentRow(c.req.param("id"));
+    if (!row) throw notFound("Agent");
+    return c.json(await getSharing(row.id));
+  })
+  // Sharing is for use only (§13): whoever it's shared with can talk to it, never see its config.
+  .put("/agents/:id/sharing", async (c) => {
+    const row = await getOwnAgentRow(c.req.param("id"));
+    if (!row) throw notFound("Agent");
+    if (row.isDefault) throw bad("Your Home agent can't be shared.");
+    if (row.archived) throw bad("Restore it before sharing it.");
+    const b = await body(c, AgentSharing);
+    const people = new Set((await listPeople()).map((p) => p.id));
+    const unknown = b.userIds.filter((u) => !people.has(u));
+    if (unknown.length) throw bad("Share only with people in this workspace.");
+    const out = await setSharing(row, b);
+    await publishAgent(row.id);
+    return c.json(out);
+  })
   .get("/agents/:id/recent-work", async (c) => {
     const id = c.req.param("id");
+    if (!(await getOwnAgentRow(id))) throw notFound("Agent");
     const d = db();
     const batches = await d.select().from(schema.subagentBatches).where(inWs(schema.subagentBatches, eq(schema.subagentBatches.kind, "delegate"))).orderBy(desc(schema.subagentBatches.createdAt)).limit(100);
     const delegated = batches
@@ -127,6 +151,8 @@ export const agentsApi = new Hono()
   })
   .get("/agents/:id/memory", async (c) => {
     const id = c.req.param("id");
+    // An agent's memory is its owner's to see (§13).
+    if (!(await getOwnAgentRow(id))) throw notFound("Agent");
     const rows = await db()
       .select()
       .from(schema.memories)
@@ -136,10 +162,10 @@ export const agentsApi = new Hono()
   })
   .get("/agents/:id/tools", async (c) => {
     const a = await getAgent(c.req.param("id"));
-    if (!a) throw notFound("Agent");
+    if (!a || a.access !== "owner") throw notFound("Agent");
     const specs = toolSpecsFor({
       data: { actor: eventActor(), conversationId: "", agentId: a.id, configVersion: a.configVersion, channelId: "", runId: "", text: "", postId: null, from: "user", fromAgentId: null, tainted: false, hops: 0, parent: null, routineId: null },
-      agent: (await getAgentRow(a.id))!,
+      agent: (await getOwnAgentRow(a.id))!,
       config: a.config,
       channel: {} as never,
       conv: {} as never,
@@ -165,7 +191,7 @@ export const agentsApi = new Hono()
 
 const deleteImpact = async (id: string) => {
   const d = db();
-  const row = await getAgentRow(id);
+  const row = await getOwnAgentRow(id);
   if (!row) throw notFound("Agent");
   const blockers: string[] = [];
   const running = await d.select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.agentId, id), inArray(schema.runs.status, ACTIVE_RUN)));

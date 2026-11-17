@@ -10,6 +10,7 @@ import { tokens } from "../lib/format";
 import { useUI } from "../store/ui";
 import { Avatar, Button, Dialog, Field, IconButton, STATUS_WORD, Select, Status, Toggle, Tooltip, cx } from "./ui";
 import { toast } from "./Toasts";
+import { ChannelPeople } from "./ChannelPeople";
 
 /**
  * How much of the model's context the current topic uses, against that model's own window (spec
@@ -73,7 +74,9 @@ export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boole
       </div>
       <div className="flex items-center -space-x-1">
         {members.slice(0, 6).map((id) => {
-          const a = agents[id];
+          const own = agents[id];
+          const other = own ? null : channel.agentDirectory?.find((x) => x.id === id);
+          const a = own ?? (other ? { ...other, status: "idle" as const } : null);
           if (!a) return null;
           const lead = id === channel.leadAgentId;
           return (
@@ -92,6 +95,7 @@ export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boole
         {members.length > 6 && <span className="pl-2 text-xs text-subtle">+{members.length - 6}</span>}
       </div>
       <AddAgents channel={channel} />
+      <ChannelPeople channel={channel} />
       <div className="ml-auto hidden items-center gap-3 text-sm text-muted md:flex">
         <ContextMeter channel={channel} />
         {channel.routineCount > 0 && (

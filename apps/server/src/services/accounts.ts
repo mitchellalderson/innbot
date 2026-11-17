@@ -147,35 +147,72 @@ export const syncUser = (clerkUserId: string, p: { email: string | null; name: s
 
 export const syncOrg = (clerkOrgId: string, name: string) => asSystem(() => db().update(w).set({ name }).where(eq(w.clerkOrgId, clerkOrgId)));
 
-/**
- * A member left a workspace (§13): their agents are archived and their routines paused. Files stay
- * private to them, so nobody else can reach them. Returns what changed.
- */
+/** What leaving changed. */
+export interface LeaveResult {
+  agents: number;
+  routines: number;
+  files: number;
+  secrets: number;
+  channels: number;
+}
+
+/** A member left a workspace, by Clerk ids (the organizationMembership.deleted webhook). */
 export const memberLeft = (clerkOrgId: string, clerkUserId: string) =>
-  asSystem(async () => {
+  asSystem(async (): Promise<LeaveResult> => {
     const d = db();
     const [ws] = await d.select().from(w).where(eq(w.clerkOrgId, clerkOrgId));
     const [user] = await d.select().from(u).where(eq(u.clerkUserId, clerkUserId));
-    if (!ws || !user) return { agents: 0, routines: 0 };
-    await d.update(m).set({ leftAt: new Date() }).where(and(eq(m.workspaceId, ws.id), eq(m.userId, user.id)));
+    if (!ws || !user) return { agents: 0, routines: 0, files: 0, secrets: 0, channels: 0 };
+    return memberLeftIds(ws.id, user.id);
+  });
+
+/**
+ * A member left a workspace (§13, accounts phase 2). Nothing is handed to anyone:
+ * - their agents are archived (so they drop out of everyone's sidebar), and what they shared is unshared;
+ * - their routines pause;
+ * - their files are archived: still readable where they were already posted, nowhere new;
+ * - their secrets and model keys are deleted (the doc's default; no grace period yet);
+ * - they leave every channel, and lose what others shared with them.
+ * Runs already going finish; nothing new starts for them (routines are paused, sign-in no longer has this org).
+ */
+export const memberLeftIds = (orgId: string, userId: string) =>
+  asSystem(async (): Promise<LeaveResult> => {
+    const d = db();
+    const S = schema;
+    await d.update(m).set({ leftAt: new Date() }).where(and(eq(m.workspaceId, orgId), eq(m.userId, userId)));
     clearAccountCache();
     const agents = await d
-      .update(schema.agents)
+      .update(S.agents)
       .set({ archived: true, updatedAt: new Date() })
-      .where(and(eq(schema.agents.orgId, ws.id), eq(schema.agents.ownerUserId, user.id), eq(schema.agents.archived, false)))
-      .returning();
+      .where(and(eq(S.agents.orgId, orgId), eq(S.agents.ownerUserId, userId), eq(S.agents.archived, false)))
+      .returning({ id: S.agents.id });
+    await d.delete(S.agentAccess).where(and(eq(S.agentAccess.orgId, orgId), eq(S.agentAccess.grantedByUserId, userId)));
+    await d.delete(S.agentAccess).where(and(eq(S.agentAccess.orgId, orgId), eq(S.agentAccess.principalType, "user"), eq(S.agentAccess.principalId, userId)));
     const routines = await d
-      .update(schema.routines)
+      .update(S.routines)
       .set({ paused: true, pausedReason: "owner_left" })
-      .where(and(eq(schema.routines.orgId, ws.id), eq(schema.routines.ownerUserId, user.id), eq(schema.routines.deleted, false)))
-      .returning();
-    await withActor({ orgId: ws.id, userId: user.id, role: "member" }, () =>
+      .where(and(eq(S.routines.orgId, orgId), eq(S.routines.ownerUserId, userId), eq(S.routines.deleted, false)))
+      .returning({ id: S.routines.id });
+    const files = await d
+      .update(S.files)
+      .set({ archivedAt: new Date() })
+      .where(and(eq(S.files.orgId, orgId), eq(S.files.ownerUserId, userId), isNull(S.files.archivedAt)))
+      .returning({ id: S.files.id });
+    const secrets = await d.delete(S.secrets).where(and(eq(S.secrets.orgId, orgId), eq(S.secrets.ownerUserId, userId))).returning({ name: S.secrets.name });
+    await d.delete(S.providers).where(and(eq(S.providers.orgId, orgId), eq(S.providers.userId, userId)));
+    const channels = await d
+      .delete(S.channelPeople)
+      .where(and(eq(S.channelPeople.orgId, orgId), eq(S.channelPeople.userId, userId)))
+      .returning({ id: S.channelPeople.channelId });
+    const out = { agents: agents.length, routines: routines.length, files: files.length, secrets: secrets.length, channels: channels.length };
+    await withActor({ orgId, userId, role: "member" }, () =>
       appendLedger({
         kind: "workspace",
-        summary: `A member left: ${agents.length} agents archived, ${routines.length} routines paused`,
+        summary: `A member left: ${out.agents} agents and ${out.files} files archived, ${out.routines} routines paused, ${out.secrets} secrets deleted, removed from ${out.channels} channels`,
         actor: "innbot",
-        ref: { type: "user", id: user.id },
+        ref: { type: "user", id: userId },
+        data: out,
       }),
     );
-    return { agents: agents.length, routines: routines.length };
+    return out;
   });

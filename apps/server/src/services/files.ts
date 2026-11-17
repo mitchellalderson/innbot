@@ -2,7 +2,7 @@
 import { eq, ilike, inArray, isNull } from "drizzle-orm";
 import { FILE_LIMITS, type FileRef } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { inWs, tenant } from "../db/scope";
+import { inWs, tenant, visible } from "../db/scope";
 import { me, ws } from "../lib/tenant";
 import { fileStore, sha256Hex } from "../lib/fileStore";
 import { userBlobKey } from "../lib/fileStore";
@@ -52,6 +52,19 @@ export const getFileRow = async (id: string, ownerUserId: string | null) => {
     .from(schema.files)
     .where(inWs(schema.files, eq(schema.files.id, id), isNull(schema.files.deletedAt), ownerUserId === null ? undefined : eq(schema.files.ownerUserId, ownerUserId)));
   return row ?? null;
+};
+
+/**
+ * A file the current person may open (accounts §6): theirs, or posted in a channel they can see.
+ * Posting a file in a shared channel shares it with that channel's people, now and later.
+ */
+export const readableFileRow = async (id: string) => {
+  const own = await getFileRow(id, me());
+  if (own) return own;
+  const uses = await db().select({ channelId: schema.fileUses.channelId }).from(schema.fileUses).where(inWs(schema.fileUses, eq(schema.fileUses.fileId, id)));
+  if (!uses.length) return null;
+  const seen = await db().select({ id: schema.channels.id }).from(schema.channels).where(visible(schema.channels, inArray(schema.channels.id, uses.map((u) => u.channelId))));
+  return seen.length ? getFileRow(id, null) : null;
 };
 
 /** Whether a sent file goes to the model natively (image parts, PDF parts). */

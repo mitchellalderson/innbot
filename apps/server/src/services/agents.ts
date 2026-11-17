@@ -1,8 +1,10 @@
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
-import type { Agent, AgentConfig, AgentSummary, FleetStatus } from "@innbot/shared";
+import type { Agent, AgentConfig, AgentSharing, AgentSummary, FleetStatus } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { readMarkers } from "./channelReads";
-import { inWs, mine, owned, tenant } from "../db/scope";
+import { inWs, mine, owned, tenant, usable } from "../db/scope";
+import { me } from "../lib/tenant";
+import { namesOf } from "./people";
 import { bus } from "../lib/bus";
 import { newId, slugify } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
@@ -39,9 +41,53 @@ export const avatarFor = (seed: string) => {
 
 type AgentRow = typeof schema.agents.$inferSelect;
 
+/** An agent the current user may use: their own, or shared with them (accounts phase 2). */
 export const getAgentRow = async (id: string) => {
+  const [row] = await db().select().from(schema.agents).where(usable(schema.agents, eq(schema.agents.id, id)));
+  return row ?? null;
+};
+
+/** An agent the current user owns: for config, sharing, archive and delete. */
+export const getOwnAgentRow = async (id: string) => {
   const [row] = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, id)));
   return row ?? null;
+};
+
+/**
+ * The current user's DM with an agent. The owner's is on the agent row; anyone it is shared with gets
+ * their own private one, made the first time it's needed (a DM is keyed by agent and user, §5).
+ */
+export const dmChannelFor = async (row: AgentRow): Promise<string> => {
+  if (row.ownerUserId === me()) return row.dmChannelId;
+  const c = schema.channels;
+  const find = async () =>
+    (await db().select({ id: c.id }).from(c).where(mine(c, eq(c.kind, "dm"), eq(c.agentId, row.id))))[0]?.id ?? null;
+  const found = await find();
+  if (found) return found;
+  const id = newId("chn");
+  await db()
+    .insert(c)
+    .values({ ...owned(), id, kind: "dm", title: row.name, agentId: row.id, leadAgentId: row.id })
+    .onConflictDoNothing();
+  const made = await find();
+  if (made === id) await db().insert(schema.channelMembers).values({ ...tenant(), channelId: id, agentId: row.id }).onConflictDoNothing();
+  return made ?? id;
+};
+
+/** Config as someone with use access sees it: nothing (§13). */
+export const HIDDEN_CONFIG: AgentConfig = {
+  persona: "",
+  role: null,
+  roleLocked: true,
+  model: "",
+  fallbacks: [],
+  subAgentModel: null,
+  toolScope: { builtins: [], packages: [], mcpServers: [], skills: [] },
+  memoryMode: "private",
+  autonomyCeiling: null,
+  canHandTo: [],
+  workingFolder: null,
+  codeMode: false,
 };
 
 export const configAt = async (agentId: string, version: number): Promise<AgentConfig | null> => {
@@ -53,7 +99,8 @@ export const configAt = async (agentId: string, version: number): Promise<AgentC
 };
 
 export const toAgent = async (row: AgentRow): Promise<Agent> => {
-  const config = (await configAt(row.id, row.configVersion))!;
+  const own = row.ownerUserId === me();
+  const config = own ? (await configAt(row.id, row.configVersion))! : HIDDEN_CONFIG;
   return {
     id: row.id,
     slug: row.slug,
@@ -66,9 +113,11 @@ export const toAgent = async (row: AgentRow): Promise<Agent> => {
     deleted: row.deleted,
     config,
     configVersion: row.configVersion,
-    dmChannelId: row.dmChannelId,
+    dmChannelId: await dmChannelFor(row),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+    access: own ? "owner" : "use",
+    ownerName: own ? null : (await namesOf([row.ownerUserId])).get(row.ownerUserId) ?? null,
   };
 };
 
@@ -77,9 +126,23 @@ export const getAgent = async (id: string) => {
   return row ? toAgent(row) : null;
 };
 
+/** Agents the current user may use (their own first-class, plus shared ones). */
 export const listAgentRows = async (includeDeleted = false) => {
-  const rows = await db().select().from(schema.agents).where(mine(schema.agents)).orderBy(schema.agents.createdAt);
+  const rows = await db().select().from(schema.agents).where(usable(schema.agents)).orderBy(schema.agents.createdAt);
   return includeDeleted ? rows : rows.filter((r) => !r.deleted);
+};
+
+/** Only the current user's own agents. */
+export const listOwnAgentRows = async () =>
+  (await db().select().from(schema.agents).where(mine(schema.agents)).orderBy(schema.agents.createdAt)).filter((r) => !r.deleted);
+
+/**
+ * Agents for resolving @mentions: the current user's own first, then shared ones, so `@scout` means
+ * your own Scout even when a teammate's Scout is shared with you.
+ */
+export const mentionableAgents = async () => {
+  const rows = await listAgentRows();
+  return [...rows.filter((r) => r.ownerUserId === me()), ...rows.filter((r) => r.ownerUserId !== me())].map((r) => ({ id: r.id, slug: r.slug }));
 };
 
 export const defaultAgentRow = async () => {
@@ -91,30 +154,36 @@ export const defaultAgentRow = async () => {
 export const agentSummaries = async (): Promise<AgentSummary[]> => {
   const d = db();
   const rows = await listAgentRows();
+  // Waiting on me: approvals and secret requests are the initiator's to answer.
   const pendingApprovals = await d
     .select({ agentId: schema.approvals.askingAgentId, n: sql<number>`count(*)::int` })
     .from(schema.approvals)
-    .where(inWs(schema.approvals, eq(schema.approvals.status, "pending")))
+    .where(inWs(schema.approvals, eq(schema.approvals.status, "pending"), eq(schema.approvals.initiatorUserId, me())))
     .groupBy(schema.approvals.askingAgentId);
   const pendingSecrets = await d
     .select({ agentId: schema.secretRequests.agentId, n: sql<number>`count(*)::int` })
     .from(schema.secretRequests)
-    .where(inWs(schema.secretRequests, eq(schema.secretRequests.status, "pending")))
+    .where(inWs(schema.secretRequests, eq(schema.secretRequests.status, "pending"), eq(schema.secretRequests.initiatorUserId, me())))
     .groupBy(schema.secretRequests.agentId);
   const active = await d
     .select({ agentId: schema.runs.agentId })
     .from(schema.runs)
-    .where(inWs(schema.runs, inArray(schema.runs.status, ["queued", "running", "waiting_approval", "waiting_children"])));
+    .where(inWs(schema.runs, inArray(schema.runs.status, ["queued", "running", "waiting_approval", "waiting_children"]), eq(schema.runs.initiatorUserId, me())));
   const recent = await d
     .select({ agentId: schema.runs.agentId })
     .from(schema.runs)
-    .where(inWs(schema.runs, eq(schema.runs.status, "completed"), gt(schema.runs.endedAt, new Date(Date.now() - 10 * 60_000))));
+    .where(inWs(schema.runs, eq(schema.runs.status, "completed"), eq(schema.runs.initiatorUserId, me()), gt(schema.runs.endedAt, new Date(Date.now() - 10 * 60_000))));
   const budget = await d
     .select({ agentId: schema.routines.agentId })
     .from(schema.routines)
     .where(mine(schema.routines, eq(schema.routines.paused, true), eq(schema.routines.pausedReason, "budget")));
-  const dmIds = rows.map((r) => r.dmChannelId);
-  const unreadSet = await unreadChannels(dmIds);
+  const dms = new Map<string, string>();
+  for (const r of rows) dms.set(r.id, await dmChannelFor(r));
+  const unreadSet = await unreadChannels([...dms.values()]);
+  const owners = await namesOf(rows.filter((r) => r.ownerUserId !== me()).map((r) => r.ownerUserId));
+  const sharedIds = new Set(
+    (await d.select({ id: schema.agentAccess.agentId }).from(schema.agentAccess).where(inWs(schema.agentAccess, eq(schema.agentAccess.grantedByUserId, me())))).map((x) => x.id),
+  );
 
   const waiting = new Map<string, number>();
   for (const p of [...pendingApprovals, ...pendingSecrets]) waiting.set(p.agentId, (waiting.get(p.agentId) ?? 0) + p.n);
@@ -135,10 +204,13 @@ export const agentSummaries = async (): Promise<AgentSummary[]> => {
       avatar: r.avatar,
       isDefault: r.isDefault,
       archived: r.archived,
-      dmChannelId: r.dmChannelId,
+      dmChannelId: dms.get(r.id)!,
       status,
       waitingCount: w,
-      unread: unreadSet.has(r.dmChannelId),
+      unread: unreadSet.has(dms.get(r.id)!),
+      access: r.ownerUserId === me() ? ("owner" as const) : ("use" as const),
+      ownerName: r.ownerUserId === me() ? null : owners.get(r.ownerUserId) ?? null,
+      shared: r.ownerUserId === me() && sharedIds.has(r.id),
     };
   });
 };
@@ -148,7 +220,7 @@ export const publishAgent = async (id: string) => {
   if (s) bus.publish({ type: "agent.updated", agent: s });
 };
 
-/** Channels whose newest non-user post is after the read cursor. */
+/** Channels whose newest post by someone else (an agent, or another person) is after my read cursor. */
 export const unreadChannels = async (channelIds: string[]) => {
   if (channelIds.length === 0) return new Set<string>();
   const d = db();
@@ -156,7 +228,8 @@ export const unreadChannels = async (channelIds: string[]) => {
   const latest = await d
     .select({ channelId: schema.posts.channelId, max: sql<string>`max(${schema.posts.id})` })
     .from(schema.posts)
-    .where(inWs(schema.posts, inArray(schema.posts.channelId, channelIds), sql`${schema.posts.kind} <> 'user'`))
+    // Anything I didn't write myself: agents' posts, and other people's in a shared channel.
+    .where(inWs(schema.posts, inArray(schema.posts.channelId, channelIds), sql`(${schema.posts.kind} <> 'user' or ${schema.posts.authorUserId} <> ${me()})`))
     .groupBy(schema.posts.channelId);
   const out = new Set<string>();
   for (const l of latest) {
@@ -212,7 +285,7 @@ export const createAgent = async (input: {
   // Starters reach each other (§2.4).
   let canHandTo: string[] = [];
   if (starter) {
-    const others = (await listAgentRows()).filter((a) => a.starter && !a.archived);
+    const others = (await listOwnAgentRows()).filter((a) => a.starter && !a.archived);
     canHandTo = others.map((a) => a.id);
   }
   const config = await defaultConfig({
@@ -272,7 +345,7 @@ export const createAgent = async (input: {
 
 /** Writes a new immutable config version. Runs already started keep theirs. */
 export const updateAgentConfig = async (id: string, patch: Partial<AgentConfig>, meta: { name?: string; description?: string | null; avatar?: { seed: string; color: string } } = {}) => {
-  const row = await getAgentRow(id);
+  const row = await getOwnAgentRow(id);
   if (!row) return null;
   const current = (await configAt(id, row.configVersion))!;
   const hasConfig = Object.keys(patch).length > 0;
@@ -303,3 +376,31 @@ export const updateAgentConfig = async (id: string, patch: Partial<AgentConfig>,
 
 export const recentlyDoneRuns = async (agentId: string) =>
   db().select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.agentId, agentId))).orderBy(desc(schema.runs.startedAt)).limit(20);
+
+// ---------- Sharing (accounts phase 2; "use" only, §13) ----------
+
+export const getSharing = async (agentId: string): Promise<AgentSharing> => {
+  const rows = await db().select().from(schema.agentAccess).where(inWs(schema.agentAccess, eq(schema.agentAccess.agentId, agentId)));
+  return { workspace: rows.some((r) => r.principalType === "org"), userIds: rows.filter((r) => r.principalType === "user").map((r) => r.principalId) };
+};
+
+/** Replaces who an agent is shared with. The caller has checked that the current user owns it. */
+export const setSharing = async (row: AgentRow, next: AgentSharing) => {
+  const before = await getSharing(row.id);
+  const userIds = [...new Set(next.userIds)].filter((u) => u !== row.ownerUserId);
+  await db().transaction(async (tx) => {
+    await tx.delete(schema.agentAccess).where(inWs(schema.agentAccess, eq(schema.agentAccess.agentId, row.id)));
+    const rows = [
+      ...(next.workspace ? [{ principalType: "org" as const, principalId: row.orgId }] : []),
+      ...userIds.map((u) => ({ principalType: "user" as const, principalId: u })),
+    ];
+    if (rows.length) await tx.insert(schema.agentAccess).values(rows.map((r) => ({ ...tenant(), agentId: row.id, level: "use" as const, grantedByUserId: me(), ...r })));
+  });
+  const after = { workspace: next.workspace, userIds };
+  const changed = before.workspace !== after.workspace || before.userIds.sort().join() !== [...userIds].sort().join();
+  if (changed) {
+    const who = after.workspace ? "everyone in the workspace" : userIds.length ? `${userIds.length} ${userIds.length === 1 ? "person" : "people"}` : "nobody";
+    await appendLedger({ kind: "agent", summary: `${row.name} is shared with ${who} (use only)`, actor: "user", ref: { type: "agent", id: row.id }, data: after });
+  }
+  return after;
+};

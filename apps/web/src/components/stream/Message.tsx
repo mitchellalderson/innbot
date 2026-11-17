@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Shield, SquareArrowOutUpRight } from "lucide-react";
 import type { Post } from "@innbot/shared";
 import { useApp } from "../../store/app";
+import { loadPeople, usePeople } from "../../store/people";
 import { openPanel } from "../../store/ui";
 import { clockTime, dur } from "../../lib/format";
 import { Avatar, Tooltip, cx } from "../ui";
@@ -22,7 +23,10 @@ export function ShieldMark() {
 }
 
 export function AgentHeader({ agentId, label, at, tainted, extra }: { agentId: string | null; label?: string | null; at?: string; tainted?: boolean; extra?: React.ReactNode }) {
-  const agent = useApp((s) => (agentId ? s.agents[agentId] : undefined));
+  // Another person's agent in a shared channel isn't in my list: its channel lists its name.
+  const agent = useApp((s) =>
+    agentId ? (s.agents[agentId] ?? Object.values(s.channels).flatMap((c) => c.agentDirectory ?? []).find((a) => a.id === agentId)) : undefined,
+  );
   const name = label ?? agent?.name ?? "Agent";
   return (
     <div className="mb-1 flex items-center gap-2">
@@ -106,10 +110,22 @@ export function ThoughtFor({ ms, runId, live, saved }: { ms: number | null; runI
   );
 }
 
-export function UserMessage({ post, files, failed, sending, onRetry, onEdit }: { post: Pick<Post, "text" | "createdAt">; files?: FileAttachment[]; failed?: boolean; sending?: boolean; onRetry?: () => void; onEdit?: () => void }) {
+/** In a channel with several people, who wrote a message (nothing for your own). */
+function PersonName({ userId }: { userId: string | null | undefined }) {
+  const me = useApp((s) => s.boot?.account?.userId);
+  const person = usePeople((s) => (userId ? s.byId[userId] : undefined));
+  useEffect(() => {
+    if (userId && userId !== me && !person) void loadPeople();
+  }, [userId, me, person]);
+  if (!userId || userId === me) return null;
+  return <p className="mb-1 text-sm font-medium text-text">{person?.name ?? "A teammate"}</p>;
+}
+
+export function UserMessage({ post, files, failed, sending, onRetry, onEdit }: { post: Pick<Post, "text" | "createdAt"> & { authorUserId?: string | null }; files?: FileAttachment[]; failed?: boolean; sending?: boolean; onRetry?: () => void; onEdit?: () => void }) {
   const fileList = files ?? (("attachments" in post ? (post as Post).attachments : []).filter((a): a is FileAttachment => a.type === "file"));
   return (
     <div className={cx("-mx-6 rounded-lg bg-surface-1 px-6 py-3", sending && "opacity-70")}>
+      <PersonName userId={post.authorUserId} />
       {post.text && (
         <div className="whitespace-pre-wrap break-words text-md text-text">
           <Markdown text={post.text} />

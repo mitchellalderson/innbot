@@ -2,9 +2,10 @@ import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { Channel, Post, PostAttachment, Run } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { readMarkers } from "./channelReads";
-import { inWs, mine, tenant } from "../db/scope";
+import { inWs, mine, tenant, usable, visible } from "../db/scope";
 import { bus } from "../lib/bus";
 import { newId } from "../lib/ids";
+import { actor, me, withActor } from "../lib/tenant";
 import { unreadChannels } from "./agents";
 import { toPost, toRun } from "./map";
 
@@ -12,9 +13,60 @@ type ChannelRow = typeof schema.channels.$inferSelect;
 
 export const ACTIVE_RUN = ["queued", "running", "waiting_approval", "waiting_children"];
 
+/** A channel the current user can see: their own, or a topic channel they are a person in. */
 export const getChannelRow = async (id: string) => {
+  const [row] = await db().select().from(schema.channels).where(visible(schema.channels, eq(schema.channels.id, id)));
+  return row ?? null;
+};
+
+/** A channel the current user created: only they change its settings. */
+export const getOwnChannelRow = async (id: string) => {
   const [row] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.id, id)));
   return row ?? null;
+};
+
+// ---------- People in channels (accounts phase 2) ----------
+
+/** The people in each channel: its creator first, then whoever was invited. */
+export const peopleIn = async (rows: Pick<ChannelRow, "id" | "ownerUserId" | "kind">[]): Promise<Map<string, string[]>> => {
+  const topics = rows.filter((r) => r.kind === "topic").map((r) => r.id);
+  const extra = topics.length
+    ? await db().select().from(schema.channelPeople).where(inWs(schema.channelPeople, inArray(schema.channelPeople.channelId, topics))).orderBy(schema.channelPeople.joinedAt)
+    : [];
+  return new Map(rows.map((r) => [r.id, [...new Set([r.ownerUserId, ...extra.filter((p) => p.channelId === r.id).map((p) => p.userId)])]]));
+};
+
+const AUDIENCE_MS = 5_000;
+const audienceCache = new Map<string, { at: number; ids: string[] }>();
+export const forgetAudience = (channelId: string) => audienceCache.delete(channelId);
+
+/** Everyone who hears live events about a channel: its people (just the owner for Home and DMs). */
+export const channelAudience = async (channelId: string) => {
+  const orgId = actor().orgId;
+  const key = channelId;
+  const hit = audienceCache.get(key);
+  let ids = hit && Date.now() - hit.at < AUDIENCE_MS ? hit.ids : null;
+  if (!ids) {
+    const [row] = await db().select().from(schema.channels).where(inWs(schema.channels, eq(schema.channels.id, channelId)));
+    ids = row ? (await peopleIn([row])).get(row.id)! : [];
+    audienceCache.set(key, { at: Date.now(), ids });
+  }
+  return ids.map((userId) => ({ orgId, userId }));
+};
+bus.setAudience(channelAudience);
+
+export const addPeople = async (channelId: string, userIds: string[]) => {
+  if (!userIds.length) return;
+  await db()
+    .insert(schema.channelPeople)
+    .values(userIds.map((userId) => ({ ...tenant(), channelId, userId, role: "member" as const, invitedByUserId: me() })))
+    .onConflictDoNothing();
+  audienceCache.delete(channelId);
+};
+
+export const removePerson = async (channelId: string, userId: string) => {
+  await db().delete(schema.channelPeople).where(inWs(schema.channelPeople, eq(schema.channelPeople.channelId, channelId), eq(schema.channelPeople.userId, userId)));
+  audienceCache.delete(channelId);
 };
 
 export const memberIds = async (channelId: string) =>
@@ -25,7 +77,16 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
   const d = db();
   const ids = rows.map((r) => r.id);
   const members = await d.select().from(schema.channelMembers).where(inWs(schema.channelMembers, inArray(schema.channelMembers.channelId, ids)));
-  const [unread, marks] = await Promise.all([unreadChannels(ids), readMarkers(ids)]);
+  const [unread, marks, people] = await Promise.all([unreadChannels(ids), readMarkers(ids), peopleIn(rows)]);
+  // Member agents I can't use myself (another person's) still need a name and avatar on screen.
+  const memberAgentIds = [...new Set(members.map((m) => m.agentId))];
+  const usableIds = new Set(
+    memberAgentIds.length ? (await d.select({ id: schema.agents.id }).from(schema.agents).where(usable(schema.agents, inArray(schema.agents.id, memberAgentIds)))).map((a) => a.id) : [],
+  );
+  const others = memberAgentIds.filter((id) => !usableIds.has(id));
+  const directory = others.length
+    ? await d.select({ id: schema.agents.id, slug: schema.agents.slug, name: schema.agents.name, avatar: schema.agents.avatar }).from(schema.agents).where(inWs(schema.agents, inArray(schema.agents.id, others)))
+    : [];
   const working = await d
     .selectDistinct({ channelId: schema.runs.channelId })
     .from(schema.runs)
@@ -33,12 +94,12 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
   const waiting = await d
     .select({ channelId: schema.approvals.channelId, n: sql<number>`count(*)::int` })
     .from(schema.approvals)
-    .where(inWs(schema.approvals, inArray(schema.approvals.channelId, ids), eq(schema.approvals.status, "pending")))
+    .where(inWs(schema.approvals, inArray(schema.approvals.channelId, ids), eq(schema.approvals.status, "pending"), eq(schema.approvals.initiatorUserId, me())))
     .groupBy(schema.approvals.channelId);
   const secretsWaiting = await d
     .select({ channelId: schema.secretRequests.channelId, n: sql<number>`count(*)::int` })
     .from(schema.secretRequests)
-    .where(inWs(schema.secretRequests, inArray(schema.secretRequests.channelId, ids), eq(schema.secretRequests.status, "pending")))
+    .where(inWs(schema.secretRequests, inArray(schema.secretRequests.channelId, ids), eq(schema.secretRequests.status, "pending"), eq(schema.secretRequests.initiatorUserId, me())))
     .groupBy(schema.secretRequests.channelId);
   const routines = await d
     .select({ channelId: schema.routines.postToChannelId, n: sql<number>`count(*)::int` })
@@ -75,6 +136,9 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
       agentId: r.agentId,
       leadAgentId: r.leadAgentId,
       memberAgentIds: ordered,
+      memberUserIds: people.get(r.id) ?? [r.ownerUserId],
+      ownerUserId: r.ownerUserId,
+      ...(r.kind === "topic" ? { agentDirectory: directory.filter((a) => ordered.includes(a.id)) } : {}),
       agentWakes: r.agentWakes,
       letAgentsDecide: r.letAgentsDecide,
       workingFolder: r.workingFolder,
@@ -97,17 +161,29 @@ export const getChannel = async (id: string) => {
 };
 
 export const listChannels = async () => {
-  const rows = await db().select().from(schema.channels).where(mine(schema.channels)).orderBy(schema.channels.createdAt);
-  // Hide DMs of deleted agents.
-  const deleted = new Set(
-    (await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.deleted, true)))).map((a) => a.dmChannelId),
+  const rows = await db().select().from(schema.channels).where(visible(schema.channels)).orderBy(schema.channels.createdAt);
+  // Hide DMs of agents that are deleted, or that are no longer shared with me.
+  const live = new Set(
+    (await db().select({ id: schema.agents.id }).from(schema.agents).where(usable(schema.agents, eq(schema.agents.deleted, false)))).map((a) => a.id),
   );
-  return toChannels(rows.filter((r) => !deleted.has(r.id)));
+  return toChannels(rows.filter((r) => r.kind === "topic" || (r.agentId && live.has(r.agentId))));
 };
 
+/**
+ * Tells everyone in a channel it changed. Unread, read markers and waiting counts are per person, so
+ * each person's copy is worked out as them.
+ */
 export const publishChannel = async (id: string) => {
   const ch = await getChannel(id);
-  if (ch) bus.publish({ type: "channel.updated", channel: ch });
+  if (!ch) return;
+  bus.publish({ type: "channel.updated", channel: ch });
+  const a = actor();
+  for (const userId of ch.memberUserIds ?? []) {
+    if (userId === a.userId) continue;
+    const who = { ...a, userId, role: "member" as const };
+    const theirs = await withActor(who, () => getChannel(id));
+    if (theirs) bus.publishTo(who, { type: "channel.updated", channel: theirs });
+  }
 };
 
 // ---------- Posts ----------
@@ -122,6 +198,9 @@ export interface NewPost {
   authorLabel?: string | null;
   mentions?: string[];
   quotePostId?: string | null;
+  /** The person who wrote it (defaults to the current user for user posts). */
+  authorUserId?: string | null;
+  mentionUserIds?: string[];
   runId?: string | null;
   tainted?: boolean;
   needsYou?: boolean;
@@ -146,7 +225,9 @@ export const createPost = async (p: NewPost): Promise<Post> => {
       sessionId: p.sessionId ?? null,
       authorAgentId: p.authorAgentId ?? null,
       authorLabel: p.authorLabel ?? null,
+      authorUserId: p.authorUserId ?? (p.kind === "user" ? me() : null),
       mentions: p.mentions ?? [],
+      mentionUserIds: p.mentionUserIds ?? [],
       quotePostId: p.quotePostId ?? null,
       runId: p.runId ?? null,
       tainted: p.tainted ?? false,
@@ -182,7 +263,7 @@ export const joinChannel = async (channelId: string, agentId: string) => {
     .where(inWs(schema.channelMembers, eq(schema.channelMembers.channelId, channelId), eq(schema.channelMembers.agentId, agentId)));
   if (existing.length > 0) return false;
   await d.insert(schema.channelMembers).values({ ...tenant(), channelId, agentId }).onConflictDoNothing();
-  const [agent] = await d.select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, agentId)));
+  const [agent] = await d.select().from(schema.agents).where(inWs(schema.agents, eq(schema.agents.id, agentId)));
   await systemNote(channelId, `${agent?.name ?? "An agent"} joined`);
   await publishChannel(channelId);
   return true;

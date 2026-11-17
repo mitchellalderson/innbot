@@ -67,8 +67,35 @@ export const Agent = z.object({
   dmChannelId: Id,
   createdAt: IsoDate,
   updatedAt: IsoDate,
+  /**
+   * Accounts phase 2 (additive). "owner": yours. "use": shared with you; you can talk to it, and its
+   * config, persona, tools, connectors and memory are hidden (config comes back blank).
+   */
+  access: z.enum(["owner", "use"]).optional(),
+  /** Who owns it, when it isn't you ("Shared by …"). */
+  ownerName: z.string().nullable().optional(),
 });
 export type Agent = z.infer<typeof Agent>;
+
+/** Who an agent is shared with, for use only (accounts §13). Owner only. */
+export const AgentSharing = z.object({
+  workspace: z.boolean(),
+  userIds: z.array(Id),
+});
+export type AgentSharing = z.infer<typeof AgentSharing>;
+
+/** A person in the workspace (accounts phase 2): for sharing, channel invites and @mentions. */
+export const Person = z.object({
+  id: Id,
+  name: z.string(),
+  /** @handle, unique in the workspace. */
+  handle: z.string(),
+  email: z.string().nullable(),
+  imageUrl: z.string().nullable(),
+  role: z.enum(["owner", "admin", "member"]),
+  isYou: z.boolean(),
+});
+export type Person = z.infer<typeof Person>;
 
 /** Fleet status, first match wins (§9). */
 export const FleetStatus = z.enum([
@@ -94,6 +121,11 @@ export const AgentSummary = Agent.pick({
   status: FleetStatus,
   waitingCount: z.number().int(),
   unread: z.boolean(),
+  /** Accounts phase 2 (additive): see Agent.access / Agent.ownerName. */
+  access: z.enum(["owner", "use"]).optional(),
+  ownerName: z.string().nullable().optional(),
+  /** Yours, and shared with someone. */
+  shared: z.boolean().optional(),
 });
 export type AgentSummary = z.infer<typeof AgentSummary>;
 
@@ -120,6 +152,12 @@ export const Channel = z.object({
   agentId: Id.nullable(), // owner for home/dm
   leadAgentId: Id.nullable(),
   memberAgentIds: z.array(Id),
+  /** Accounts phase 2 (additive): the people in a topic channel (the creator first). */
+  memberUserIds: z.array(Id).optional(),
+  /** Accounts phase 2 (additive): the channel's creator; only they change its settings. */
+  ownerUserId: Id.optional(),
+  /** Names and avatars of member agents you can't use yourself (another person's), for display. */
+  agentDirectory: z.array(z.object({ id: Id, slug: z.string(), name: z.string(), avatar: z.object({ seed: z.string(), color: z.string() }) })).optional(),
   agentWakes: z.boolean(), // agent-to-agent wakes switch (§2.3), default false
   letAgentsDecide: z.boolean(),
   workingFolder: z.string().nullable(),
@@ -205,6 +243,10 @@ export const Post = z.object({
   sessionId: Id.nullable(),
   kind: PostKind,
   authorAgentId: Id.nullable(), // null for user/system
+  /** Accounts phase 2 (additive): the person who wrote a user post. */
+  authorUserId: Id.nullable().optional(),
+  /** People @mentioned (notified; nothing wakes). */
+  mentionUserIds: z.array(Id).optional(),
   authorLabel: z.string().nullable(), // "agent/label" for sub-agents
   text: z.string(),
   mentions: z.array(Id), // agent ids
