@@ -258,9 +258,11 @@ export function SignInLinkCard({ url, label, connector, expiresAt }: { url: stri
       </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium text-text">Sign in to {label}</div>
-        <div className="truncate text-xs text-muted">
-          <span className="font-mono">{host}</span> · via {connector}
-          {expiresAt && <span className={expired ? "text-danger-text" : undefined}> · {expired ? "Expired, ask for a new link" : expiresIn(expiresAt)}</span>}
+        {/* The domain and expiry always show; "via …" gives way first. */}
+        <div className="flex min-w-0 gap-1 whitespace-nowrap text-xs text-muted">
+          <span className="shrink-0 font-mono">{host}</span>
+          {expiresAt && <span className={cx("shrink-0", expired && "text-danger-text")}>· {expired ? "Expired, ask for a new link" : expiresIn(expiresAt)}</span>}
+          <span className="min-w-0 truncate">· via {connector}</span>
         </div>
       </div>
       {expired ? (
