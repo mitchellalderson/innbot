@@ -386,6 +386,8 @@ export const secretRequests = pgTable("secret_requests", {
   name: text("name").notNull(),
   reason: text("reason").notNull(),
   status: text("status").$type<"pending" | "set" | "skipped" | "timed_out">().notNull().default("pending"),
+  /** Asks for a new value for one already stored; skipping keeps the old one. */
+  replace: boolean("replace").notNull().default(false),
   createdAt: createdAt(),
 });
 

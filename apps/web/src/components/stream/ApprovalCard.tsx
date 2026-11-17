@@ -241,7 +241,7 @@ export function SecretRequestCard({ request: r }: { request: SecretRequest }) {
         {r.status === "set" ? <Check size={14} strokeWidth={1.75} className="text-accent-text" /> : <X size={14} strokeWidth={1.75} />}
         {r.status === "set" ? (
           <span>
-            <span className="font-mono">{r.name}</span> saved
+            <span className="font-mono">{r.name}</span> {r.replace ? "replaced" : "saved"}
           </span>
         ) : r.status === "skipped" ? (
           <span>
@@ -278,7 +278,7 @@ export function SecretRequestCard({ request: r }: { request: SecretRequest }) {
       <div className="flex items-center gap-2">
         <KeyRound size={16} strokeWidth={1.5} className="text-muted" />
         <p className="font-medium text-text">
-          {name} needs <span className="font-mono">{r.name}</span>
+          {name} needs {r.replace ? "a new " : ""}<span className="font-mono">{r.name}</span>
         </p>
       </div>
       <div className="text-sm">
@@ -323,7 +323,9 @@ export function SecretRequestCard({ request: r }: { request: SecretRequest }) {
             {show ? "Hide" : "Show"}
           </button>
         </div>
-        <p className="text-xs text-subtle">Stored on the server. Never shown again, and never sent to the model.</p>
+        <p className="text-xs text-subtle">
+          {r.replace ? "Replaces the saved value. Skip keeps the old one. " : ""}Stored on the server. Never shown again, and never sent to the model.
+        </p>
         <div className="flex gap-2">
           <Button type="submit" variant="primary" disabled={!value} loading={busy}>
             Save

@@ -79,6 +79,12 @@ export const connectorCall = (allowedPackages: string[], catalog: ConnectorCatal
       if (/is not set|Set [A-Z0-9_]+ and/.test(msg)) {
         return toolError(`${msg} Ask the user for it with request_secret (they paste it into a private card; you never see it), then try again.`);
       }
+      // A stored key the service rejects: the user replaces it in a card, not in settings.
+      const creds = r.v.manifest.credentials.map((x) => x.name);
+      if (creds.length && /invalid (api )?key|invalid token|unauthori[sz]ed|\b401\b|expired (key|token)|revoked/i.test(msg)) {
+        const which = creds.length === 1 ? creds[0] : `the right one of ${creds.join(", ")}`;
+        return toolError(`${msg} The stored key looks wrong. Ask the user for a new ${which} with request_secret and replace: true (a private card), then try again.`);
+      }
       throw new Error(msg);
     }
     return res.output;

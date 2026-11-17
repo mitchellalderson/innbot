@@ -266,29 +266,33 @@ export const docUpdate: ToolSpec<{ slug: string; section?: string; content: stri
 
 // ---------- request_secret ----------
 
-export const requestSecret: ToolSpec<{ name: string; reason: string }> = {
+export const requestSecret: ToolSpec<{ name: string; reason: string; replace?: boolean }> = {
   name: "request_secret",
   description:
-    "Ask the user to store a secret (API key, token) under a NAME. The user types it privately. You never see the value; you learn only 'set', 'skipped' or 'timed_out'. Connectors attach secrets host-side by name.",
-  input: z.object({ name: z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/), reason: z.string().min(1).max(500) }),
+    "Ask the user to store a secret (API key, token) under a NAME. The user types it privately. You never see the value; you learn only 'set', 'skipped' or 'timed_out'. Connectors attach secrets host-side by name. If a service rejected the stored one (invalid, expired, revoked), ask again with replace: true; the user's new value replaces it.",
+  input: z.object({
+    name: z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/),
+    reason: z.string().min(1).max(500),
+    replace: z.boolean().default(false).describe("The stored value was rejected: ask the user for a new one. Skipping keeps the old one."),
+  }),
   effect: "read",
   summary: (i) => `Ask for secret ${i.name}`,
   group: true,
   run: async (input, c) => {
     const req = await step.run("secret-request", async () => {
       const [existing] = await db().select().from(schema.secrets).where(mineOf(schema.secrets, eq(schema.secrets.name, input.name)));
-      if (existing) return { already: true as const, id: null };
+      if (existing && !input.replace) return { already: true as const, id: null };
       let channelId = c.run.channel.id;
       if (c.run.data.parent) channelId = (await getRunRow(c.run.data.parent.runId))?.channelId ?? channelId;
       const id = newId("sec");
       const [row] = await db()
         .insert(schema.secretRequests)
-        .values({ ...tenant(), initiatorUserId: me(), id, runId: c.runId, channelId, agentId: c.run.agent.id, name: input.name, reason: input.reason })
+        .values({ ...tenant(), initiatorUserId: me(), id, runId: c.runId, channelId, agentId: c.run.agent.id, name: input.name, reason: input.reason, replace: !!existing })
         .returning();
       await createPost({
         channelId,
         kind: "needs_you",
-        text: `${c.run.agent.name} asks for ${input.name}`,
+        text: `${c.run.agent.name} asks for ${existing ? "a new " : ""}${input.name}`,
         authorAgentId: c.run.agent.id,
         needsYou: true,
         attachments: [{ type: "secret_request", secretRequestId: id }],
@@ -299,7 +303,7 @@ export const requestSecret: ToolSpec<{ name: string; reason: string }> = {
       void publishChannel(channelId);
       return { already: false as const, id };
     });
-    if (req.already) return { status: "set", note: "Already stored." };
+    if (req.already) return { status: "set", note: "Already stored. If a service rejected it, ask again with replace: true so the user can paste a new one." };
     const ans = await step.waitForEvent("secret-wait", {
       event: "innbot/secret.answered",
       timeout: "15m",

@@ -2,6 +2,7 @@
 // effect covers, from Composio's own hints, and payment tools only read. Stubbed fetch, no network.
 import { describe, expect, it } from "vitest";
 import { createHttpBridge, createTokenBucketLimiter, seedPackages, wasmDriver } from "../src/index";
+import { redact } from "../src/bridge";
 
 const pkg = seedPackages().find((p) => p.manifest.name === "composio")!;
 const TOOLS: Record<string, { toolkit: string; tags: string[] }> = {
@@ -46,5 +47,11 @@ describe("composio connector", () => {
       expect(executed).toEqual([]);
     }
     expect((await run("run_tool", "GMAIL_SEND_EMAIL")).executed).toHaveLength(1);
+  });
+
+  it("an error that echoes part of the key reaches the tool redacted", () => {
+    const out = redact('{"error":{"message":"Invalid API key: ck_**3pNe"}} ends in 3pNe; **bold**', ["ck_Zq81mWpL7vRt3pNe"]);
+    expect(out).not.toContain("3pNe");
+    expect(out).toContain("**bold**");
   });
 });

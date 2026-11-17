@@ -425,6 +425,8 @@ export const SecretRequest = z.object({
   name: z.string(),
   reason: z.string(), // the agent's words
   status: z.enum(["pending", "set", "skipped", "timed_out"]),
+  /** Additive: asks for a new value for a secret that's already stored (a service rejected it). */
+  replace: z.boolean().optional(),
   createdAt: IsoDate,
 });
 export type SecretRequest = z.infer<typeof SecretRequest>;

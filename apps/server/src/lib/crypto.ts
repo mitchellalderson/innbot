@@ -111,7 +111,16 @@ export const canonical = (v: unknown): string => {
     .join(",")}}`;
 };
 
-/** Replace any known secret value in text with [secret NAME]. */
+/** A masked key a service echoes back, like `ck_**3pNe` or `sk-••••abcd`. */
+// Needs a key-like prefix right before the mask, so markdown like **bold** is left alone.
+const MASKED_KEY = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{2,16}(?:\*{2,}|•{2,})[A-Za-z0-9_-]{2,8}(?![A-Za-z0-9_*-])/g;
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Replace any known secret value in text with [secret NAME]. Services often echo part of a key back
+ * ("Invalid API key: ck_**3pNe"), so masked keys and a secret's first or last characters go too:
+ * telling the model "it ends in 3pNe" is still telling it something about the key.
+ */
 export const redact = (text: string, values: { name: string; value: string }[]) => {
   let out = text;
   for (const { name, value } of values) {
@@ -120,6 +129,15 @@ export const redact = (text: string, values: { name: string; value: string }[]) 
     // The same value inside serialized JSON (quotes, backslashes, newlines escaped), e.g. a PEM key.
     const escaped = JSON.stringify(value).slice(1, -1);
     if (escaped !== value) out = out.split(escaped).join(`[secret ${name}]`);
+  }
+  out = out.replace(MASKED_KEY, "[masked key]");
+  for (const { name, value } of values) {
+    if (value.length < 12) continue;
+    // Its last 4 or first 8 characters on their own (word-bounded, so ordinary words survive).
+    for (const part of [value.slice(-4), value.slice(0, 8)]) {
+      if (!/^[A-Za-z0-9_-]+$/.test(part)) continue;
+      out = out.replace(new RegExp(`(?<![A-Za-z0-9_-])${escapeRe(part)}(?![A-Za-z0-9_-])`, "g"), `[secret ${name}]`);
+    }
   }
   return out;
 };

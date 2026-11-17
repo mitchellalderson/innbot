@@ -139,6 +139,7 @@ export const toSecretRequest = (r: Row<typeof schema.secretRequests>): SecretReq
   name: r.name,
   reason: r.reason,
   status: r.status,
+  ...(r.replace ? { replace: true } : {}),
   createdAt: r.createdAt.toISOString(),
 });
 

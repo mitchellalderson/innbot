@@ -178,10 +178,27 @@ function secretVariants(value: string): string[] {
   return [...out].filter((v) => v.length >= 4);
 }
 
+/** A masked key a service echoes back, like `ck_**3pNe` or `sk-••••abcd`. */
+// Needs a key-like prefix right before the mask, so markdown like **bold** is left alone.
+const MASKED_KEY = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{2,16}(?:\*{2,}|•{2,})[A-Za-z0-9_-]{2,8}(?![A-Za-z0-9_*-])/g;
+
+/**
+ * Removes secret values, and the parts of them services echo back ("Invalid API key: ck_**3pNe"):
+ * masked keys, and a secret's last 4 or first 8 characters standing on their own.
+ */
 export function redact(text: string, secrets: Iterable<string>): string {
   let out = text;
-  const all = [...secrets].flatMap(secretVariants).sort((a, b) => b.length - a.length);
+  const values = [...secrets];
+  const all = values.flatMap(secretVariants).sort((a, b) => b.length - a.length);
   for (const s of all) if (out.includes(s)) out = out.split(s).join(REDACTED);
+  out = out.replace(MASKED_KEY, REDACTED);
+  for (const v of values) {
+    if (v.length < 12) continue;
+    for (const part of [v.slice(-4), v.slice(0, 8)]) {
+      if (!/^[A-Za-z0-9_-]+$/.test(part)) continue;
+      out = out.replace(new RegExp(`(?<![A-Za-z0-9_-])${part.replace(/-/g, "\\-")}(?![A-Za-z0-9_-])`, "g"), REDACTED);
+    }
+  }
   return out;
 }
 
