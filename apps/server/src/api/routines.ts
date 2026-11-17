@@ -1,11 +1,11 @@
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { EV, Trigger, UpsertRoutineBody } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { inWs, mine } from "../db/scope";
-import { sha256 } from "../lib/crypto";
+import { MAX_BODY_BYTES, RATE, openWebhookSecret, rateLimiter, sealWebhookSecret, verifyHook } from "../lib/webhooks";
 import { appendLedger } from "../lib/ledger";
 import { asSystem, eventActor, withActor } from "../lib/tenant";
 import { isValidCron, nextRuns, scheduleText } from "../lib/schedule";
@@ -48,7 +48,12 @@ export const routinesApi = new Hono()
     if (!(await getChannelRow(b.postToChannelId))) throw bad("Pick where to post.");
     // Webhooks are user-created only; the secret is shown once.
     const secret = b.trigger.type === "webhook" ? randomBytes(24).toString("base64url") : null;
-    const routine = await createRoutineRow({ ...b, webhookSecretHash: secret ? sha256(secret) : null });
+    const routine = await createRoutineRow({ ...b, webhookSecretHash: null });
+    if (secret) {
+      // Kept encrypted and bound to this routine, so signed deliveries can be checked (§4.2).
+      const row = (await getRoutineRow(routine.id))!;
+      await db().update(schema.routines).set({ webhookSecretHash: sealWebhookSecret(secret, row) }).where(mine(schema.routines, eq(schema.routines.id, row.id)));
+    }
     return c.json({ routine, webhookSecret: secret });
   })
   .patch("/routines/:id", async (c) => {
@@ -168,16 +173,51 @@ export const routinesApi = new Hono()
     return c.json(toWait(w));
   });
 
-/** Webhook trigger (stub-level): secret-protected, starts a tainted run. Mounted at /api/hooks. */
+const hookAllowed = rateLimiter(RATE.perMinute);
+
+/**
+ * Webhook trigger (§4.2): signed or secret-protected, rate-limited, replays ignored; starts a tainted
+ * run with the delivery as data. Mounted at /api/hooks. See lib/webhooks.ts for the protocol.
+ */
 export const hooksApi = new Hono().post("/routines/:id", async (c) => {
+  const now = Date.now();
+  const id = c.req.param("id");
+  // Before any lookup, so a flood of guesses costs nothing.
+  if (!hookAllowed(`ip:${c.req.header("x-forwarded-for") ?? "local"}:${id}`, now)) return c.json({ error: { code: "rate_limited", message: "Too many requests. Try again in a minute." } }, 429);
+  if (Number(c.req.header("content-length") ?? 0) > MAX_BODY_BYTES) return c.json({ error: { code: "too_large", message: "The body is over 64 KB." } }, 413);
+  const raw = await c.req.text();
+  if (Buffer.byteLength(raw) > MAX_BODY_BYTES) return c.json({ error: { code: "too_large", message: "The body is over 64 KB." } }, 413);
   // Unauthenticated: the secret is the credential. The lookup crosses workspaces; the rest runs as the routine's owner.
-  const [r] = await asSystem(() => db().select().from(schema.routines).where(eq(schema.routines.id, c.req.param("id"))));
+  const [r] = await asSystem(() => db().select().from(schema.routines).where(eq(schema.routines.id, id)));
   if (!r || r.deleted || r.trigger.type !== "webhook" || !r.webhookSecretHash || r.paused) throw notFound("Webhook");
-  const given = sha256(c.req.header("x-innbot-secret") ?? c.req.query("secret") ?? "");
-  if (!timingSafeEqual(Buffer.from(given), Buffer.from(r.webhookSecretHash))) return c.json({ error: { code: "forbidden", message: "Bad secret." } }, 403);
-  const slot = `hook-${Math.floor(Date.now() / 1000)}`;
-  await withActor({ orgId: r.orgId, userId: r.ownerUserId, role: "member" }, () =>
-    send({ name: EV.routineFire, id: `${r.id}:${slot}`, data: { actor: eventActor(), routineId: r.id, slot, manual: false } }),
+  const verdict = verifyHook(
+    {
+      signature: c.req.header("x-innbot-signature"),
+      timestamp: c.req.header("x-innbot-timestamp"),
+      secret: c.req.header("x-innbot-secret"),
+      delivery: c.req.header("x-innbot-delivery") ?? c.req.header("idempotency-key"),
+    },
+    raw,
+    r.webhookSecretHash,
+    openWebhookSecret(r.webhookSecretHash, r),
+    now,
   );
-  return c.json({ ok: true });
+  if (!verdict.ok) return c.json({ error: { code: verdict.status === 401 ? "unauthorized" : "forbidden", message: verdict.message } }, verdict.status);
+  if (!hookAllowed(`routine:${r.id}`, now)) return c.json({ error: { code: "rate_limited", message: "Too many requests. Try again in a minute." } }, 429);
+  let data: unknown = raw;
+  try {
+    data = raw ? JSON.parse(raw) : null;
+  } catch {
+    // Not JSON: passed on as text.
+  }
+  // The slot is the delivery's key: routine-fire's idempotency turns a replay into a no-op.
+  const slot = `hook-${verdict.deliveryKey}`;
+  await withActor({ orgId: r.orgId, userId: r.ownerUserId, role: "member" }, () =>
+    send({
+      name: EV.routineFire,
+      id: `${r.id}:${slot}`,
+      data: { actor: eventActor(), routineId: r.id, slot, manual: false, events: [{ id: verdict.deliveryKey, title: "Webhook delivery", data }] },
+    }),
+  );
+  return c.json({ ok: true, delivery: verdict.deliveryKey }, 202);
 });
