@@ -32,7 +32,9 @@ function DriverText({ driver, prefix }: { driver: Driver | null; prefix?: string
   );
 }
 
-function StatusWord({ status }: { status: ConnectorPackage["status"] }) {
+function StatusWord({ status, builtin }: { status: ConnectorPackage["status"]; builtin?: boolean }) {
+  // Built-in connectors ship pre-approved: active from the start, needing only their key.
+  if (status === "active" && builtin) return <span className="inline-flex items-center gap-1.5 text-muted"><Dot status="done" />Built in</span>;
   if (status === "active") return <span className="inline-flex items-center gap-1.5 text-muted"><Dot status="done" />Active</span>;
   if (status === "needs_reapproval") return <span className="inline-flex items-center gap-1.5 text-muted"><Dot status="needs_you" />Needs approval</span>;
   if (status === "removed") return <span className="inline-flex items-center gap-1.5 text-muted"><Dot status="offline" />Removed</span>;
@@ -73,7 +75,7 @@ function ConnectorList() {
               <div className="text-base font-medium text-text">{c.title}</div>
               <div className="truncate text-sm text-muted">{c.description}</div>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-                <StatusWord status={c.status} />
+                <StatusWord status={c.status} builtin={c.builtin} />
                 <span className="text-muted">{plural(c.manifest.tools.length, "tool")}</span>
                 <span className="text-muted">{plural(c.manifest.hosts.length, "host")}</span>
                 <DriverText driver={c.lastDriver} />
@@ -129,7 +131,7 @@ function ConnectorDetail({ id }: { id: string }) {
         }
       />
       <div className="-mt-3 mb-8 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-        <StatusWord status={pkg.status} />
+        <StatusWord status={pkg.status} builtin={pkg.builtin} />
         <DriverText driver={pkg.lastDriver} prefix="Runs in: " />
         {serverDriver && <span className="text-subtle">Server default: {DRIVER_WORD[serverDriver]}</span>}
         {pkg.status === "active" && pkg.activeHash && !pending && <span className="text-subtle">Active version <span className="font-mono">{pkg.activeHash.slice(0, 8)}</span></span>}

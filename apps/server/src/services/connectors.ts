@@ -117,6 +117,7 @@ export const toConnector = async (row: typeof schema.connectorPackages.$inferSel
     files: ver?.files ?? {},
     accounts: row.accounts,
     lastDriver: row.lastDriver,
+    builtin: row.builtin,
     createdByAgentId: row.createdByAgentId,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -292,12 +293,43 @@ export const runConnectorTool = async (opts: {
   return { ...result, output: clean(result.output), error: result.error ? redact(result.error, secrets) : null, logs: result.logs.map((l) => redact(l, secrets)), replayed };
 };
 
-/** Seeds the marketing connectors from @innbot/connectors as drafts (each needs its own activation). */
+/**
+ * Built-in connectors ship pre-approved: installed active, needing only their credentials. A new
+ * version from innbot replaces the active one in place, unless the user is editing that connector
+ * (their draft keeps the normal approval) or removed it. Connectors agents write keep draft and
+ * approval. Rows seeded before built-ins existed are adopted the same way.
+ */
 export const seedConnectors = async () => {
+  const d = db();
   for (const p of rt.seedPackages?.() ?? []) {
     const m = ConnectorManifest.safeParse(p.manifest);
     if (!m.success) continue;
-    if (await getPackageRow(m.data.name)) continue;
-    await saveDraft("new", p.manifest, p.files, null);
+    const v = validate(p.manifest, p.files);
+    if (!v.ok || !v.hash) continue;
+    let row = await getPackageRow(m.data.name);
+    if (row?.status === "removed") continue;
+    if (row && !row.builtin && row.createdByAgentId) continue; // an agent's own package with this name
+    // The user's own edits to a built-in stay a draft for them to approve.
+    const userEditing = !!row?.draftHash && row.draftHash !== v.hash && row.draftHash !== row.activeHash;
+    if (row?.activeHash === v.hash && row.builtin) continue; // up to date
+    if (userEditing) {
+      if (!row!.builtin) await d.update(schema.connectorPackages).set({ builtin: true }).where(eq(schema.connectorPackages.id, row!.id));
+      continue;
+    }
+    const firstInstall = !row?.activeHash;
+    const saved = await saveDraft(row?.id ?? "new", p.manifest, p.files, null);
+    if (!saved.packageId) continue;
+    await d
+      .update(schema.connectorPackages)
+      .set({ activeHash: v.hash, draftHash: null, status: "active", builtin: true, updatedAt: new Date() })
+      .where(eq(schema.connectorPackages.id, saved.packageId));
+    await appendLedger({
+      kind: "activation",
+      summary: `${firstInstall ? "Installed" : "Updated"} built-in connector ${m.data.title} (shipped with innbot, pre-approved)`,
+      actor: "innbot",
+      ref: { type: "connector", id: saved.packageId },
+      data: { hash: v.hash },
+    });
+    row = await getPackageRow(saved.packageId);
   }
 };

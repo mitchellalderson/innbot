@@ -1,0 +1,1 @@
+ALTER TABLE "connector_packages" ADD COLUMN "builtin" boolean DEFAULT false NOT NULL;

@@ -589,7 +589,7 @@ end
 return M
 `,
     },
-    accounts: [], lastDriver: "wasm", createdByAgentId: null, createdAt: ago(60 * 24 * 6), updatedAt: ago(60 * 24 * 6),
+    accounts: [], lastDriver: "wasm", createdByAgentId: null, builtin: true, createdAt: ago(60 * 24 * 6), updatedAt: ago(60 * 24 * 6),
   };
 }
 
@@ -639,7 +639,7 @@ end
 return M
 `,
     },
-    accounts: [], lastDriver: "wasm", createdByAgentId: null, createdAt: ago(60 * 24 * 6), updatedAt: ago(60 * 24 * 6),
+    accounts: [], lastDriver: "wasm", createdByAgentId: null, builtin: true, createdAt: ago(60 * 24 * 6), updatedAt: ago(60 * 24 * 6),
   };
 }
 

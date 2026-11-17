@@ -73,7 +73,14 @@ export const connectorCall = (allowedPackages: string[], catalog: ConnectorCatal
       mode: "call",
       ...(durable ? { sandbox: { step: durable.step } } : {}),
     });
-    if (!res.ok) throw new Error(res.error ?? "The connector failed.");
+    if (!res.ok) {
+      const msg = res.error ?? "The connector failed.";
+      // Built-in connectors are active from the start; the first call may find no key yet.
+      if (/is not set|Set [A-Z0-9_]+ and/.test(msg)) {
+        return toolError(`${msg} Ask the user for it with request_secret (they paste it into a private card; you never see it), then try again.`);
+      }
+      throw new Error(msg);
+    }
     return res.output;
   },
 });

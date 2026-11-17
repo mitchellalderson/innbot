@@ -501,6 +501,8 @@ export const ConnectorPackage = z.object({
   title: z.string(),
   description: z.string(),
   status: z.enum(["draft", "active", "needs_reapproval", "removed"]),
+  /** Ships with innbot, pre-approved: active from the start, needing only its credentials (additive). */
+  builtin: z.boolean().optional(),
   activeHash: z.string().nullable(), // content+reach hash the user approved
   draftHash: z.string().nullable(),
   manifest: ConnectorManifest,

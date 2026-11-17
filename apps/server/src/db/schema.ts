@@ -383,6 +383,8 @@ export const connectorPackages = pgTable("connector_packages", {
   storage: jsonb("storage").$type<Record<string, unknown>>().notNull().default({}),
   accounts: jsonb("accounts").$type<{ id: string; label: string; isDefault: boolean }[]>().notNull().default([]),
   createdByAgentId: text("created_by_agent_id"),
+  /** Ships with innbot: installed active (pre-approved) and upgraded in place unless the user edits it. */
+  builtin: boolean("builtin").notNull().default(false),
   createdAt: createdAt(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
