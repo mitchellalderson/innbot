@@ -17,7 +17,7 @@ import { StreamScroller } from "../components/stream/Stream";
 import { AgentMessage, QuietNote, SessionDivider, StreamingMessage, UserMessage } from "../components/stream/Message";
 import { WorkCard } from "../components/stream/WorkCard";
 import { ApprovalCard, BulkApprovals, RepeatedApprovals, SecretRequestCard, answerApproval } from "../components/stream/ApprovalCard";
-import { ConnectorCard, DelegationPointer, DocCard, FanoutCard, PointerCard, SuggestionCard, AgentMessageCard, AgentsMessagedLine } from "../components/stream/Cards";
+import { ConnectorCard, DelegationPointer, DocCard, FanoutCard, PointerCard, SuggestionCard, AgentMessageCard, AgentsMessagedLine, SkillOfferCard } from "../components/stream/Cards";
 import { Avatar, Button, Dot, Spinner } from "../components/ui";
 import { FileChipRow, type FileAttachment } from "../components/FileChips";
 
@@ -163,6 +163,8 @@ function PostView({ post, t, topic, channel }: { post: Post; t: Timeline; topic:
         return <AgentsMessagedLine key={i} agentIds={at.agentIds} wantReply={at.wantReply} woken={at.woken} />;
       case "agent_message":
         return <AgentMessageCard key={i} fromAgentId={at.fromAgentId} channelId={at.channelId} preview={at.preview} untrusted={post.tainted} />;
+      case "skill_offer":
+        return <SkillOfferCard key={i} runId={at.runId} />;
     }
   });
 
@@ -183,7 +185,7 @@ function PostView({ post, t, topic, channel }: { post: Post; t: Timeline; topic:
     case "system":
     case "moved_marker":
       // A doc update is its own quiet line: the card carries the note's text.
-      if (post.attachments.length === 1 && (post.attachments[0]!.type === "doc_card" || post.attachments[0]!.type === "agent_message" || post.attachments[0]!.type === "agents_messaged")) return <>{attachments}</>;
+      if (post.attachments.length === 1 && (post.attachments[0]!.type === "doc_card" || post.attachments[0]!.type === "skill_offer" || post.attachments[0]!.type === "agent_message" || post.attachments[0]!.type === "agents_messaged")) return <>{attachments}</>;
       return attachments.length ? (
         <div className="flex flex-col gap-2">
           {post.text && <QuietNote>{post.text}</QuietNote>}

@@ -17,6 +17,8 @@ import type {
   Autonomy,
   ChildRun,
   ConnectorManifest,
+  McpAuth,
+  McpTestResult,
   MessageEventData,
   PostAttachment,
   Settings,
@@ -749,6 +751,65 @@ export const fileChunks = pgTable(
   },
   (t) => [uniqueIndex("file_chunks_pk").on(t.fileId, t.idx)],
 );
+
+// ---------- MCP servers and skills (§3.5, §13) ----------
+
+/** Remote MCP servers, per workspace. Credentials are named per-user secrets or per-user OAuth, never stored here. */
+export const mcpServers = pgTable("mcp_servers", {
+  orgId: orgCol(),
+  id: text("id").primaryKey(),
+  /** Prefixes its tools: `<name>_<tool>`. */
+  name: text("name").notNull(),
+  url: text("url").notNull(),
+  transport: text("transport").$type<"streamable_http">().notNull().default("streamable_http"),
+  auth: jsonb("auth").$type<McpAuth>().notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  lastTest: jsonb("last_test").$type<McpTestResult>(),
+  createdByUserId: text("created_by_user_id").notNull(),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("mcp_org_name").on(t.orgId, t.name)]);
+
+/**
+ * The SDK's per-user OAuth store (McpOAuthStore): tokens, registered clients and pending sign-ins.
+ * Not tenant data by itself (keys carry the server id); always used inside asSystem(). Values are
+ * encrypted; `valueHash` makes compare-and-set atomic without decrypting.
+ */
+export const mcpOAuthStore = pgTable("mcp_oauth_store", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  valueHash: text("value_hash").notNull(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Skills in the SKILL.md format. A draft does nothing until the user publishes it. */
+export const skills = pgTable("skills", {
+  orgId: orgCol(),
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull(),
+  body: text("body").notNull(),
+  files: jsonb("files").$type<Record<string, string>>().notNull().default({}),
+  status: text("status").$type<"draft" | "published">().notNull().default("draft"),
+  source: text("source").$type<"seed" | "user" | "agent" | "offer">().notNull(),
+  fromRunId: text("from_run_id"),
+  createdByUserId: text("created_by_user_id").notNull(),
+  /** Deleted by the user: kept as a tombstone so the seed doesn't bring a seeded skill back. */
+  deletedAt: ts("deleted_at"),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("skills_org_name").on(t.orgId, t.name)]);
+
+/** The host's one-time "Save this as a skill?" offer: one row per run, so it is never offered twice. */
+export const skillOffers = pgTable("skill_offers", {
+  orgId: orgCol(),
+  runId: text("run_id").notNull(),
+  userId: text("user_id").notNull(),
+  status: text("status").$type<"offered" | "accepted" | "dismissed">().notNull().default("offered"),
+  skillId: text("skill_id"),
+  postId: text("post_id"),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ name: "skill_offers_pk", columns: [t.orgId, t.runId] })]);
 
 // ---------- Accounts (docs/research/accounts-and-orgs.md) ----------
 

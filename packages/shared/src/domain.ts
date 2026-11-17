@@ -233,6 +233,8 @@ export const PostAttachment = z.discriminatedUnion("type", [
   z.object({ type: z.literal("agent_message"), fromAgentId: Id, channelId: Id, postId: Id, preview: z.string() }),
   /** A file sent with the message (additive). Opens a preview in the right column. */
   z.object({ type: z.literal("file"), fileId: Id, name: z.string(), mime: z.string(), size: z.number().int(), kind: FileKind }),
+  /** The host's one-time "Save this as a skill?" offer after a long, clean run (§3.5, additive). */
+  z.object({ type: z.literal("skill_offer"), runId: Id }),
 ]);
 export type PostAttachment = z.infer<typeof PostAttachment>;
 
@@ -712,3 +714,94 @@ export const ModelProvider = z.object({
   models: z.array(z.object({ id: z.string(), label: z.string(), contextWindow: z.number().nullable() })),
 });
 export type ModelProvider = z.infer<typeof ModelProvider>;
+
+// ---------- MCP servers (§3.5, §13) — additive ----------
+
+/** Only remote servers over Streamable HTTP (what `tool.mcp()` speaks). */
+export const McpTransport = z.enum(["streamable_http"]);
+export type McpTransport = z.infer<typeof McpTransport>;
+
+/** Secret names follow the secrets rule (write-only, per user). */
+export const SecretName = z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/);
+
+/** How innbot authenticates to a server. Credentials are always named secrets, never plain values. */
+export const McpAuth = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("none") }),
+  /** `Authorization: Bearer <secret>` from the caller's own secret. */
+  z.object({ type: z.literal("bearer"), secret: SecretName }),
+  /** Another header (e.g. `x-api-key`) from the caller's own secret. */
+  z.object({ type: z.literal("header"), header: z.string().regex(/^[A-Za-z0-9-]{1,64}$/), secret: SecretName }),
+  /** Per-user OAuth (each person signs in as themselves), via the SDK. */
+  z.object({ type: z.literal("oauth"), scopes: z.array(z.string()).optional() }),
+]);
+export type McpAuth = z.infer<typeof McpAuth>;
+
+export const McpToolInfo = z.object({
+  /** The server's own name for it. Agents see it as `<server>_<tool>`. */
+  name: z.string(),
+  description: z.string(),
+  /** From the server's annotations: readOnlyHint → read, destructiveHint → destructive, otherwise write. */
+  effect: Effect,
+});
+export type McpToolInfo = z.infer<typeof McpToolInfo>;
+
+export const McpTestResult = z.object({
+  ok: z.boolean(),
+  /** One plain line: "Connected — Notion, 12 tools", or what went wrong. */
+  message: z.string(),
+  /** The name the server reports about itself, when it says. */
+  serverName: z.string().nullable(),
+  tools: z.array(McpToolInfo),
+  /** OAuth server and this user hasn't signed in yet. */
+  needsSignIn: z.boolean(),
+  at: IsoDate,
+});
+export type McpTestResult = z.infer<typeof McpTestResult>;
+
+export const McpServer = z.object({
+  id: Id,
+  /** Lowercase; prefixes its tools (`<name>_<tool>`). */
+  name: z.string().regex(/^[a-z][a-z0-9_]{0,23}$/),
+  url: z.string(),
+  transport: McpTransport,
+  auth: McpAuth,
+  enabled: z.boolean(),
+  lastTest: McpTestResult.nullable(),
+  /** OAuth only: whether the current user has signed in. */
+  signedIn: z.boolean().nullable(),
+  /** Agents (of this user) that have it in their tool scope. */
+  agentIds: z.array(Id),
+  createdAt: IsoDate,
+  updatedAt: IsoDate,
+});
+export type McpServer = z.infer<typeof McpServer>;
+
+// ---------- Skills (§3.5) — additive ----------
+
+/** A skill name: becomes `open_skill({ name })` and a folder name in a sandbox. */
+export const SkillName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
+
+export const Skill = z.object({
+  id: Id,
+  name: SkillName,
+  description: z.string(),
+  /** The instructions: SKILL.md without its front matter. */
+  body: z.string(),
+  /** Optional extra files, by path inside the skill's folder (text only). */
+  files: z.record(z.string(), z.string()),
+  /** A draft does nothing until the user publishes it. */
+  status: z.enum(["draft", "published"]),
+  source: z.enum(["seed", "user", "agent", "offer"]),
+  /** For a skill saved from a run's offer. */
+  fromRunId: Id.nullable(),
+  createdAt: IsoDate,
+  updatedAt: IsoDate,
+});
+export type Skill = z.infer<typeof Skill>;
+
+export const SkillOffer = z.object({
+  runId: Id,
+  status: z.enum(["offered", "accepted", "dismissed"]),
+  skillId: Id.nullable(),
+});
+export type SkillOffer = z.infer<typeof SkillOffer>;

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { serversForScope } from "../services/mcp";
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { AgentSharing, CreateAgentBody, DeleteAgentBody, UpdateAgentBody } from "@innbot/shared";
@@ -185,6 +186,9 @@ export const agentsApi = new Hono()
       for (const t of v?.manifest.tools ?? []) {
         out.push({ name: `${pkg!.name}.${t.name}`, source: `connector ${pkg!.name}`, effect: t.effect, effectText: t.movesMoney ? "Refused: moves money." : effectText[t.effect]! });
       }
+    }
+    for (const srv of await serversForScope(a.config.toolScope.mcpServers)) {
+      for (const t of srv.lastTest?.tools ?? []) out.push({ name: `${srv.name}_${t.name}`, source: `MCP ${srv.name}`, effect: t.effect, effectText: effectText[t.effect]! });
     }
     return c.json(out);
   });

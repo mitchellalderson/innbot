@@ -1,10 +1,10 @@
 // Agent create and edit sheet (spec §12), plus the delete flow (§2.1).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronRight, ChevronsUpDown, Search, TriangleAlert, X } from "lucide-react";
-import { AUTONOMY_ORDER, type Agent, type Autonomy, type ModelProvider, type Starter } from "@innbot/shared";
+import { AUTONOMY_ORDER, type Agent, type Autonomy, type McpServer, type ModelProvider, type Skill, type Starter } from "@innbot/shared";
 import { api, ApiError, type RouteRes } from "../lib/api";
 import { loadBootstrap, useApp } from "../store/app";
-import { openChannel, useUI } from "../store/ui";
+import { go, openChannel, useUI } from "../store/ui";
 import { SharePanel, SharedAgentView } from "./ShareAgent";
 import { AVATAR_COLORS, Avatar, Button, Dialog, Field, IconButton, Select, Sheet, Spinner, Toggle, Tooltip, Dot, cx } from "./ui";
 
@@ -241,6 +241,10 @@ type Form = {
   canHandTo: string[];
   workingFolder: string;
   codeMode: boolean;
+  /** MCP server ids the agent may use (the user grants them here, §3.5). */
+  mcpServers: string[];
+  /** Skill ids it may read; null = all published skills. */
+  skills: string[] | null;
 };
 
 const BLANK: Form = {
@@ -256,6 +260,8 @@ const BLANK: Form = {
   canHandTo: [],
   workingFolder: "",
   codeMode: false,
+  mcpServers: [],
+  skills: null,
 };
 
 function formFromAgent(a: Agent): Form {
@@ -272,6 +278,8 @@ function formFromAgent(a: Agent): Form {
     canHandTo: a.config.canHandTo,
     workingFolder: a.config.workingFolder ?? "",
     codeMode: a.config.codeMode,
+    mcpServers: a.config.toolScope.mcpServers,
+    skills: a.config.toolScope.skills,
   };
 }
 
@@ -315,12 +323,18 @@ function AgentForm({ agentId }: { agentId: string | null }) {
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [mcpList, setMcpList] = useState<McpServer[]>([]);
+  const [skillList, setSkillList] = useState<Skill[]>([]);
 
   const patch = (p: Partial<Form>) => setForm((f) => ({ ...f, ...p }));
 
   useEffect(() => {
     let live = true;
     api.listProviders().then((p) => live && setProviders(p)).catch(() => {});
+    if (editing) {
+      api.listMcpServers().then((l) => live && setMcpList(l)).catch(() => {});
+      api.listSkills().then((l) => live && setSkillList(l)).catch(() => {});
+    }
     if (!editing) api.listStarters().then((s) => live && setStarters(s)).catch(() => {});
     if (agentId) {
       api
@@ -440,6 +454,9 @@ function AgentForm({ agentId }: { agentId: string | null }) {
       if (!same(form.canHandTo, baseline.canHandTo)) config.canHandTo = form.canHandTo;
       if (form.workingFolder !== baseline.workingFolder) config.workingFolder = form.workingFolder.trim() || null;
       if (form.codeMode !== baseline.codeMode) config.codeMode = form.codeMode;
+      if (!same(form.mcpServers, baseline.mcpServers) || !same(form.skills, baseline.skills)) {
+        config.toolScope = { ...agent.config.toolScope, mcpServers: form.mcpServers, skills: form.skills };
+      }
       if (roleDraft !== null && roleDraft.trim() !== (agent.config.role ?? "")) {
         config.role = roleDraft.trim();
         config.roleLocked = true;
@@ -681,6 +698,8 @@ function AgentForm({ agentId }: { agentId: string | null }) {
                     )}
                   </div>
 
+                  {editing && <ToolScopeFields form={form} patch={patch} mcpList={mcpList} skillList={skillList} />}
+
                   <Field label="Working folder" htmlFor="ag-folder" help="Optional. Where it reads and writes files.">
                     <input id="ag-folder" className="input font-mono" value={form.workingFolder} placeholder="~/Development/project" onChange={(e) => patch({ workingFolder: e.target.value })} />
                   </Field>
@@ -872,5 +891,63 @@ function DeleteDialog({ agent, others, onClose }: { agent: Agent; others: { id: 
         </div>
       )}
     </Dialog>
+  );
+}
+
+/** MCP servers and skills the agent may use (§3.5). Granting a server is the user's, here. */
+function ToolScopeFields({ form, patch, mcpList, skillList }: { form: Form; patch: (p: Partial<Form>) => void; mcpList: McpServer[]; skillList: Skill[] }) {
+  const published = skillList.filter((s) => s.status === "published");
+  const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  const openLibrary = (page: "mcp" | "skills") => {
+    useUI.setState({ agentSheet: null });
+    go(page === "mcp" ? { page: "mcp" } : { page: "skills", id: null });
+  };
+  return (
+    <>
+      <div>
+        <span className="label">MCP servers</span>
+        {mcpList.length === 0 ? (
+          <p className="text-sm text-muted">
+            None yet. <button type="button" className="text-link hover:underline" onClick={() => openLibrary("mcp")}>Add one in the library</button>
+          </p>
+        ) : (
+          <div className="flex flex-col gap-0.5">
+            {mcpList.map((m) => (
+              <label key={m.id} className="flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-2">
+                <input type="checkbox" className="accent-[var(--accent)]" checked={form.mcpServers.includes(m.id)} onChange={() => patch({ mcpServers: toggle(form.mcpServers, m.id) })} />
+                <span className="text-base text-text">{m.name}</span>
+                <span className="truncate text-sm text-muted">{m.enabled ? (m.lastTest?.ok ? `${m.lastTest.tools.length} tools` : "Not connected") : "Off"}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        <p className="help">Its tools are untrusted, and anything not marked read-only asks first.</p>
+      </div>
+
+      <div>
+        <span className="label">Skills</span>
+        <Select
+          ariaLabel="Skills"
+          value={form.skills === null ? "all" : "some"}
+          onChange={(v) => patch({ skills: v === "all" ? null : published.map((s) => s.id) })}
+          options={[
+            { value: "all", label: "All published skills" },
+            { value: "some", label: "Only the ones I pick" },
+          ]}
+        />
+        {form.skills !== null && (
+          <div className="mt-2 flex flex-col gap-0.5">
+            {published.length === 0 && <p className="text-sm text-muted">No published skills yet.</p>}
+            {published.map((sk) => (
+              <label key={sk.id} className="flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-2">
+                <input type="checkbox" className="accent-[var(--accent)]" checked={form.skills!.includes(sk.id)} onChange={() => patch({ skills: toggle(form.skills!, sk.id) })} />
+                <span className="font-mono text-sm text-text">{sk.name}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        <p className="help">Know-how it reads when a task matches. Drafts are never used.</p>
+      </div>
+    </>
   );
 }

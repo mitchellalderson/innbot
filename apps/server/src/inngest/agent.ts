@@ -26,6 +26,7 @@ import { buildSystem, loadRunCtx, msgData, type RunCtx } from "./context";
 import { contextWindowFor, modelForConfig, oneShot } from "./models";
 import { throttledSink, type SinkFactory } from "./chatStream";
 import { buildTools } from "./tools";
+import { maybeOfferSkill, skillSource, skillsForScope } from "../services/skills";
 import { formatFiles } from "./fileParts";
 import { bindWorker } from "./tools/team";
 import { z } from "zod";
@@ -371,6 +372,11 @@ export const worker = agents.agent(
     },
     system: async ({ event }) => buildSystem(await loadRunCtx(event)),
     tools: async ({ event }) => buildTools(await loadRunCtx(event)),
+    // Published skills in the agent's scope (null = all), read with open_skill. Drafts never load.
+    skills: async ({ event }) => {
+      const ctx = await loadRunCtx(event);
+      return [skillSource(await skillsForScope(ctx.config.toolScope.skills))];
+    },
     loop: { maxTurns: 40, format: formatMessage as never },
     onFailure: async ({ event, error, step }) => {
       // Agent runs are usually woken by thread forwards, whose payload is not our message data, so
@@ -529,6 +535,8 @@ export const worker = agents.agent(
         });
       }
       await step.run(`finish-${batchNo}`, () => finishRun(runId, "completed"));
+      // A long, clean run of the user's own: offer once to save it as a skill (§3.5).
+      if (!ctx.isRoutine && !ctx.isChild) await step.run(`skill-offer-${batchNo}`, () => maybeOfferSkill(runId).catch(() => false));
     }
     return last;
   },

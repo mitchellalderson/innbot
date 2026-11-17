@@ -25,6 +25,8 @@ export interface ApprovalRequest {
   account: string | null;
   host: string | null;
   input: unknown;
+  /** Asks every time, once only, whatever the autonomy or grants (e.g. an agent adding an MCP server, §3.5). */
+  alwaysAsk?: boolean;
 }
 
 export type ApprovalDecision =
@@ -52,6 +54,7 @@ export const decideApproval = (req: ApprovalRequest, grants: GrantRow[]): Approv
   if (req.movesMoney) return { action: "refuse", reason: "Tools that move money or place trades are refused." };
   if (req.effect === "read") return { action: "allow", reason: "Reads never ask." };
   if (req.autonomy === "read_only") return { action: "refuse", reason: "This run is read only." };
+  if (req.alwaysAsk) return { action: "ask", reason: "This always asks.", allowedScopes: ["once"], taintNote: req.tainted ? "This run read untrusted content." : null };
 
   const taintNote = req.tainted
     ? "This run read untrusted content, so only a one-time approval is offered."

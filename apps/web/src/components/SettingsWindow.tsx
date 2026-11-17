@@ -1,21 +1,22 @@
 // Settings window (spec §5.3, §13): searchable, two panes, saves on change.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus, Search, TriangleAlert, Trash2, X } from "lucide-react";
-import type { ModelProvider, SecretMeta, Settings } from "@innbot/shared";
+import type { McpServer, ModelProvider, SecretMeta, Settings } from "@innbot/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../store/app";
-import { setTheme, useUI, type Theme } from "../store/ui";
+import { go, setTheme, useUI, type Route, type Theme } from "../store/ui";
 import { AutonomyScale, ModelPicker } from "./AgentSheet";
 import { ModelSetup, SecretInput } from "./ModelSetup";
 import { Button, Dialog, Field, Spinner, Toggle, cx } from "./ui";
 
-type SectionId = "general" | "safety" | "spend" | "models" | "secrets" | "about";
+type SectionId = "general" | "safety" | "spend" | "models" | "secrets" | "tools" | "about";
 const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "general", label: "General" },
   { id: "safety", label: "Autonomy & safety" },
   { id: "spend", label: "Spend" },
   { id: "models", label: "Models" },
   { id: "secrets", label: "Secrets" },
+  { id: "tools", label: "MCP servers & skills" },
   { id: "about", label: "About" },
 ];
 
@@ -162,9 +163,20 @@ function SettingsBody() {
 
   const loadProviders = () => api.listProviders().then(setProviders).catch(() => setProviders([]));
   const loadSecrets = () => api.listSecrets().then(setSecrets).catch(() => setSecrets([]));
+  const [mcp, setMcp] = useState<McpServer[] | null>(null);
+  const [skillCount, setSkillCount] = useState<{ published: number; drafts: number } | null>(null);
+  const loadTools = () => {
+    api.listMcpServers().then(setMcp).catch(() => setMcp([]));
+    api.listSkills().then((l) => setSkillCount({ published: l.filter((x) => x.status === "published").length, drafts: l.filter((x) => x.status === "draft").length })).catch(() => setSkillCount(null));
+  };
+  const openLibrary = (r: Route) => {
+    close();
+    go(r);
+  };
   useEffect(() => {
     void loadProviders();
     void loadSecrets();
+    loadTools();
     return () => useUI.setState({ settingsQuery: "" });
   }, []);
 
@@ -531,6 +543,48 @@ function SettingsBody() {
             <div>
               <Button variant="primary" loading={secretBusy} disabled={secretName.length < 2 || !secretValue} onClick={addSecret}>Save secret</Button>
             </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "mcp", section: "tools", label: "MCP servers", keywords: "mcp server remote tools integration oauth sign in url",
+      node: (
+        <div className="flex flex-col gap-2">
+          {mcp === null ? (
+            <Spinner />
+          ) : mcp.length === 0 ? (
+            <p className="text-sm text-muted">None yet. Each is tested before it's saved, and no agent uses one until you grant it.</p>
+          ) : (
+            <ul className="flex flex-col">
+              {mcp.map((m) => (
+                <li key={m.id} className="flex min-h-[36px] items-center gap-3 border-b border-subtle py-1 last:border-0">
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-mono text-base text-text">{m.name}</span>
+                    <span className={cx("block truncate text-sm", m.lastTest && !m.lastTest.ok ? "text-danger-text" : "text-muted")}>{m.lastTest?.message ?? "Not tested"}</span>
+                  </span>
+                  <div className="w-[88px] shrink-0">
+                    <Toggle label={m.enabled ? "On" : "Off"} checked={m.enabled} onChange={(v) => void api.updateMcpServer({ params: { id: m.id }, body: { enabled: v } }).then(loadTools, () => undefined)} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div>
+            <Button size="sm" onClick={() => openLibrary({ page: "mcp" })}>Manage MCP servers</Button>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "skills", section: "tools", label: "Skills", keywords: "skill know-how instructions skill.md draft publish",
+      node: (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-muted">
+            {skillCount ? `${skillCount.published} published, ${skillCount.drafts} ${skillCount.drafts === 1 ? "draft" : "drafts"}. Drafts are never used until you publish them.` : "Know-how agents read when a task matches."}
+          </p>
+          <div>
+            <Button size="sm" onClick={() => openLibrary({ page: "skills", id: null })}>Manage skills</Button>
           </div>
         </div>
       ),
