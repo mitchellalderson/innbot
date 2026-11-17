@@ -283,7 +283,8 @@ card shows the real domain and a live expiry. The model is told a card was shown
 the URL, so it never pastes long links into chat.
 
 **Our connectors or Composio?** We measured it: Composio covers 24 of our 28 own connectors, and
-tags their everyday reads correctly as read-only. The rule we follow puts easy onboarding first:
+tags their everyday reads correctly as read-only. The direction we've set puts easy onboarding first
+(the built-ins for sign-in apps are still there today; moving them to Composio is next):
 
 - **Composio** for apps that need your sign-in (Google Analytics, LinkedIn, Slack, Notion, HubSpot
   …). One click, and Composio keeps the sign-in fresh. Several of our own versions needed you to
