@@ -17,6 +17,7 @@ import { toApproval, toOutbox, toRun, toSecretRequest, toToolCall } from "../ser
 import { cancelInngestRun, finishRun, getConversation, getRunRow } from "../services/runs";
 import { deleteSecret, isReservedSecretName, listSecrets, setSecret } from "../services/secrets";
 import { publishAgent } from "../services/agents";
+import { listGrants, revokeGrant } from "../services/grants";
 import { bad, body, conflict, notFound } from "./http";
 
 /** A run, if the current user started it. */
@@ -114,6 +115,8 @@ export const workApi = new Hono()
       .returning();
     if (!row) return c.json(toApproval(a));
     if (b.decision === "approve" && scope !== "once") {
+      // A learned "Always allow this" covers the target (any input); other grants one exact input.
+      const learned = scope === "always" && a.suggestAlways && !!a.target && a.effect === "write" && !a.taintNote;
       await db().insert(schema.grants).values({
         ...tenant(),
         grantedByUserId: me(),
@@ -125,6 +128,7 @@ export const workApi = new Hono()
         account: a.account,
         host: a.host,
         inputHash: inputHash(a.input),
+        target: learned ? a.target : null,
       });
       await appendLedger({ kind: "grant", summary: `Allowed ${a.tool} for this ${scope === "always" ? "agent, always" : scope}`, actor: "user", ref: { type: "approval", id: a.id }, data: { tool: a.tool, scope, account: a.account, host: a.host } });
     }
@@ -181,6 +185,11 @@ export const workApi = new Hono()
     bus.publish({ type: "secret_request.updated", request: toSecretRequest(row!) });
     void publishChannel(r.channelId);
     return c.json(toSecretRequest(row!));
+  })
+  .get("/grants", async (c) => c.json(await listGrants()))
+  .post("/grants/:id/revoke", async (c) => {
+    if (!(await revokeGrant(c.req.param("id")))) throw notFound("Grant");
+    return c.json({ ok: true });
   })
   .get("/secrets", async (c) => c.json(await listSecrets()))
   .post("/secrets", async (c) => {

@@ -56,6 +56,7 @@ export const mcpSpec = (row: Pick<McpRow, "name" | "url">, key: string, built: B
       : {
           gate: async () => ({
             host,
+            target: `mcp:${row.name}/${toolName}`,
             reason:
               effect === "destructive"
                 ? `${row.name} marks ${toolName} as destructive.`

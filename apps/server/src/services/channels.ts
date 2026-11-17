@@ -142,6 +142,7 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
       agentWakes: r.agentWakes,
       letAgentsDecide: r.letAgentsDecide,
       replyMode: r.letAgentsDecide ? ("every" as const) : ("one" as const),
+      replyRule: r.replyRule ?? null,
       workingFolder: r.workingFolder,
       archived: r.archived,
       unread: unread.has(r.id),

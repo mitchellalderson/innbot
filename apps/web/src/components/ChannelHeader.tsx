@@ -227,6 +227,7 @@ function ChannelSettings({ channel, onClose }: { channel: Channel; onClose: () =
   const [lead, setLead] = useState(channel.leadAgentId ?? "");
   const [wakes, setWakes] = useState(channel.agentWakes);
   const [mode, setMode] = useState<"one" | "every">(channel.replyMode ?? (channel.letAgentsDecide ? "every" : "one"));
+  const [rule, setRule] = useState(channel.replyRule ?? "");
   const [folder, setFolder] = useState(channel.workingFolder ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -238,7 +239,7 @@ function ChannelSettings({ channel, onClose }: { channel: Channel; onClose: () =
     try {
       const c = await api.updateChannel({
         params: { id: channel.id },
-        body: { title, instructions: instructions || null, leadAgentId: lead || undefined, agentWakes: wakes, replyMode: mode, workingFolder: folder || null, ...extra },
+        body: { title, instructions: instructions || null, leadAgentId: lead || undefined, agentWakes: wakes, replyMode: mode, replyRule: rule.trim() || null, workingFolder: folder || null, ...extra },
       });
       useApp.setState((s) => ({ channels: { ...s.channels, [c.id]: c } }));
       onClose();
@@ -286,7 +287,16 @@ function ChannelSettings({ channel, onClose }: { channel: Channel; onClose: () =
             ]}
           />
         </Field>
-        <Field label="Lead" help="Replies when no one else fits, and wins ties.">
+        <Field label="Reply rule" help="Optional. Agents reply only to messages that meet it, as well as fitting their role. @mentions always get a reply.">
+          <textarea
+            className="input min-h-[56px]"
+            maxLength={500}
+            placeholder="Reply to bug reports and anything mentioning a competitor"
+            value={rule}
+            onChange={(e) => setRule(e.target.value)}
+          />
+        </Field>
+        <Field label="Lead" help={rule.trim() ? "Wins ties. With a rule, nobody replies to messages outside it." : "Replies when no one else fits, and wins ties."}>
           <Select
             value={lead}
             onChange={setLead}

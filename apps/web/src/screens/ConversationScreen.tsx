@@ -17,7 +17,7 @@ import { StreamScroller } from "../components/stream/Stream";
 import { AgentMessage, QuietNote, SessionDivider, StreamingMessage, UserMessage } from "../components/stream/Message";
 import { WorkCard } from "../components/stream/WorkCard";
 import { ApprovalCard, BulkApprovals, RepeatedApprovals, SecretRequestCard, answerApproval } from "../components/stream/ApprovalCard";
-import { ConnectorCard, DelegationPointer, DocCard, FanoutCard, PointerCard, SuggestionCard, AgentMessageCard, AgentsMessagedLine, SignInLinkCard, SkillOfferCard, PageLinkCard } from "../components/stream/Cards";
+import { ConnectorCard, DelegationPointer, DocCard, FanoutCard, PointerCard, SuggestionCard, AgentMessageCard, AgentsMessagedLine, SignInLinkCard, SkillOfferCard, PageLinkCard, ConnectionOfferCard } from "../components/stream/Cards";
 import { Avatar, Button, Dot, Spinner } from "../components/ui";
 import { FileChipRow, type FileAttachment } from "../components/FileChips";
 
@@ -119,7 +119,8 @@ function ActivityLines({ phases, topic }: { phases: LivePhase[]; topic: boolean 
       {phases.map((p) => (
         <p key={p.runId} className="flex h-5 items-center gap-2 text-sm text-muted">
           <Dot status="working" />
-          {topic && (
+          {/* "Choosing who replies…" belongs to no agent yet (server: ROUTING_PHASE_PREFIX). */}
+          {topic && !p.runId.startsWith("routing_") && (
             <>
               <span className="text-text">{agents[p.agentId]?.name ?? "Agent"}</span>
               <span className="text-subtle">·</span>
@@ -169,6 +170,8 @@ function PostView({ post, t, topic, channel }: { post: Post; t: Timeline; topic:
         return <PageLinkCard key={i} page={at.page} label={at.label} />;
       case "sign_in_link":
         return <SignInLinkCard key={i} url={at.url} label={at.label} connector={at.connector} expiresAt={at.expiresAt} />;
+      case "connection_offer":
+        return <ConnectionOfferCard key={i} offerId={at.offerId} />;
     }
   });
 
@@ -189,7 +192,7 @@ function PostView({ post, t, topic, channel }: { post: Post; t: Timeline; topic:
     case "system":
     case "moved_marker":
       // A doc update is its own quiet line: the card carries the note's text.
-      if (post.attachments.length === 1 && (post.attachments[0]!.type === "doc_card" || post.attachments[0]!.type === "skill_offer" || post.attachments[0]!.type === "agent_message" || post.attachments[0]!.type === "agents_messaged" || post.attachments[0]!.type === "sign_in_link" || post.attachments[0]!.type === "page_link")) return <>{attachments}</>;
+      if (post.attachments.length === 1 && (post.attachments[0]!.type === "doc_card" || post.attachments[0]!.type === "skill_offer" || post.attachments[0]!.type === "agent_message" || post.attachments[0]!.type === "agents_messaged" || post.attachments[0]!.type === "sign_in_link" || post.attachments[0]!.type === "page_link" || post.attachments[0]!.type === "connection_offer")) return <>{attachments}</>;
       return attachments.length ? (
         <div className="flex flex-col gap-2">
           {post.text && <QuietNote>{post.text}</QuietNote>}

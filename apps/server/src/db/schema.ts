@@ -43,6 +43,10 @@ export const agents = pgTable("agents", {
   slug: text("slug").notNull(),
   name: text("name").notNull(),
   description: text("description"),
+  /** One line about what the agent does, from its role, for the relevance check when there's no description. */
+  roleSummary: text("role_summary"),
+  /** sha256 of the role the summary was made from, so a changed role gets a new one. */
+  roleSummaryHash: text("role_summary_hash"),
   avatar: jsonb("avatar").$type<{ seed: string; color: string }>().notNull(),
   isDefault: boolean("is_default").notNull().default(false),
   starter: text("starter"),
@@ -104,6 +108,8 @@ export const channels = pgTable("channels", {
   agentWakes: boolean("agent_wakes").notNull().default(false),
   /** The channel's reply mode: true = every relevant agent replies (≤ 3), false = the most relevant one. */
   letAgentsDecide: boolean("let_agents_decide").notNull().default(false),
+  /** Optional plain-English reply rule for the relevance check ("Reply to bug reports …"). */
+  replyRule: text("reply_rule"),
   workingFolder: text("working_folder"),
   archived: boolean("archived").notNull().default(false),
   createdAt: createdAt(),
@@ -338,6 +344,10 @@ export const approvals = pgTable("approvals", {
   answeredScope: text("answered_scope").$type<"once" | "run" | "conversation" | "always">(),
   homePointerPostId: text("home_pointer_post_id"),
   postId: text("post_id"),
+  /** What the call acts on, for learning from repeated approvals (lib/approvals approvalTarget). */
+  target: text("target"),
+  /** The card offers "Always allow this" because the user approved this target once, repeatedly. */
+  suggestAlways: boolean("suggest_always").notNull().default(false),
   createdAt: createdAt(),
 });
 
@@ -354,6 +364,8 @@ export const grants = pgTable("grants", {
   account: text("account"),
   host: text("host"),
   inputHash: text("input_hash").notNull(),
+  /** Learned grants cover a target (any input), not one input hash. */
+  target: text("target"),
   revoked: boolean("revoked").notNull().default(false),
   createdAt: createdAt(),
 });
@@ -907,6 +919,25 @@ export const skillOffers = pgTable("skill_offers", {
   postId: text("post_id"),
   createdAt: createdAt(),
 }, (t) => [primaryKey({ name: "skill_offers_pk", columns: [t.orgId, t.runId] })]);
+
+/** "Connect <app>?" offers from offer_connection: at most one per app per conversation. */
+export const connectionOffers = pgTable("connection_offers", {
+  orgId: orgCol(),
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  agentId: text("agent_id").notNull(),
+  channelId: text("channel_id").notNull(),
+  conversationId: text("conversation_id").notNull(),
+  runId: text("run_id"),
+  app: text("app").notNull(),
+  appKey: text("app_key").notNull(),
+  reason: text("reason").notNull(),
+  route: text("route").$type<"composio" | "build">().notNull(),
+  status: text("status").$type<"offered" | "accepted" | "dismissed">().notNull().default("offered"),
+  choice: text("choice").$type<"composio" | "mcp" | "build">(),
+  postId: text("post_id"),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("connection_offers_once").on(t.orgId, t.conversationId, t.appKey)]);
 
 // ---------- Accounts (docs/research/accounts-and-orgs.md) ----------
 

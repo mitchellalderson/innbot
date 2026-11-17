@@ -19,8 +19,8 @@ type Call = z.infer<typeof CallInput>;
 
 const resolveActive = async (input: Call, allowed: string[]) => {
   const pkg = await getPackageRow(input.package);
-  if (!pkg || pkg.status === "removed") return { error: `No connector named ${input.package}.` } as const;
-  if (!allowed.includes(pkg.id) && !allowed.includes(pkg.name)) return { error: `You don't have ${pkg.name} in your tools. Ask the user to add it.` } as const;
+  if (!pkg || pkg.status === "removed") return { error: `No connector named ${input.package}. Offer the user a way to connect it with offer_connection.` } as const;
+  if (!allowed.includes(pkg.id) && !allowed.includes(pkg.name)) return { error: `You don't have ${pkg.name} in your tools. Offer the user a way to connect it with offer_connection.` } as const;
   if (!pkg.activeHash) return { error: `${pkg.name} isn't active yet. The user must activate it.` } as const;
   const v = await getVersion(pkg.id, pkg.activeHash);
   const decl = v?.manifest.tools.find((t) => t.name === input.tool);
@@ -55,7 +55,12 @@ export const connectorCall = (allowedPackages: string[], catalog: ConnectorCatal
   gate: async (input) => {
     const r = await resolveActive(input, allowedPackages);
     if (r.error !== null) return {};
-    return { host: r.v.manifest.hosts[0] ?? null, account: input.account ?? (r.decl.effect === "read" ? null : "default"), movesMoney: r.decl.movesMoney };
+    return {
+      host: r.v.manifest.hosts[0] ?? null,
+      account: input.account ?? (r.decl.effect === "read" ? null : "default"),
+      movesMoney: r.decl.movesMoney,
+      target: `connector:${r.pkg.name}/${input.tool}`,
+    };
   },
   // With Inngest Sandboxes, the driver's own steps (create, setup, the call with its HTTP shim) are
   // the durable record, so the body runs at the group level. The WASM driver stays in one step.

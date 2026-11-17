@@ -171,6 +171,12 @@ export const Channel = z.object({
    * go to the lead) or each relevant member, at most 3 ("every"). Missing means "one".
    */
   replyMode: z.enum(["one", "every"]).optional(),
+  /**
+   * Additive. A plain-English rule for when agents reply to a message that mentions nobody, e.g.
+   * "Reply to bug reports and anything mentioning a competitor". The relevance check applies it
+   * as well as the agents' roles. Null or missing: roles only.
+   */
+  replyRule: z.string().nullable().optional(),
   workingFolder: z.string().nullable(),
   archived: z.boolean(),
   unread: z.boolean(),
@@ -248,6 +254,8 @@ export const PostAttachment = z.discriminatedUnion("type", [
   z.object({ type: z.literal("skill_offer"), runId: Id }),
   /** A quiet line that opens a page (additive), e.g. "Tidied memory: merged 4, flagged 1" → Memory. */
   z.object({ type: z.literal("page_link"), page: z.enum(["memory"]), label: z.string() }),
+  /** An agent's "Connect <app>?" offer when it can't reach a service (additive). Dismissible. */
+  z.object({ type: z.literal("connection_offer"), offerId: Id }),
   /**
    * A sign-in link a connector returned (`sign_in` in its output, additive): the user opens it to
    * connect an app. The host checks it's https and on the connector's own domain before posting.
@@ -422,9 +430,30 @@ export const Approval = z.object({
   taintNote: z.string().nullable(),
   status: z.enum(["pending", "approved", "denied", "queued", "expired"]),
   answeredScope: ApprovalScope.nullable(),
+  /**
+   * Additive. The user approved this tool on this target once, three times in 14 days, so the card
+   * offers "Always allow this" up front. Never set for destructive, money, tainted or routine runs.
+   */
+  suggestAlways: z.boolean().optional(),
   createdAt: IsoDate,
 });
 export type Approval = z.infer<typeof Approval>;
+
+/** A standing "always" grant, listed in settings so it can be revoked (additive). */
+export const Grant = z.object({
+  id: Id,
+  agentId: Id,
+  agentName: z.string(),
+  tool: z.string(),
+  /** What it covers, in words: "slack.post_message", "#marketing", "api.x.com". */
+  covers: z.string(),
+  account: z.string().nullable(),
+  host: z.string().nullable(),
+  /** Learned from repeated approvals: covers any input to the target. Otherwise one exact input. */
+  learned: z.boolean(),
+  createdAt: IsoDate,
+});
+export type Grant = z.infer<typeof Grant>;
 
 export const OutboxItem = z.object({
   id: Id,
@@ -894,3 +923,21 @@ export const SkillOffer = z.object({
   skillId: Id.nullable(),
 });
 export type SkillOffer = z.infer<typeof SkillOffer>;
+
+/**
+ * "Connect <app>?" (additive): an agent couldn't reach a service and offers a way in. `route` is the
+ * host's pick: Composio's sign-in when Composio is active for the agent, else a connector draft.
+ * Adding an MCP server is always offered as well. One offer per app per conversation.
+ */
+export const ConnectionOffer = z.object({
+  id: Id,
+  app: z.string(),
+  reason: z.string(),
+  agentId: Id,
+  channelId: Id,
+  route: z.enum(["composio", "build"]),
+  status: z.enum(["offered", "accepted", "dismissed"]),
+  choice: z.enum(["composio", "mcp", "build"]).nullable(),
+  createdAt: IsoDate,
+});
+export type ConnectionOffer = z.infer<typeof ConnectionOffer>;

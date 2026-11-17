@@ -1,7 +1,7 @@
 // Settings window (spec §5.3, §13): searchable, two panes, saves on change.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus, Search, TriangleAlert, Trash2, X } from "lucide-react";
-import type { McpServer, ModelProvider, SecretMeta, Settings } from "@innbot/shared";
+import type { Grant, McpServer, ModelProvider, SecretMeta, Settings } from "@innbot/shared";
 import { api, ApiError } from "../lib/api";
 import { useApp } from "../store/app";
 import { go, setTheme, useUI, type Route, type Theme } from "../store/ui";
@@ -163,6 +163,16 @@ function SettingsBody() {
 
   const loadProviders = () => api.listProviders().then(setProviders).catch(() => setProviders([]));
   const loadSecrets = () => api.listSecrets().then(setSecrets).catch(() => setSecrets([]));
+  const [grants, setGrants] = useState<Grant[] | null>(null);
+  const loadGrants = () => api.listGrants().then(setGrants).catch(() => setGrants([]));
+  const revoke = async (g: Grant) => {
+    try {
+      await api.revokeGrant({ params: { id: g.id } });
+      setGrants((l) => (l ?? []).filter((x) => x.id !== g.id));
+    } catch {
+      setError("Couldn't revoke it. Try again.");
+    }
+  };
   const [mcp, setMcp] = useState<McpServer[] | null>(null);
   const [skillCount, setSkillCount] = useState<{ published: number; drafts: number } | null>(null);
   const loadTools = () => {
@@ -176,6 +186,7 @@ function SettingsBody() {
   useEffect(() => {
     void loadProviders();
     void loadSecrets();
+    void loadGrants();
     loadTools();
     return () => useUI.setState({ settingsQuery: "" });
   }, []);
@@ -449,6 +460,33 @@ function SettingsBody() {
           </div>
           <p className="mt-1 text-center text-sm text-text">{INITIATIVE_WORD[settings.initiativeDial]}</p>
         </Row>
+      ),
+    },
+    {
+      id: "grants", section: "safety", label: "Always allowed", keywords: "grants always allow approvals revoke permission learned",
+      node: (
+        <div className="flex flex-col gap-1.5">
+          <span className="block text-sm font-medium text-text">Always allowed</span>
+          {grants === null ? (
+            <Spinner />
+          ) : grants.length === 0 ? (
+            <p className="text-sm text-muted">Nothing yet. When you pick "Always allow this" on a request, it shows here.</p>
+          ) : (
+            <ul className="flex flex-col">
+              {grants.map((g) => (
+                <li key={g.id} className="flex h-[36px] items-center gap-2 border-b border-subtle last:border-0">
+                  <span className="shrink-0 text-sm text-text">{g.agentName}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-sm text-muted" title={g.learned ? "Any input to this target" : "This exact request only"}>
+                    {g.learned ? g.covers : `${g.tool} · one exact request`}
+                    {g.account && g.account !== "default" ? ` · ${g.account}` : ""}
+                  </span>
+                  <Button size="sm" variant="ghost" aria-label={`Revoke ${g.tool} for ${g.agentName}`} onClick={() => void revoke(g)}>Revoke</Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="text-sm text-muted">Destructive actions and runs that read untrusted content still ask every time.</p>
+        </div>
       ),
     },
     {

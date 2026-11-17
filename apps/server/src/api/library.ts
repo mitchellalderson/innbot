@@ -1,7 +1,8 @@
 // Library: MCP servers and skills (§3.5, §13), plus the public OAuth callback for MCP sign-in.
 import { Hono } from "hono";
 import { mcpCallback } from "inngest/experimental";
-import { McpServerBody, McpTestBody, SkillBody } from "@innbot/shared";
+import { McpServerBody, McpTestBody, SkillBody, routes } from "@innbot/shared";
+import { answerConnectionOffer, getConnectionOffer } from "../services/connectionOffers";
 import {
   addServer,
   deleteImpact,
@@ -67,7 +68,12 @@ export const libraryApi = new Hono()
   .delete("/skills/:id", async (c) => c.json({ ok: await deleteSkill(c.req.param("id")) }))
   .get("/skill-offers/:runId", async (c) => c.json(await getOffer(c.req.param("runId"))))
   .post("/skill-offers/:runId/accept", async (c) => c.json(await acceptOffer(c.req.param("runId"))))
-  .post("/skill-offers/:runId/dismiss", async (c) => c.json(await dismissOffer(c.req.param("runId"))));
+  .post("/skill-offers/:runId/dismiss", async (c) => c.json(await dismissOffer(c.req.param("runId"))))
+  .get("/connection-offers/:id", async (c) => c.json(await getConnectionOffer(c.req.param("id"))))
+  .post("/connection-offers/:id", async (c) => {
+    const b = await body(c, routes.answerConnectionOffer.body);
+    return c.json(await answerConnectionOffer(c.req.param("id"), b.choice));
+  });
 
 /** Public: finishes a per-user OAuth sign-in (the SDK ties it to the browser that opened the link). */
 const callback = mcpCallback({ store: oauthStore });

@@ -10,6 +10,7 @@ import { newId, slugify } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
 import { starterById } from "../seed/starters";
 import { getSettings } from "./settings";
+import { summariseRole } from "./roleSummary";
 
 export const BUILTIN_TOOLS = [
   "post_to_channel",
@@ -367,6 +368,8 @@ export const updateAgentConfig = async (id: string, patch: Partial<AgentConfig>,
       await tx.update(schema.channels).set({ title: meta.name }).where(mine(schema.channels, eq(schema.channels.id, row.dmChannelId)));
     }
   });
+  // A new role gets a fresh one-line summary for the relevance check (off the request path).
+  if (patch.role !== undefined && patch.role !== current.role && patch.role) void summariseRole(id, patch.role);
   if (patch.autonomyCeiling !== undefined && patch.autonomyCeiling !== current.autonomyCeiling) {
     await appendLedger({ kind: "agent", summary: `${row.name}: autonomy ceiling set to ${patch.autonomyCeiling ?? "global"}`, actor: "user", ref: { type: "agent", id } });
   }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { BookOpen, Brain, ChevronRight, CornerDownRight, ExternalLink, FileText, GitFork, Hash, LogIn, Plug, Shield } from "lucide-react";
 import { expiresIn } from "../../lib/format";
-import type { SkillOffer, SubagentBatch } from "@innbot/shared";
+import type { ConnectionOffer, SkillOffer, SubagentBatch } from "@innbot/shared";
 import { callGap } from "../../lib/api";
 import { api } from "../../lib/api";
 import { useApp } from "../../store/app";
@@ -363,6 +363,63 @@ export function SkillOfferCard({ runId }: { runId: string }) {
       <div className="flex gap-2">
         <Button variant="primary" size="sm" loading={busy === "accept"} disabled={busy !== null} onClick={() => void accept()}>Save as draft</Button>
         <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void dismiss()}>Not now</Button>
+      </div>
+    </div>
+  );
+}
+
+const CHOSEN: Record<NonNullable<ConnectionOffer["choice"]>, string> = {
+  composio: "a sign-in link is on its way",
+  build: "building a connector",
+  mcp: "adding an MCP server",
+};
+
+/** "Connect <app>?": an agent couldn't reach a service and offers a way in. Dismissible. */
+export function ConnectionOfferCard({ offerId }: { offerId: string }) {
+  const [offer, setOffer] = useState<ConnectionOffer | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const agent = useApp((s) => (offer ? s.agents[offer.agentId] : undefined));
+  useEffect(() => {
+    api.getConnectionOffer({ params: { id: offerId } }).then(setOffer, () => setOffer(null));
+  }, [offerId]);
+  if (!offer) return null;
+  if (offer.status === "dismissed") return <p className="text-center text-xs text-subtle">Not connecting {offer.app}</p>;
+  if (offer.status === "accepted" && offer.choice) {
+    return (
+      <p className="flex items-center justify-center gap-1.5 text-center text-xs text-subtle">
+        <Plug size={12} strokeWidth={1.75} aria-hidden />
+        Connecting {offer.app}: {CHOSEN[offer.choice]}
+      </p>
+    );
+  }
+  const answer = async (choice: "composio" | "mcp" | "build" | "dismiss") => {
+    setBusy(choice);
+    try {
+      setOffer(await api.answerConnectionOffer({ params: { id: offerId }, body: { choice } }));
+      if (choice === "mcp") go({ page: "mcp" });
+    } catch {
+      toast({ kind: "error", text: "Couldn't send your answer. Try again." });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const primary = offer.route === "composio" ? ("composio" as const) : ("build" as const);
+  return (
+    <div className="mx-auto flex w-full max-w-[480px] flex-col gap-2 rounded-lg border border-subtle bg-bg p-4">
+      <div className="flex items-center gap-2">
+        <Plug size={16} strokeWidth={1.5} className="text-muted" aria-hidden />
+        <p className="font-medium text-text">Connect {offer.app}?</p>
+      </div>
+      <p className="text-sm text-muted">
+        <span className="text-subtle">{agent?.name ?? "The agent"}: </span>
+        {offer.reason}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" size="sm" loading={busy === primary} disabled={busy !== null} onClick={() => void answer(primary)}>
+          {primary === "composio" ? "Connect with Composio" : "Build a connector"}
+        </Button>
+        <Button variant="secondary" size="sm" disabled={busy !== null} onClick={() => void answer("mcp")}>Add an MCP server</Button>
+        <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void answer("dismiss")}>Not now</Button>
       </div>
     </div>
   );
