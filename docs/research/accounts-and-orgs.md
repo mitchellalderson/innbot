@@ -186,13 +186,113 @@ Grants are bound to (approver, agent, tool), so they never cover another initiat
 3. Write the ledger claim entry.
 4. Claiming happens once only. Moving that data into an org is a separate, explicit transfer handled by an admin.
 
-## 11. Phased plan
+## 11. Secret storage
+
+Today one key, derived with scrypt from `SECRETS_KEY`, encrypts every row without AAD (`lib/crypto.ts`), so a ciphertext copied under another name still decrypts. That is fine for one user but not for tenants.
+
+**Decisions:**
+- **Envelope encryption.** Each scope gets its own data key (DEK): one per org for org secrets, and one per member per org for user secrets. A key-encryption key (KEK) wraps the DEKs.
+- **The KEK lives in AWS KMS when deployed.** Locally, it is a random key in the macOS Keychain, and `SECRETS_KEY` overrides it for CI and Linux.
+- **Ciphertext is bound to its row.** The AES-GCM AAD is `v2|orgId|scope|ownerUserId|name|dekId`. The KMS encryption context is `{ app, orgId, ownerUserId|"org" }`.
+- **Steps pass handles, never values.** Plaintext exists only inside the step that sends it.
+
+### Scope and ownership
+
+| | User secret | Org secret |
+|---|---|---|
+| Set, rotate, delete | Its owner | `org:secrets:manage` (admins until phase 3) |
+| Used by | Runs the owner initiates, and agents the owner lent it to | Any member's runs, through allow-listed agents |
+| Read the value | Nobody (write-only, spec §5.4) | Nobody |
+
+- **Names and precedence:** names are `UPPER_SNAKE` and unique per `(orgId, scope, ownerUserId, name)`. Precedence follows §7. An agent may pin `org:NAME`, for shared billing keys such as model provider keys.
+- **Lending:** each loan is a `secretGrants` row: `(secretId, agentId, audience: all users or listed userIds, expiresAt?, grantedBy, revokedAt)`. It covers one credential and one agent. Each use through a grant records `lentBy`.
+
+### Encryption at rest
+
+| Option | Fit |
+|---|---|
+| **AWS KMS** (recommended) | `GenerateDataKey` and `Decrypt` with an encryption context, which acts as AAD, appears in CloudTrail, and can be required by key policy. Automatic rotation keeps old material, and `ReEncrypt` re-wraps without exposing plaintext. Works from any host. About $1 per key per month, plus request fees. |
+| GCP Cloud KMS | Equivalent, with AAD. Use it if the app is hosted on GCP. |
+| Vault Transit | Data keys, `rewrap`, and keys derived from a context. You run Vault yourself or pay for HCP. |
+| Infisical, Doppler | Built for app config. Not a per-tenant store for thousands of user secrets. |
+| Cloudflare Secrets Store, Vercel KMS | The first is account-level secrets for Workers. The second only signs. Neither can wrap a DEK. |
+
+- **AWS access:** the host gets an IAM role through OIDC federation, so no AWS keys sit in env. The key policy allows `Decrypt`, `GenerateDataKey` and `ReEncrypt*` only with `app=innbot`.
+- **Storage:** `secretKeys(dekId, orgId, ownerUserId?, wrapped, kekRef, retiredAt)`. Values are stored as `v2:<dekId>:<iv>:<tag>:<body>`. Unwrapped DEKs stay in a bounded in-process cache for about 5 minutes.
+- **Rotation:**
+  - **KEK:** rotates yearly, and nothing needs migrating.
+  - **DEK:** a new DEK is written, a background function re-encrypts that scope's rows, then the old DEK is retired. `ReEncrypt` re-wraps a DEK under a new KEK.
+  - **Local:** all DEKs are re-wrapped under the new Keychain key.
+- **Migration:** at claim, `v1` rows are rewritten as `v2`. Then the `v1` path is removed.
+- **What a leak exposes:**
+  - A DB dump alone exposes names and metadata, but no values.
+  - A DB dump plus the IAM role exposes values until the role is revoked, and every decrypt is logged in CloudTrail.
+  - Locally, the DB plus the Keychain key exposes everything. That is the Mac's trust boundary.
+
+### Use path
+
+1. A step resolves a name to a handle `{ secretId, scope, lentBy? }`. Membership, the allow-list and grants are checked at that point.
+2. The connector bridge or the model client decrypts inside the step that makes the HTTP call. That step returns only the redacted response.
+3. Inngest memoizes step outputs, so values never go into return values, events, thread state or logs.
+4. For MCP and repo tokens, use `secret(async () => readSecret(handle))`. It stays on the host and prints as its label.
+5. `sandbox({ secrets })` injects Inngest *workspace* secrets, which are not scoped to a tenant. Code in the sandbox can read them, and snapshots keep them after rotation.
+   - Use it only for platform-owned values.
+   - User and org secrets never enter a sandbox in v1. Use a shim or tool that calls the host instead. A short-lived, scoped token comes later.
+6. Redaction covers every value in the org (§7), with a cache per run.
+
+### OAuth tokens
+
+- **Storage:** `oauthConnections(orgId, userId, provider, accountId, scopes, accessCiphertext, accessExpiresAt, refreshCiphertext, version, refreshingUntil)`. Both tokens are encrypted under the user's DEK.
+- **Refresh:** compare-and-set. The refresher claims a lease with `UPDATE … SET refreshingUntil = now()+30s WHERE id=$1 AND version=$2 AND (refreshingUntil IS NULL OR refreshingUntil < now())`, refreshes, then writes `version+1`. Losers re-read. This avoids reuse-revocation from providers that rotate refresh tokens. A simpler alternative is an Inngest function with `concurrency: { key: connectionId, limit: 1 }`.
+- **Removal:** revoke at the provider (Google's revoke endpoint), then delete the row. Failed revokes retry and go in the ledger.
+
+### Lifecycle
+
+- **A member leaves.** Triggered by the Clerk `organizationMembership.deleted` webhook, with the per-request check as backstop.
+  - Their user secrets and their DEK are deleted, which crypto-shreds them.
+  - Their grants and OAuth connections are revoked.
+  - In-flight runs fail closed.
+  - Org secrets they set stay, and admins get a "rotate secrets set by X" prompt.
+- **An org is deleted.** OAuth is revoked, and DEKs, rows and grants are deleted. Backups stay decryptable under the shared KEK until retention (30 days) ends. A per-org KEK is the enterprise option.
+- **Export and backup:** export carries names and metadata only, never values. DB backups hold only ciphertext. Losing the local Keychain key loses the local secrets.
+
+### Audit
+
+The ledger records `secret.set`, `secret.rotated`, `secret.deleted`, `secret.lent`, `secret.lend_revoked`, `secret.denied`, `oauth.connected`, `oauth.revoked` and `keys.rotated`. Use is one `secret.used` entry per run per secret, with count, agent, initiator and `lentBy`. No values or value hashes, ever.
+
+### Threats
+
+| Threat | Mitigation |
+|---|---|
+| A prompt tries to exfiltrate a secret | The host attaches credentials, the model never sees values, output is redacted, and secrets stay out of sandboxes. |
+| Cross-tenant mix-up | `tenantDb` scoping, plus AAD and the encryption context, so a swapped row fails to decrypt. |
+| An insider with DB access | They see only ciphertext. KMS sits behind a separate role, and every decrypt is logged. |
+| A leaked env key | When deployed, there is no master key in env. Locally, rotate `SECRETS_KEY` and re-wrap. |
+| Access that outlives membership | Checked when a secret is resolved, plus grant and OAuth revocation. |
+
+Sources:
+- AWS KMS:
+  - [Encryption context](https://docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html)
+  - [GenerateDataKey](https://docs.aws.amazon.com/kms/latest/APIReference/API_GenerateDataKey.html)
+  - [Rotation](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html)
+  - [ReEncrypt](https://docs.aws.amazon.com/kms/latest/APIReference/API_ReEncrypt.html)
+  - [Pricing](https://aws.amazon.com/kms/pricing/)
+- [IAM OIDC providers](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html)
+- [Cloud KMS envelope encryption](https://docs.cloud.google.com/kms/docs/envelope-encryption)
+- [Vault Transit](https://developer.hashicorp.com/vault/docs/secrets/transit)
+- [Infisical KMS](https://infisical.com/docs/documentation/platform/kms/overview)
+- [Cloudflare Secrets Store](https://developers.cloudflare.com/secrets-store/integrations/workers/)
+- [Vercel KMS](https://vercel.com/docs/kms/concepts)
+- Inngest secrets: [Sandbox secrets](https://www.inngest.com/docs/sandboxes/features/secrets), and `docs/vendor/inngest/labs_agents_reference-sandboxes.md` under "Secrets"
+- [Google token revocation](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
+
+## 12. Phased plan
 
 | Phase | Scope | Effort |
 |---|---|---|
-| 1 | Clerk on web and server, `AUTH_MODE=none`, `users` and `workspaces` (JIT plus webhooks when deployed), `orgId` and owner columns, `tenantDb`, per-user Home, DMs and memory profile, per-user secrets, scoped SSE, per-org ledger, migration | ~2 weeks |
-| 2 | `agentAccess`, credential lending, initiator-based runs, people in channels, mentions, `channelReads`, notifications, approver rules, S3 files with ACL, per-user spend | ~3 weeks |
-| 3 | Custom permissions (`org:agents:share`, `org:connectors:activate`, `org:secrets:manage`), admin console, RLS, invitations UI (`<OrganizationProfile>`), audit filters by user | ~1.5 weeks |
+| 1 | Clerk on web and server, `AUTH_MODE=none`, `users` and `workspaces` (JIT plus webhooks when deployed), `orgId` and owner columns, `tenantDb`, per-user Home, DMs and memory profile, per-user secrets (scoped `secrets` table, `v2` envelope format with AAD, local Keychain/`SECRETS_KEY` KEK, handle-based resolver, secret ledger kinds, `v1` re-encrypt at claim: ~3 days), scoped SSE, per-org ledger, migration | ~2.5 weeks |
+| 2 | `agentAccess`, credential lending, initiator-based runs, people in channels, mentions, `channelReads`, notifications, approver rules, S3 files with ACL, per-user spend, secret storage part 2 (AWS KMS KEK via OIDC role, org secrets with agent allow-list, `secretGrants` lending, `oauthConnections` with CAS refresh and revocation, member-removal cleanup, aggregated `secret.used`: ~4 days) | ~3.5 weeks |
+| 3 | Custom permissions (`org:agents:share`, `org:connectors:activate`, `org:secrets:manage`), admin console, RLS, invitations UI (`<OrganizationProfile>`), audit filters by user, secrets admin page (names, last used, loans), DEK roll and `ReEncrypt` jobs, org-deletion shredding (~3 days) | ~2 weeks |
 
 **Spec behaviour that changes:**
 - §2.2–2.3: channels, mentions and wake rules.
@@ -206,16 +306,19 @@ Grants are bound to (approver, agent, tool), so they never cover another initiat
 - §10.4: unread becomes per user.
 - §3.3: connector activation levels.
 
-## 12. Open questions
+## 13. Open questions
 
 1. Can a "use" sharer see the agent's config and persona, or only talk to it?
-2. Should credential lending exist in v1, or should B always bring their own keys?
-3. Should model provider keys be per org (billed to the org) or per user?
+2. Should credential lending exist in v1, or should B always bring their own keys? (§11 makes it cheap: one `secretGrants` table, planned for phase 2.)
+3. Should model provider keys be per org (billed to the org) or per user? (§11 supports both; lean: an org key with an agent allow-list, overridable by the user's own.)
 4. Mentions-only by default in channels with several people: is that right?
 5. Do posts from other members ever taint, for example in channels that include guests?
 6. Can org admins read members' DMs and private agents for compliance?
 7. When someone leaves, do their agents, routines and files transfer to an admin or get archived?
 8. Should we budget the B2B add-on, given the 20-member cap and that custom roles need it?
+9. When a member leaves, delete their secrets immediately (current plan), or keep them encrypted for a grace period in case they rejoin?
+10. Do enterprise orgs need their own KMS key (true crypto-shredding of backups, or bring-your-own-key)? It costs about $1 per org per month.
+11. Can any user or org secret ever enter a sandbox, for example through a short-lived token, or are shims and tools enough?
 
 ## Sources
 
