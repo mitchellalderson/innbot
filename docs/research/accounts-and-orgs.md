@@ -306,19 +306,26 @@ Sources:
 - §10.4: unread becomes per user.
 - §3.3: connector activation levels.
 
-## 13. Open questions
+## 13. Decisions (product owner, 2026-11-17)
 
-1. Can a "use" sharer see the agent's config and persona, or only talk to it?
-2. Should credential lending exist in v1, or should B always bring their own keys? (§11 makes it cheap: one `secretGrants` table, planned for phase 2.)
-3. Should model provider keys be per org (billed to the org) or per user? (§11 supports both; lean: an org key with an agent allow-list, overridable by the user's own.)
-4. Mentions-only by default in channels with several people: is that right?
-5. Do posts from other members ever taint, for example in channels that include guests?
-6. Can org admins read members' DMs and private agents for compliance?
-7. When someone leaves, do their agents, routines and files transfer to an admin or get archived?
-8. Should we budget the B2B add-on, given the 20-member cap and that custom roles need it?
-9. When a member leaves, delete their secrets immediately (current plan), or keep them encrypted for a grace period in case they rejoin?
-10. Do enterprise orgs need their own KMS key (true crypto-shredding of backups, or bring-your-own-key)? It costs about $1 per org per month.
-11. Can any user or org secret ever enter a sandbox, for example through a short-lived token, or are shims and tools enough?
+These override anything above that says otherwise.
+
+| Question | Decision | What changes above |
+|---|---|---|
+| Can someone an agent is shared with see its config? | **No. They can only talk to it.** "Use" access shows the agent's name, description and chat, never its persona, tools, connectors, memory or settings. | §3: "use" hides config entirely; only the owner (and editors, if kept) see it. |
+| Credential lending in v1? | **No lending. Everyone brings their own keys.** The owner keeps ownership of the agent and of the connectors it uses; someone talking to a shared agent supplies their own credentials for those connectors, or the call asks them for a key with `request_secret`. | Drop `secretGrants`, lent-credential approvals and `secret.lent` ledger entries from §3, §5, §11 and the phase 2 plan. |
+| Model keys per org or per user? | **Per user.** Each person's runs use their own provider keys and count against their own spend. | §11: no org-level model keys; spend is per user. |
+| Agents in channels with several people | **Answer only when @mentioned.** | §5: mentions-only is the rule (not just a default) when a channel has more than one person. |
+| When someone leaves | **Their agents, routines and files are archived**, not handed to an admin. | §5.5/§10: archive on removal; routines pause; files stay readable only where they were already shared, per §6. |
+
+## 14. Open questions
+
+1. Do posts from other members ever taint, for example in channels that include guests?
+2. Can org admins read members' DMs and private agents for compliance?
+3. Should we budget the B2B add-on, given the 20-member cap and that custom roles need it?
+4. When a member leaves, delete their secrets immediately (current plan), or keep them encrypted for a grace period in case they rejoin?
+5. Do enterprise orgs need their own KMS key (true crypto-shredding of backups, or bring-your-own-key)? It costs about $1 per org per month.
+6. Can any user or org secret ever enter a sandbox, for example through a short-lived token, or are shims and tools enough?
 
 ## Sources
 

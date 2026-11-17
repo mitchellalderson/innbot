@@ -81,6 +81,10 @@ paired devices, code mode, skills auto-offer, security audit.
 ## Decided, not yet built
 - **Accounts and orgs with Clerk** (research: `docs/research/accounts-and-orgs.md`): users own agents
   and can share them; channels hold both people and agents.
+  - Decided 2026-11-17: shared agents can be talked to, never configured; no credential lending
+    (everyone brings their own keys; the owner keeps the agent and its connectors); model keys are
+    per user; in channels with several people agents answer only when @mentioned; a member who
+    leaves has their agents, routines and files archived.
 - **File uploads** (research: `docs/research/file-uploads.md`) are stored per user in S3.
 
 ## Work split (sessions)
