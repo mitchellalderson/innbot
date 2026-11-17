@@ -10,9 +10,9 @@ import { me } from "../lib/tenant";
 import { bus } from "../lib/bus";
 import { newId, truncate } from "../lib/ids";
 import { localDay } from "../lib/schedule";
-import { parseMentions } from "../lib/routing";
+import { WAKE_MAX_HOPS, parseMentions } from "../lib/routing";
 import { ACTIVE_RUN, createPost, publishChannel } from "../services/channels";
-import { deliverPost } from "../services/dispatch";
+import { deliverPost, startAgentWork } from "../services/dispatch";
 import { createRun, finishRun, getConversation, getRunRow, setPhase, taintRun, updateRun } from "../services/runs";
 import { deliverRoutineResult } from "../services/routineDelivery";
 import { getSettings } from "../services/settings";
@@ -256,9 +256,38 @@ const deliverAnswer = async (ctx: RunCtx, runId: string, text: string, thought: 
     ...(thought ? { reasoning: thought.text, reasoningMs: Math.max(1000, thought.ms) } : {}),
   });
   bus.publish({ type: "notify", kind: "run_finished", title: ctx.agent.name, body: truncate(body, 140), channelId: ctx.channel.id, refId: post.id });
+  if (ctx.data.replyTo) await replyWhereAsked(ctx, post, body);
   if (mentions.length) await deliverPost(post, { hops: ctx.data.hops });
   if (ctx.data.from === "user") await maybeInferRole(ctx);
   return post.id;
+};
+
+/**
+ * An agent asked from another agent's DM (or Home) answers in its own DM; this shows the answer
+ * where it was asked, as a "Message from …" card, and hands it back to the agent that asked, so it
+ * can carry on. The hop limit keeps two agents from ping-ponging.
+ */
+const replyWhereAsked = async (ctx: RunCtx, post: { id: string; tainted: boolean }, body: string) => {
+  const to = ctx.data.replyTo!;
+  const card = await createPost({
+    channelId: to.channelId,
+    kind: "system",
+    text: `Message from ${ctx.agent.name}`,
+    tainted: post.tainted,
+    attachments: [{ type: "agent_message", fromAgentId: ctx.agent.id, channelId: ctx.channel.id, postId: post.id, preview: truncate(body.replace(/\s+/g, " "), 280) }],
+  });
+  const hops = ctx.data.hops + 1;
+  if (!to.agentId || hops > WAKE_MAX_HOPS) return;
+  await startAgentWork({
+    agentId: to.agentId,
+    channelId: to.channelId,
+    text: `@${ctx.agent.slug} replied:\n\n${body}`,
+    postId: card.id,
+    from: "agent",
+    fromAgentId: ctx.agent.id,
+    tainted: post.tainted,
+    hops,
+  });
 };
 
 /** Self-written role (§2.1): from what the user says only, refined over the first 3 messages, then fixed. */

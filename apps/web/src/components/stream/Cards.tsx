@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, CornerDownRight, FileText, GitFork, Hash, Plug } from "lucide-react";
+import { ChevronRight, CornerDownRight, FileText, GitFork, Hash, Plug, Shield } from "lucide-react";
 import type { SubagentBatch } from "@innbot/shared";
 import { callGap } from "../../lib/api";
 import { api } from "../../lib/api";
@@ -160,6 +160,31 @@ export function PointerCard({ channelId, label }: { channelId: string; label: st
       <CornerDownRight size={14} strokeWidth={1.75} className="text-muted" />
       <span className="text-muted">From {ch?.kind === "topic" ? `#${ch.slug}` : (ch?.title ?? "elsewhere")}:</span>
       <span className="min-w-0 truncate text-text">{label}</span>
+    </button>
+  );
+}
+
+/**
+ * An agent's answer that lives in its own DM, shown where it was asked: "Message from Analyst",
+ * a short preview, and Open to read it in full in that agent's chat.
+ */
+export function AgentMessageCard({ fromAgentId, channelId, preview, untrusted }: { fromAgentId: string; channelId: string; preview: string; untrusted?: boolean }) {
+  const a = useApp((s) => s.agents[fromAgentId]);
+  return (
+    <button
+      type="button"
+      onClick={() => openChannel(channelId)}
+      className="card flex w-full flex-col gap-1 px-4 py-3 text-left hover:bg-surface-1"
+      aria-label={`Message from ${a?.name ?? "an agent"}. Open their chat`}
+    >
+      <span className="flex items-center gap-2 text-sm">
+        {a && <Avatar name={a.name} avatar={a.avatar} size={18} />}
+        <span className="text-muted">Message from</span>
+        <span className="font-medium text-text">{a?.name ?? "an agent"}</span>
+        {untrusted && <Shield size={13} strokeWidth={1.75} className="text-subtle" aria-label="Written after reading untrusted content" />}
+        <span className="ml-auto text-link">Open</span>
+      </span>
+      <span className="line-clamp-2 text-sm text-muted">{preview}</span>
     </button>
   );
 }

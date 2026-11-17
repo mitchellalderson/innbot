@@ -1,30 +1,17 @@
-import { Bell, FlaskConical, KeyRound, LogIn, Moon, Repeat, ShieldCheck, Sun, SunMoon, Unplug, Users, WifiOff } from "lucide-react";
+import { Bell, Moon, ShieldCheck, Sun, SunMoon } from "lucide-react";
 import { useApp } from "../store/app";
-import { getMock } from "../lib/boot";
-import { openChannel, setTheme, useUI } from "../store/ui";
+import { setTheme, useUI } from "../store/ui";
 import { Dot, Menu, cx } from "./ui";
 
-/** Connection state in the sidebar footer. Opens the server switcher (and demo triggers in mock mode). */
+/** Connection state in the sidebar footer, with the theme and notifications. */
 export function ConnectionMenu() {
   const conn = useApp((s) => s.conn);
-  const kind = useApp((s) => s.transportKind);
   const theme = useUI((s) => s.theme);
-  const mock = getMock();
-  const word = conn === "offline" ? "Reconnecting…" : conn === "connecting" ? "Connecting…" : kind === "mock" ? "Demo data" : "Connected";
+  const word = conn === "offline" ? "Reconnecting…" : conn === "connecting" ? "Connecting…" : "Connected";
   const dot = conn === "offline" ? "offline" : conn === "connecting" ? "working" : "done";
 
   const items: Parameters<typeof Menu>[0]["items"] = [
-    { label: kind === "mock" ? "Server: demo data in this browser" : "Server: this Mac (localhost:3001)", icon: <ShieldCheck size={16} strokeWidth={1.5} />, onSelect: () => undefined, checked: true },
-    {
-      label: kind === "mock" ? "Connect to local server" : "Use demo data",
-      icon: <Unplug size={16} strokeWidth={1.5} />,
-      onSelect: () => {
-        const u = new URL(location.href);
-        if (kind === "mock") u.searchParams.delete("mock");
-        else u.searchParams.set("mock", "1");
-        location.href = u.toString();
-      },
-    },
+    { label: `Server: ${location.host}`, icon: <ShieldCheck size={16} strokeWidth={1.5} />, onSelect: () => undefined, checked: true },
     "sep",
     { label: "System theme", icon: <SunMoon size={16} strokeWidth={1.5} />, checked: theme === "system", onSelect: () => setTheme("system") },
     { label: "Light", icon: <Sun size={16} strokeWidth={1.5} />, checked: theme === "light", onSelect: () => setTheme("light") },
@@ -32,17 +19,6 @@ export function ConnectionMenu() {
   ];
   if (typeof Notification !== "undefined" && Notification.permission === "default") {
     items.push("sep", { label: "Turn on notifications", icon: <Bell size={16} strokeWidth={1.5} />, onSelect: () => void Notification.requestPermission() });
-  }
-  if (mock) {
-    items.push(
-      "sep",
-      { label: "Demo: secret request", icon: <KeyRound size={16} strokeWidth={1.5} />, onSelect: () => openChannel(mock.demo.secret()) },
-      { label: "Demo: read-only approvals", icon: <FlaskConical size={16} strokeWidth={1.5} />, onSelect: () => openChannel(mock.demo.bulk()) },
-      { label: "Demo: routine result", icon: <Repeat size={16} strokeWidth={1.5} />, onSelect: () => openChannel(mock.demo.routine()) },
-      { label: "Demo: channel suggestion", icon: <Users size={16} strokeWidth={1.5} />, onSelect: () => openChannel(mock.demo.suggestion()) },
-      { label: "Demo: sign-in request", icon: <LogIn size={16} strokeWidth={1.5} />, onSelect: () => mock.demo.signin() },
-      { label: "Demo: drop connection", icon: <WifiOff size={16} strokeWidth={1.5} />, onSelect: () => mock.demo.offline() },
-    );
   }
 
   return (

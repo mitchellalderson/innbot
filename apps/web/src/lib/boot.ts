@@ -1,36 +1,23 @@
-// Picks the transport (server or mock), loads bootstrap and keeps the stream connected.
+// Connects to the server (local Dev Server or Inngest Cloud), loads bootstrap and keeps the stream
+// connected. There is no demo-data mode in the app; the in-browser mock exists only for tests.
 import { setTransport, serverTransport, getTransport } from "./api";
 import { applyEvent, loadBootstrap, refreshAll, useApp } from "../store/app";
 
-let mock: import("../mock/server").MockServer | null = null;
-export const getMock = () => mock;
-
-async function useMock() {
-  const { MockServer, mockTransport } = await import("../mock/server");
-  mock = new MockServer();
-  (window as unknown as { __innbotMock: unknown }).__innbotMock = mock;
-  setTransport(mockTransport(mock));
-  useApp.setState({ transportKind: "mock" });
-}
+/** Always null in the app: the mock server is only used by tests, which set their own transport. */
+export const getMock = (): import("../mock/server").MockServer | null => null;
 
 export async function boot() {
-  const forced = import.meta.env.VITE_MOCK === "1" || new URLSearchParams(location.search).has("mock");
-  if (forced) {
-    await useMock();
-  } else {
-    setTransport(serverTransport());
-    // The server may be starting or restarting. Keep trying; demo data is only ever a choice the
-    // user makes (?mock=1, or the button on the waiting screen), never a silent fallback.
-    for (let attempt = 0; !useApp.getState().boot; attempt++) {
-      try {
-        await loadBootstrap();
-      } catch {
-        if (attempt >= 2) useApp.setState({ bootFailing: true });
-        await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 5000)));
-      }
+  setTransport(serverTransport());
+  // The server may be starting or restarting: keep trying until it answers.
+  for (let attempt = 0; !useApp.getState().boot; attempt++) {
+    try {
+      await loadBootstrap();
+    } catch {
+      if (attempt >= 2) useApp.setState({ bootFailing: true });
+      await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 5000)));
     }
-    useApp.setState({ bootFailing: false });
   }
+  useApp.setState({ bootFailing: false });
   if (!useApp.getState().boot) await loadBootstrap();
   connect();
 }

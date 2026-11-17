@@ -57,6 +57,12 @@ export const MessageEventData = z.object({
     })
     .nullable(),
   routineId: z.string().nullable(),
+  /**
+   * Set when an agent was asked from another agent's DM or Home: it works in its own DM, and its
+   * answer comes back there as a "Message from …" card. `agentId` is the agent to wake with the
+   * answer (the one that asked), or null when the user asked.
+   */
+  replyTo: z.object({ channelId: z.string(), agentId: z.string().nullable() }).optional(),
   /** Files sent with the message: references only, never bytes (threads are capped at ~4MB). */
   files: z
     .array(
