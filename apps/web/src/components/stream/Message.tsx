@@ -7,6 +7,7 @@ import { clockTime, dur } from "../../lib/format";
 import { Avatar, Tooltip, cx } from "../ui";
 import { Markdown } from "../Markdown";
 import { useStream } from "./Stream";
+import { FileChipRow, type FileAttachment } from "../FileChips";
 
 const CLAMP_PX = 24 * 24; // ~24 lines of 16/24 text
 
@@ -105,12 +106,16 @@ export function ThoughtFor({ ms, runId, live, saved }: { ms: number | null; runI
   );
 }
 
-export function UserMessage({ post, failed, sending, onRetry, onEdit }: { post: Pick<Post, "text" | "createdAt">; failed?: boolean; sending?: boolean; onRetry?: () => void; onEdit?: () => void }) {
+export function UserMessage({ post, files, failed, sending, onRetry, onEdit }: { post: Pick<Post, "text" | "createdAt">; files?: FileAttachment[]; failed?: boolean; sending?: boolean; onRetry?: () => void; onEdit?: () => void }) {
+  const fileList = files ?? (("attachments" in post ? (post as Post).attachments : []).filter((a): a is FileAttachment => a.type === "file"));
   return (
     <div className={cx("-mx-6 rounded-lg bg-surface-1 px-6 py-3", sending && "opacity-70")}>
-      <div className="whitespace-pre-wrap break-words text-md text-text">
-        <Markdown text={post.text} />
-      </div>
+      {post.text && (
+        <div className="whitespace-pre-wrap break-words text-md text-text">
+          <Markdown text={post.text} />
+        </div>
+      )}
+      <FileChipRow files={fileList} live={!sending && !failed} className={post.text ? "mt-2" : ""} />
       {failed && (
         <p className="mt-1 text-sm text-danger-text">
           Not sent ·{" "}

@@ -1,8 +1,10 @@
 // Home, DMs and topic channels share one stream (§8, §9).
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Paperclip } from "lucide-react";
 import type { Approval, Channel, Post, WorkCard as WorkCardT } from "@innbot/shared";
 import { dropPending, loadOlder, loadTasks, loadTimeline, sendMessage, useApp, type LivePhase, type PendingSend, type Streaming, type Timeline } from "../store/app";
 import { api } from "../lib/api";
+import { addFiles } from "../lib/files";
 import { dur, since } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { openChannel, useUI } from "../store/ui";
@@ -17,6 +19,7 @@ import { WorkCard } from "../components/stream/WorkCard";
 import { ApprovalCard, BulkApprovals, RepeatedApprovals, SecretRequestCard, answerApproval } from "../components/stream/ApprovalCard";
 import { ConnectorCard, DelegationPointer, DocCard, FanoutCard, PointerCard, SuggestionCard } from "../components/stream/Cards";
 import { Avatar, Button, Dot, Spinner } from "../components/ui";
+import { FileChipRow, type FileAttachment } from "../components/FileChips";
 
 type Item =
   | { k: "post"; post: Post }
@@ -131,7 +134,8 @@ function ActivityLines({ phases, topic }: { phases: LivePhase[]; topic: boolean 
 }
 
 function PostView({ post, t, topic, channel }: { post: Post; t: Timeline; topic: boolean; channel: Channel }) {
-  const attachments = post.attachments.map((at, i) => {
+  const files = post.attachments.filter((a): a is FileAttachment => a.type === "file");
+  const attachments = post.attachments.filter((a) => a.type !== "file").map((at, i) => {
     switch (at.type) {
       case "approval": {
         const a = t.approvals.find((x) => x.id === at.approvalId);
@@ -166,6 +170,7 @@ function PostView({ post, t, topic, channel }: { post: Post; t: Timeline; topic:
     case "subagent":
       return (
         <AgentMessage post={post} topic={topic}>
+          <FileChipRow files={files} />
           {attachments.length > 0 && <div className="mt-3 flex flex-col gap-3">{attachments}</div>}
         </AgentMessage>
       );
@@ -253,12 +258,16 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
   const allPending = useApp((s) => s.pending);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const wide = document.documentElement.clientWidth >= 1180;
 
   useEffect(() => {
     useApp.setState({ viewingChannelId: channelId });
     useUI.setState({ panel: { kind: "info" }, infoOverlay: false });
     setError(null);
+    setDragging(false);
+    dragDepth.current = 0;
     loadTimeline(channelId).catch(() => setError("Couldn't load this conversation."));
     void api.markRead({ params: { id: channelId } }).catch(() => undefined);
     return () => useApp.setState({ viewingChannelId: null });
@@ -315,8 +324,44 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
   const working = activeRunIds.length > 0 || phases.length > 0;
   const empty = t && t.posts.length === 0 && pending.length === 0;
 
+  // Drag files anywhere over the conversation: "Drop to attach".
+  const hasFiles = (e: React.DragEvent) => [...e.dataTransfer.types].includes("Files");
+  const drop = {
+    onDragEnter: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth.current++;
+      setDragging(true);
+    },
+    onDragOver: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (!dragDepth.current) setDragging(false);
+    },
+    onDrop: (e: React.DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      addFiles(channelId, [...e.dataTransfer.files]);
+    },
+  };
+
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col" {...drop}>
+      {dragging && (
+        <div className="pointer-events-none absolute inset-2 z-dropdown flex items-center justify-center rounded-xl border-2 border-dashed border-focus bg-overlay fade-in" aria-hidden>
+          <div className="flex items-center gap-2 rounded-lg bg-surface-2 px-4 py-3 text-md text-text">
+            <Paperclip size={18} strokeWidth={1.5} />
+            Drop to attach
+          </div>
+        </div>
+      )}
       <ChannelHeader channel={channel} wide={wide} />
       {!t ? (
         <div className="flex flex-1 items-center justify-center gap-2 text-muted">
@@ -389,9 +434,10 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
                   <div key={it.p.clientId}>
                     <UserMessage
                       post={{ text: it.p.text, createdAt: it.p.at }}
+                      files={it.p.files}
                       sending={it.p.status === "sending"}
                       failed={it.p.status === "failed"}
-                      onRetry={() => void sendMessage(channelId, it.p.text, it.p.clientId).catch(() => undefined)}
+                      onRetry={() => void sendMessage(channelId, it.p.text, it.p.clientId, it.p.files).catch(() => undefined)}
                       onEdit={() => {
                         setDraft(it.p.text);
                         dropPending(it.p.clientId);

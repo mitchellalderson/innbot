@@ -16,6 +16,8 @@ import { Markdown } from "./Markdown";
 import { CallLine } from "./stream/WorkCard";
 import { StreamScroller } from "./stream/Stream";
 import { AgentHeader, QuietNote, UserMessage } from "./stream/Message";
+import { FilePreviewBody } from "./FilePreview";
+import { useFileRefs } from "../lib/files";
 
 export function RightPanel({ channelId, overlay }: { channelId: string; overlay?: boolean }) {
   const panel = useUI((s) => s.panel);
@@ -30,6 +32,8 @@ export function RightPanel({ channelId, overlay }: { channelId: string; overlay?
         <RunInspector runId={panel.runId} onClose={close} />
       ) : panel?.kind === "conversation" ? (
         <ChildConversation conversationId={panel.conversationId} onClose={close} />
+      ) : panel?.kind === "file" ? (
+        <FilePanel fileId={panel.fileId} name={panel.name} onClose={close} overlay={overlay} />
       ) : (
         <InfoPanel channelId={channelId} onClose={close} />
       )}
@@ -50,6 +54,17 @@ function PanelHead({ title, onClose, back }: { title: ReactNode; onClose: () => 
         <X size={16} strokeWidth={1.5} />
       </IconButton>
     </div>
+  );
+}
+
+function FilePanel({ fileId, name, onClose, overlay }: { fileId: string; name?: string; onClose: () => void; overlay?: boolean }) {
+  const ref = useFileRefs((s) => s.refs[fileId]);
+  const title = ref && ref !== "missing" ? ref.name : (name ?? "File");
+  return (
+    <>
+      <PanelHead title={<span title={title}>{title}</span>} onClose={onClose} back={!overlay} />
+      <FilePreviewBody fileId={fileId} />
+    </>
   );
 }
 

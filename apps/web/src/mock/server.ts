@@ -17,7 +17,10 @@ import {
   type TaskItem,
   type ToolCall,
   type Effect,
+  type FileRef,
+  FILE_LIMITS,
 } from "@innbot/shared";
+import { guessKind } from "../lib/fileChips";
 import { gapRoutes, type ConversationView, type RunListItem } from "../contract-gaps";
 import { ApiError, type Transport } from "../lib/api";
 import { cronToWords, nextRuns, whenWords } from "../lib/cron";
@@ -38,6 +41,9 @@ export class MockServer {
   secretWaiters = new Map<string, () => void>();
   stopped = new Set<string>();
   online = true;
+  /** Uploaded files: bytes stay in the browser as object URLs. */
+  files = new Map<string, { ref: FileRef; url: string; text: string | null }>();
+  failedOnce = new Set<string>();
 
   constructor() {
     // Scout's seeded live run finishes on its own after a while.
@@ -46,6 +52,45 @@ export class MockServer {
       const r = this.db.runs.find((x) => x.id === "run_scout_live" && x.status === "running");
       if (r) this.emit({ type: "run.phase", runId: r.id, channelId: this.agent(r.agentId).dmChannelId, agentId: r.agentId, phase: "tool", detail: "Running reddit_search", startedAt: r.startedAt });
     }, 8_000);
+  }
+
+  // ---- files -------------------------------------------------------------------------------
+
+  /** Stands in for POST /api/files. A name with "fail" fails its first try, to show Retry. */
+  async uploadFile(file: File, opts: { onProgress: (f: number) => void; signal: AbortSignal }): Promise<FileRef> {
+    if (file.size > FILE_LIMITS.maxFileBytes) throw new ApiError(413, "too_large", "Too large. 25 MB max.");
+    const steps = 8 + Math.min(24, Math.round(file.size / (256 * 1024)));
+    for (let i = 1; i <= steps; i++) {
+      await sleep(70);
+      if (opts.signal.aborted) throw new DOMException("Aborted", "AbortError");
+      if (!this.online) throw new ApiError(0, "offline", "Couldn't upload.");
+      if (/fail/i.test(file.name) && !this.failedOnce.has(file.name) && i === Math.ceil(steps / 2)) {
+        this.failedOnce.add(file.name);
+        throw new ApiError(0, "network", "Couldn't upload.");
+      }
+      opts.onProgress(i / steps);
+    }
+    const kind = guessKind(file.name, file.type);
+    const textual = kind === "text" || kind === "sheet";
+    const text = textual ? await file.text() : kind === "image" || kind === "other" ? null : `Text extracted from ${file.name}.\n\n(The mock does not read ${kind === "pdf" ? "PDFs" : "documents"}.)`;
+    const ref: FileRef = {
+      id: mkId("file"), name: file.name, mime: file.type || "application/octet-stream", size: file.size, kind,
+      status: kind === "image" || kind === "other" ? "ready" : "processing", error: null,
+      pages: kind === "pdf" ? 1 : null, textChars: text?.length ?? null, origin: "user", trusted: false, createdAt: nowIso(),
+    };
+    this.files.set(ref.id, { ref, url: URL.createObjectURL(file), text });
+    if (ref.status === "processing") setTimeout(() => { ref.status = /unreadable/i.test(file.name) ? "failed" : "ready"; if (ref.status === "failed") ref.error = "Couldn't read this file."; }, 2500);
+    return structuredClone(ref);
+  }
+
+  fileUrl(id: string): string {
+    return this.files.get(id)?.url ?? "about:blank";
+  }
+
+  file(id: string) {
+    const f = this.files.get(id);
+    if (!f) throw new ApiError(404, "not_found", "File not found");
+    return f;
   }
 
   // ---- plumbing ----------------------------------------------------------------------------
@@ -301,14 +346,25 @@ export class MockServer {
         hasMore: end - limit > 0,
       };
     },
+    getFile: (p) => this.file(p.id!).ref,
+    fileText: (p, _b, q) => {
+      const f = this.file(p.id!);
+      if (f.text == null) throw new ApiError(404, "no_text", "This file has no text");
+      const from = Math.max(0, Number(q.get("from") ?? 0));
+      const to = Math.min(f.text.length, Number(q.get("to") ?? from + 20_000));
+      return { text: f.text.slice(from, to), from, to, total: f.text.length };
+    },
     sendMessage: (p, b) => {
       const c = this.channel(p.id!);
       const dup = this.db.posts.find((x) => (x as Post & { clientId?: string }).clientId === b.clientId);
       if (dup) return { post: dup, queuedFor: [], startedRuns: [] };
+      const fileIds: string[] = b.fileIds ?? [];
+      if (!b.text.trim() && !fileIds.length) throw new ApiError(400, "empty", "Write a message or attach a file");
+      const fileAtts = fileIds.map((id) => { const r = this.file(id).ref; return { type: "file" as const, fileId: r.id, name: r.name, mime: r.mime, size: r.size, kind: r.kind }; });
       const mentions = this.db.agents.filter((a) => !a.deleted && new RegExp(`@${a.slug}\\b`, "i").test(b.text)).map((a) => a.id);
       const target = c.kind === "topic" ? (mentions.find((m) => c.memberAgentIds.includes(m)) ?? mentions[0] ?? c.leadAgentId!) : c.agentId!;
       const conversationId = conv(c.id, target);
-      const userPost = mkPost({ channelId: c.id, conversationId, kind: "user", text: b.text, mentions, createdAt: nowIso() });
+      const userPost = mkPost({ channelId: c.id, conversationId, kind: "user", text: b.text, mentions, attachments: fileAtts, createdAt: nowIso() });
       (userPost as Post & { clientId?: string }).clientId = b.clientId;
       this.db.posts.push(userPost);
       setTimeout(() => this.emit({ type: "post.created", post: userPost }), 0);
