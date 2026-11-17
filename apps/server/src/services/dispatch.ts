@@ -1,5 +1,5 @@
 // Delivers a post to the agents that should read it (spec §2.3), starting runs or folding into busy ones.
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { EV, type Autonomy, type MessageEventData, type Post } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { newId } from "../lib/ids";
@@ -10,6 +10,7 @@ import { getChannelRow, joinChannel, memberIds, systemNote } from "./channels";
 import { channelConversation, createRun, finishRun, getRunRow } from "./runs";
 import { modelReady } from "../inngest/models";
 import { routeWithModel } from "./router";
+import { isNative } from "./files";
 
 export interface StartWork {
   agentId: string;
@@ -26,6 +27,8 @@ export interface StartWork {
   origin?: string;
   /** Idempotency key for the message event. */
   eventId?: string;
+  /** Files sent with the message: refs only, never bytes. */
+  files?: MessageEventData["files"];
 }
 
 /**
@@ -80,9 +83,21 @@ export const startAgentWork = async (w: StartWork): Promise<{ runId: string; que
     // A delegate or sub-agent conversation keeps the reach it was started with.
     parent: conv.parent ?? null,
     routineId: w.routineId ?? null,
+    ...(w.files?.length ? { files: w.files } : {}),
   };
   await send({ name: EV.message, data, id: w.eventId ?? `msg-${w.postId ?? newId("m")}-${w.agentId}` });
   return { runId, queued };
+};
+
+/** The message event's file refs, from the post's file attachments. */
+const messageFiles = async (post: Post): Promise<NonNullable<MessageEventData["files"]>> => {
+  const ids = post.attachments.flatMap((a) => (a.type === "file" ? [a.fileId] : []));
+  if (!ids.length) return [];
+  const rows = await db().select().from(schema.files).where(inArray(schema.files.id, ids));
+  return ids.flatMap((id) => {
+    const r = rows.find((x) => x.id === id);
+    return r ? [{ id: r.id, name: r.name, mime: r.mime, size: r.size, kind: r.kind, pages: r.pages, native: isNative(r) }] : [];
+  });
 };
 
 const fromOf = (p: Post): RoutingPost["from"] =>
@@ -142,6 +157,7 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
   const where = ch.kind === "topic" ? `#${ch.slug}` : ch.kind === "home" ? "Home" : "your DM";
   const queuedFor: string[] = [];
   const startedRuns: string[] = [];
+  const files = await messageFiles(post);
   for (const w of decision.wake) {
     const text =
       from === "user"
@@ -159,6 +175,7 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
       fromAgentId: post.authorAgentId,
       tainted: post.tainted,
       hops: w.hops,
+      ...(files.length ? { files } : {}),
     });
     if (res.queued) queuedFor.push(w.agentId);
     else startedRuns.push(res.runId);

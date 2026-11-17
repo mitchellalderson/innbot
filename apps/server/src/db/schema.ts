@@ -509,3 +509,72 @@ export const docVersions = pgTable(
   },
   (t) => [uniqueIndex("dv_doc_version").on(t.docId, t.version)],
 );
+
+// ---------- Files (docs/research/file-uploads.md). Metadata only: bytes live in the FileStore. ----------
+
+/** What extraction learned about a file, for file_info: an outline, sheets and their columns. */
+export interface FileMeta {
+  headings?: string[];
+  sheets?: { name: string; rows: number; columns: string[] }[];
+  /** CSV: the header row and data rows. */
+  columns?: string[];
+  rows?: number;
+  /** Images: pixel size of the stored original. */
+  width?: number;
+  height?: number;
+  /** Images: store key and type of the model-sized copy (long edge 1568px, 5 MB at most). */
+  nativeKey?: string;
+  nativeMime?: string;
+}
+
+export const files = pgTable(
+  "files",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    mime: text("mime").notNull(),
+    size: integer("size").notNull(),
+    kind: text("kind").$type<"image" | "pdf" | "document" | "sheet" | "text" | "other">().notNull(),
+    status: text("status").$type<"uploading" | "processing" | "ready" | "failed">().notNull(),
+    error: text("error"),
+    pages: integer("pages"),
+    textChars: integer("text_chars"),
+    /** Store key of the bytes (content-addressed: their sha256). */
+    sha256: text("sha256").notNull(),
+    /** Store key of the extracted text, when there is text. */
+    textKey: text("text_key"),
+    meta: jsonb("meta").$type<FileMeta>().notNull().default({}),
+    origin: text("origin").$type<"user" | "agent">().notNull().default("user"),
+    trusted: boolean("trusted").notNull().default(false),
+    /** Where it was uploaded from (hints; reach is decided by file_uses). */
+    channelId: text("channel_id"),
+    conversationId: text("conversation_id"),
+    deletedAt: ts("deleted_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("files_sha").on(t.sha256)],
+);
+
+/** Where a file was sent: agents reach a file only from a channel or conversation it was sent in. */
+export const fileUses = pgTable(
+  "file_uses",
+  {
+    fileId: text("file_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    postId: text("post_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("file_uses_pk").on(t.fileId, t.channelId), index("file_uses_channel").on(t.channelId)],
+);
+
+/** Extracted text in chunks, for file_search (ILIKE). `start` is the chunk's offset in the text. */
+export const fileChunks = pgTable(
+  "file_chunks",
+  {
+    fileId: text("file_id").notNull(),
+    idx: integer("idx").notNull(),
+    start: integer("start").notNull(),
+    text: text("text").notNull(),
+  },
+  (t) => [uniqueIndex("file_chunks_pk").on(t.fileId, t.idx)],
+);

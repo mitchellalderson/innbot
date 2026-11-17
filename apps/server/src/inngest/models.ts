@@ -17,6 +17,7 @@ import { readSecret } from "../services/secrets";
 import { getSettings } from "../services/settings";
 import type { Settings } from "@innbot/shared";
 import { parseArgs, readChatStream, toUsage, type OaUsage, type SinkFactory, type StreamSink } from "./chatStream";
+import { anthropicRequest, toOaPart, withFiles, type FileHooks } from "./fileParts";
 
 
 // ---------- OpenRouter ----------
@@ -84,9 +85,12 @@ const toText = (content: unknown): string => {
   return JSON.stringify(content);
 };
 
+/** User content: a string stays a string; content blocks (text, native files) become parts. */
+const toOaUserContent = (content: unknown): unknown => (Array.isArray(content) ? content.map((b) => toOaPart(b as never)) : toText(content));
+
 const toOaMessages = (request: AgentModelRequest): OaMessage[] =>
   request.messages.flatMap((m): OaMessage[] => {
-    if (m.role === "user") return [{ role: "user", content: toText(m.content) }];
+    if (m.role === "user") return [{ role: "user", content: toOaUserContent(m.content) }];
     if (m.role === "assistant") {
       const c = m.content as OaMessage | string;
       return [typeof c === "string" ? { role: "assistant", content: c } : c];
@@ -273,7 +277,7 @@ const streamingAnthropic = (model: string, apiKey: string, baseURL: string | nul
   const m = agentModel(async (request: AgentModelRequest) => {
     sink = await stream().catch(() => null);
     try {
-      return await inner(request);
+      return await inner(anthropicRequest(request));
     } finally {
       sink?.flush();
       sink = null;
@@ -296,7 +300,9 @@ export const buildModel = async (spec: string, stream?: SinkFactory): Promise<Ag
   if (p.kind === "openrouter") return openRouterModel(model, p.apiKey, stream, thinking);
   if (p.kind === "anthropic") {
     if (stream) return streamingAnthropic(model, p.apiKey, p.baseUrl, stream);
-    return anthropic({ model, apiKey: p.apiKey, ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) });
+    const inner = anthropic({ model, apiKey: p.apiKey, ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) });
+    const m = agentModel(async (request: AgentModelRequest) => inner(anthropicRequest(request)));
+    return Object.assign(m, { contextWindow: inner.contextWindow, placesBriefing: inner.placesBriefing });
   }
   return openaiCompatible({ model, apiKey: p.apiKey, baseUrl: p.baseUrl ?? "https://api.openai.com/v1", stream });
 };
@@ -335,8 +341,11 @@ export const fallbackChain = (chain: { spec: string; model: AgentModel }[]): Age
   return m;
 };
 
-/** The primary model plus fallbacks, skipping any without a key. Throws a plain error if none. */
-export const modelForConfig = async (primary: string, fallbacks: string[], stream?: SinkFactory): Promise<AgentModel> => {
+/**
+ * The primary model plus fallbacks, skipping any without a key. Throws a plain error if none.
+ * With `files`, native file markers in user messages are expanded at each call.
+ */
+export const modelForConfig = async (primary: string, fallbacks: string[], stream?: SinkFactory, files?: FileHooks): Promise<AgentModel> => {
   const chain: { spec: string; model: AgentModel }[] = [];
   for (const spec of [primary, ...fallbacks]) {
     const model = await buildModel(spec, stream);
@@ -350,7 +359,8 @@ export const modelForConfig = async (primary: string, fallbacks: string[], strea
     }
   }
   if (chain.length === 0) throw new NonRetriableError("No model is set up. Add a provider key in Settings › Models.");
-  return fallbackChain(chain);
+  const model = fallbackChain(chain);
+  return files ? withFiles(model, files) : model;
 };
 
 // ---------- One-shot calls (router, web reader, summaries) ----------

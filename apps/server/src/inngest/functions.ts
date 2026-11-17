@@ -15,7 +15,8 @@ import { publishRoutine } from "../services/routines";
 import { finishRun, getConversation, getRunRow } from "../services/runs";
 
 const STALE_RUN_MS = 3 * 3600_000;
-import { inngest, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated } from "./client";
+import { fileUploaded, inngest, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated } from "./client";
+import { extractAndStore, markFailed } from "../services/files";
 import { summarizeTopic } from "../services/sessions";
 import { loadRunCtx } from "./context";
 import { worker } from "./agent";
@@ -284,6 +285,26 @@ export const runStopper = inngest.createFunction(
   },
 );
 
-export const functions = [routineScheduler, routineRun, waitRunner, outboxExecute, runStopper, topicSummarizer];
+/** Extracts an uploaded file's text, pages and outline. Bytes stay in the store; step output is a summary. */
+export const fileExtract = inngest.createFunction(
+  {
+    id: "file-extract",
+    name: "Extract file text",
+    triggers: [fileUploaded],
+    retries: 2,
+    idempotency: "event.data.fileId",
+    onFailure: async ({ event, error }) => {
+      const fileId = (event.data as { event?: { data?: { fileId?: string } } }).event?.data?.fileId;
+      if (fileId) await markFailed(fileId, plainExtractError(error.message));
+    },
+  },
+  async ({ event, step }) => step.run("extract", () => extractAndStore(event.data.fileId)),
+);
+
+/** One plain sentence for a failed extraction. */
+const plainExtractError = (msg: string) =>
+  /password|encrypt/i.test(msg) ? "This file is password-protected." : /zip|corrupt|invalid|damaged|end of central/i.test(msg) ? "This file looks damaged." : "Couldn't read the text in this file.";
+
+export const functions = [routineScheduler, routineRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract];
 
 

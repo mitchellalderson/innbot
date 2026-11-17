@@ -2,7 +2,7 @@ import type { Context } from "hono";
 import type { z } from "zod";
 
 export class HttpError extends Error {
-  constructor(public status: 400 | 401 | 403 | 404 | 409 | 422 | 500, public code: string, message: string) {
+  constructor(public status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 500, public code: string, message: string) {
     super(message);
   }
 }
