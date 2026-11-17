@@ -122,7 +122,7 @@ export const openaiCompatible = (opts: {
     });
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      const err = new ModelError(`${opts.model} answered ${res.status}: ${body.slice(0, 300)}`, res.status);
+      const err = new ModelError(providerErrorSentence(opts.baseUrl, opts.model, res.status, body), res.status);
       if (res.status >= 400 && res.status < 500 && ![401, 403, 408, 409, 429].includes(res.status)) throw new NonRetriableError(err.message, { cause: err });
       throw err;
     }
@@ -327,4 +327,22 @@ const zodToJsonSchema = (schema: z.ZodType): Record<string, unknown> => {
 const firstCompat = async () => {
   const [row] = await db().select().from(schema.providers).where(eq(schema.providers.kind, "openai_compatible"));
   return row ? resolveProvider(row.id) : null;
+};
+
+/**
+ * One plain sentence naming the provider (spec §13), from a provider's error body. Only the
+ * provider's own message is kept; anything else in the body (account ids, request ids) is dropped.
+ */
+export const providerErrorSentence = (baseUrl: string, model: string, status: number, body: string): string => {
+  const provider = /openrouter\.ai/.test(baseUrl) ? "OpenRouter" : /api\.openai\.com/.test(baseUrl) ? "OpenAI" : "The model provider";
+  let message = "";
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown } | string; message?: unknown };
+    const m = typeof parsed.error === "string" ? parsed.error : parsed.error?.message ?? parsed.message;
+    if (typeof m === "string") message = m;
+  } catch {
+    /* not JSON */
+  }
+  message = message.replace(/\s+/g, " ").trim().slice(0, 200);
+  return `${provider} couldn't run ${model} (${status})${message ? `: ${message.replace(/\.$/, "")}` : ""}.`;
 };

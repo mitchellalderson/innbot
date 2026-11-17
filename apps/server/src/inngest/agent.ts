@@ -251,22 +251,36 @@ export const worker = agents.agent(
     tools: async ({ event }) => buildTools(await loadRunCtx(event)),
     loop: { maxTurns: 40, format: formatMessage as never },
     onFailure: async ({ event, error, step }) => {
+      // Agent runs are usually woken by thread forwards, whose payload is not our message data, so
+      // find our run rows by the failed Inngest run's id first (saved when a batch starts).
+      const failedRunId = (event.data as { run_id?: string }).run_id ?? null;
       const original = (event.data as { event?: unknown }).event;
       await step.run("record-failure", async () => {
-        let data: MessageEventData;
-        try {
-          data = msgData(original);
-        } catch {
-          return;
+        let rows = failedRunId
+          ? await db().select().from(schema.runs).where(and(eq(schema.runs.inngestRunId, failedRunId), inArray(schema.runs.status, ACTIVE_RUN)))
+          : [];
+        if (rows.length === 0) {
+          // Failed before its first batch was recorded: fall back to the trigger's message data.
+          let data: MessageEventData;
+          try {
+            data = msgData(original);
+          } catch {
+            return { recorded: 0 };
+          }
+          const conv = await getConversation(data.conversationId);
+          const row = await getRunRow(conv?.activeRunId ?? data.runId);
+          rows = row && ACTIVE_RUN.includes(row.status) ? [row] : [];
         }
-        const conv = await getConversation(data.conversationId);
-        const runId = conv?.activeRunId ?? data.runId;
-        await finishRun(runId, "failed", error.message);
-        if (data.routineId && conv?.kind === "routine") {
-          await deliverRoutineResult({ routineId: data.routineId, runId, text: "", tainted: false, failed: error.message });
-        } else if (conv && conv.kind === "channel") {
-          await createPost({ channelId: data.channelId, kind: "system", text: `Failed: ${truncate(error.message, 300)}`, runId, authorAgentId: data.agentId });
+        for (const row of rows) {
+          await finishRun(row.id, "failed", error.message);
+          const conv = await getConversation(row.conversationId);
+          if (row.routineId && conv?.kind === "routine") {
+            await deliverRoutineResult({ routineId: row.routineId, runId: row.id, text: "", tainted: false, failed: error.message });
+          } else if (conv && conv.kind === "channel") {
+            await createPost({ channelId: row.channelId, kind: "system", text: `Failed: ${truncate(error.message, 300)}`, runId: row.id, authorAgentId: row.agentId });
+          }
         }
+        return { recorded: rows.length };
       });
     },
   },

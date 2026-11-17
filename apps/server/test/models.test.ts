@@ -9,3 +9,14 @@ describe("OpenRouter model routing", () => {
     expect(toOpenRouterId("ollama", "llama")).toBeNull();
   });
 });
+
+import { providerErrorSentence } from "../src/inngest/models";
+
+describe("provider errors", () => {
+  it("are one plain sentence with no account details", () => {
+    const body = JSON.stringify({ error: { message: "x/y is not a valid model ID", code: 400 }, user_id: "user_123" });
+    const s = providerErrorSentence("https://openrouter.ai/api/v1", "x/y", 400, body);
+    expect(s).toBe("OpenRouter couldn't run x/y (400): x/y is not a valid model ID.");
+    expect(s).not.toContain("user_123");
+  });
+});
