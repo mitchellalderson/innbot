@@ -157,7 +157,7 @@ export const buildTasks = async (): Promise<TaskItem[]> => {
   for (const r of await d.select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.deleted, false), eq(schema.routines.paused, false), isNotNull(schema.routines.nextRunAt))))
     out.push({ id: `rtn:${r.id}`, group: "scheduled", title: r.name, agentId: r.agentId, channelId: r.postToChannelId, ref: { type: "routine", id: r.id }, at: r.nextRunAt!.toISOString() });
   for (const w of await d.select().from(schema.waits).where(inWs(schema.waits, eq(schema.waits.status, "waiting"), inArray(schema.waits.agentId, myAgents))))
-    out.push({ id: `wait:${w.id}`, group: "waiting", title: `Waiting: ${w.description}`, agentId: w.agentId, channelId: w.channelId, ref: { type: "wait", id: w.id }, at: w.expiresAt.toISOString() });
+    out.push({ id: `wait:${w.id}`, group: "waiting", title: `${w.origin === "loop" ? "Follow up" : "Waiting"}: ${w.description}`, agentId: w.agentId, channelId: w.channelId, ref: { type: "wait", id: w.id }, at: w.expiresAt.toISOString() });
   for (const r of await d.select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.initiatorUserId, me()), eq(schema.runs.status, "failed"), gt(schema.runs.endedAt, dayAgo))))
     out.push({ id: `fail:${r.id}`, group: "failed", title: r.error ? `Failed: ${r.error.slice(0, 80)}` : "Failed", agentId: r.agentId, channelId: r.channelId, ref: { type: "run", id: r.id }, at: (r.endedAt ?? r.startedAt).toISOString() });
   return out;

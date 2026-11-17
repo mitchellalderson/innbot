@@ -40,6 +40,7 @@ import {
   McpTestResult,
   Skill,
   SkillOffer,
+  RoutineFix,
 } from "./domain";
 
 export const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
@@ -326,6 +327,10 @@ export const routes = {
   getSkillOffer: { method: "GET", path: "/skill-offers/:runId", res: SkillOffer },
   acceptSkillOffer: { method: "POST", path: "/skill-offers/:runId/accept", res: Skill },
   dismissSkillOffer: { method: "POST", path: "/skill-offers/:runId/dismiss", res: SkillOffer },
+  // Additive: self-healing routines. A proposed fix is applied or dismissed by the user, never silently.
+  getRoutineFix: { method: "GET", path: "/routine-fixes/:id", res: RoutineFix },
+  applyRoutineFix: { method: "POST", path: "/routine-fixes/:id/apply", res: RoutineFix },
+  dismissRoutineFix: { method: "POST", path: "/routine-fixes/:id/dismiss", res: RoutineFix },
 
   listMemory: { method: "GET", path: "/memory", res: z.array(Memory) },
   updateMemory: { method: "PATCH", path: "/memory/:id", body: z.object({ text: z.string() }), res: Memory },

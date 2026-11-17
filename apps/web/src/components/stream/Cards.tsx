@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { BookOpen, ChevronRight, CornerDownRight, ExternalLink, FileText, GitFork, Hash, LogIn, Plug, Shield } from "lucide-react";
+import { BookOpen, ChevronRight, CornerDownRight, ExternalLink, FileText, GitFork, Hash, LogIn, Plug, Shield, Wrench } from "lucide-react";
 import { expiresIn } from "../../lib/format";
-import type { SkillOffer, SubagentBatch } from "@innbot/shared";
+import type { RoutineFix, SkillOffer, SubagentBatch } from "@innbot/shared";
 import { callGap } from "../../lib/api";
 import { api } from "../../lib/api";
 import { useApp } from "../../store/app";
@@ -348,6 +348,62 @@ export function SkillOfferCard({ runId }: { runId: string }) {
       <div className="flex gap-2">
         <Button variant="primary" size="sm" loading={busy === "accept"} disabled={busy !== null} onClick={() => void accept()}>Save as draft</Button>
         <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void dismiss()}>Not now</Button>
+      </div>
+    </div>
+  );
+}
+
+/** A fix an agent proposed for its routine (self-healing). Nothing changes until the user applies it. */
+export function RoutineFixCard({ fixId }: { fixId: string }) {
+  const [fix, setFix] = useState<RoutineFix | null>(null);
+  const [busy, setBusy] = useState<"apply" | "dismiss" | null>(null);
+  useEffect(() => {
+    api.getRoutineFix({ params: { id: fixId } }).then(setFix, () => setFix(null));
+  }, [fixId]);
+  if (!fix || fix.status === "diagnosing") return null;
+  if (fix.status === "applied") return <p className="text-center text-xs text-subtle">Fix applied to {fix.routineName}</p>;
+  if (fix.status === "dismissed") return <p className="text-center text-xs text-subtle">Fix for {fix.routineName} dismissed</p>;
+  const act = async (kind: "apply" | "dismiss") => {
+    setBusy(kind);
+    try {
+      setFix(kind === "apply" ? await api.applyRoutineFix({ params: { id: fixId } }) : await api.dismissRoutineFix({ params: { id: fixId } }));
+    } catch {
+      toast({ kind: "error", text: kind === "apply" ? "Couldn't apply the fix." : "Couldn't dismiss it." });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const c = fix.changes;
+  return (
+    <div className="mx-auto flex w-full max-w-[560px] flex-col gap-3 rounded-lg border border-subtle bg-bg p-4">
+      <div className="flex items-center gap-2">
+        <Wrench size={16} strokeWidth={1.5} className="text-muted" />
+        <p className="font-medium text-text">Fix {fix.routineName}?</p>
+      </div>
+      <p className="text-sm text-muted">{fix.diagnosis}</p>
+      <div className="flex flex-col gap-2 text-sm">
+        {c.prompt && (
+          <div>
+            <p className="mb-1 text-xs text-subtle">New prompt</p>
+            <p className="max-h-[160px] overflow-y-auto whitespace-pre-wrap rounded-md bg-surface-1 px-3 py-2 text-text">{c.prompt}</p>
+          </div>
+        )}
+        {c.scheduleText && (
+          <p className="text-text">
+            <span className="text-subtle">New schedule: </span>
+            {c.scheduleText}
+          </p>
+        )}
+        {c.addConnectors && c.addConnectors.length > 0 && (
+          <p className="text-text">
+            <span className="text-subtle">Give it: </span>
+            {c.addConnectors.map((x) => x.title).join(", ")}
+          </p>
+        )}
+      </div>
+      <div className="flex gap-2">
+        <Button variant="primary" size="sm" loading={busy === "apply"} disabled={busy !== null} onClick={() => void act("apply")}>Apply fix</Button>
+        <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void act("dismiss")}>Dismiss</Button>
       </div>
     </div>
   );

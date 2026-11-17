@@ -4,7 +4,7 @@ import { ChevronRight, Hourglass } from "lucide-react";
 import type { OutboxItem, Wait } from "@innbot/shared";
 import { api } from "../lib/api";
 import { useApp } from "../store/app";
-import { expiresIn } from "../lib/format";
+import { expiresIn, relTime } from "../lib/format";
 import { Button, Dialog, cx } from "./ui";
 import { toast } from "./Toasts";
 
@@ -144,8 +144,8 @@ function WaitRow({ wait, first }: { wait: Wait; first: boolean }) {
   return (
     <div className={cx("flex items-center gap-2 px-3 py-2 text-sm", !first && "border-t border-subtle")}>
       <Hourglass size={14} strokeWidth={1.75} className="shrink-0 text-muted" />
-      <span className="min-w-0 flex-1 truncate text-text">{wait.description}</span>
-      <span className="shrink-0 text-xs text-subtle">{expiresIn(wait.expiresAt).replace("Expires", "Gives up")}</span>
+      <span className="min-w-0 flex-1 truncate text-text">{wait.origin === "loop" ? `Follow up: ${wait.description}` : wait.description}</span>
+      <span className="shrink-0 text-xs text-subtle">{wait.origin === "loop" ? `Due ${relTime(wait.expiresAt)}` : expiresIn(wait.expiresAt).replace("Expires", "Gives up")}</span>
       <Button
         size="sm"
         variant="ghost"

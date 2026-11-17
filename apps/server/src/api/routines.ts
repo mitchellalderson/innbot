@@ -16,6 +16,7 @@ import { startAgentWork } from "../services/dispatch";
 import { toRoutine, toWait } from "../services/map";
 import { countRoutineRun } from "../services/routineDelivery";
 import { createRoutineRow, getRoutineRow, publishRoutine } from "../services/routines";
+import { applyFix, dismissFix, getFixRow, toRoutineFix } from "../services/selfHeal";
 import { checkEventsTrigger, eventsTriggerText, resetWatch, triggerTextFor } from "../services/watches";
 import { bus } from "../lib/bus";
 import { bad, body, notFound } from "./http";
@@ -159,6 +160,23 @@ export const routinesApi = new Hono()
     const slot = `check-${Date.now()}`;
     await send({ name: EV.watchPoll, id: `${r.id}:${slot}`, data: { actor: eventActor(), routineId: r.id, slot } });
     return c.json({ ok: true });
+  })
+  // Self-healing: the user applies or dismisses a fix an agent proposed. Never applied any other way.
+  .get("/routine-fixes/:id", async (c) => {
+    const f = await getFixRow(c.req.param("id"));
+    if (!f) throw notFound("Fix");
+    return c.json(await toRoutineFix(f));
+  })
+  .post("/routine-fixes/:id/apply", async (c) => {
+    const f = await getFixRow(c.req.param("id"));
+    if (!f) throw notFound("Fix");
+    if (f.status !== "proposed") throw bad(f.status === "applied" ? "This fix is already applied." : "This fix was dismissed.");
+    return c.json(await toRoutineFix((await applyFix(f.id))!));
+  })
+  .post("/routine-fixes/:id/dismiss", async (c) => {
+    const f = await dismissFix(c.req.param("id"));
+    if (!f) throw notFound("Fix");
+    return c.json(await toRoutineFix(f));
   })
   .post("/waits/:id/cancel", async (c) => {
     // Only a wait one of this user's agents set.

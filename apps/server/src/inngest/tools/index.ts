@@ -7,6 +7,7 @@ import { FILE_TOOLS, fileSpecs } from "./files";
 import { delegate, readReport, spawnSubagents } from "./team";
 import { MANAGE_TOOL_NAMES, manageToolsFor } from "./manage";
 import { inspectWork } from "./inspect";
+import { proposeRoutineFix } from "./heal";
 import { briefTeam } from "./brief";
 import { askParent } from "./ask";
 import { makeTool, type ToolSpec } from "./wrap";
@@ -14,7 +15,7 @@ import { mcpSpecsFor } from "./mcp";
 import { MCP_TOOL_NAMES, mcpManageToolsFor } from "./mcpManage";
 
 /** Children can never manage routines, set waits, build or activate tools, or hand work on. */
-const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draft", "connector_test", "connector_sign_in", "delegate", "spawn_subagents", "read_report", "propose_channel", "brief_team", ...MANAGE_TOOL_NAMES, ...MCP_TOOL_NAMES]);
+const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draft", "connector_test", "connector_sign_in", "delegate", "spawn_subagents", "read_report", "propose_channel", "brief_team", "propose_routine_fix", ...MANAGE_TOOL_NAMES, ...MCP_TOOL_NAMES]);
 
 export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
   const scope = ctx.config.toolScope;
@@ -29,6 +30,7 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
     spawn_subagents: spawnSubagents as unknown as ToolSpec<never>,
     read_report: readReport as unknown as ToolSpec<never>,
     inspect_work: inspectWork as unknown as ToolSpec<never>,
+    propose_routine_fix: proposeRoutineFix as unknown as ToolSpec<never>,
     brief_team: briefTeam as unknown as ToolSpec<never>,
     ask_parent: askParent as unknown as ToolSpec<never>,
     ...Object.fromEntries(manageToolsFor(ctx).map((t) => [t.name, t])),
@@ -55,6 +57,8 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
       MCP_TOOL_NAMES.includes(n) ||
       // Every agent can look at its own work.
       n === "inspect_work" ||
+      // Every agent can propose a fix for its own routine (only while the host has a diagnosis open).
+      n === "propose_routine_fix" ||
       // Children can ask the agent that started them (§2.5).
       (n === "ask_parent" && !!ctx.data.parent) ||
       // Whoever can hand work out can also brief those colleagues.

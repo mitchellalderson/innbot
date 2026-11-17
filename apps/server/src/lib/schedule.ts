@@ -96,7 +96,7 @@ export const scheduleText = (trigger: Trigger): string => {
 
 // ---------- Quiet hours (hold the delivery, not the run) ----------
 
-const localMinutes = (d: Date, tz: string) => {
+export const localMinutes = (d: Date, tz: string) => {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d);
   const h = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
   const m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);

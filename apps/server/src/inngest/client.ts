@@ -22,6 +22,7 @@ export const secretAnswered = eventType(EV.secretAnswered, {
 export const routineFire = eventType(EV.routineFire, { schema: RoutineFireData });
 export const watchPoll = eventType(EV.watchPoll, { schema: WatchPollData });
 export const connectorTestEvent = eventType(EV.connectorTest, { schema: ConnectorTestData });
+export const heartbeatEvent = eventType(EV.heartbeat, { schema: z.object({ actor, agentId: z.string(), day: z.string() }) });
 export const waitCreated = eventType(EV.waitCreated, { schema: z.object({ actor, waitId: z.string() }) });
 export const waitCancelled = eventType(EV.waitCancelled, { schema: z.object({ actor, waitId: z.string() }) });
 export const runStop = eventType(EV.runStop, { schema: z.object({ actor, runId: z.string(), conversationId: z.string() }) });

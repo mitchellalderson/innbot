@@ -66,10 +66,13 @@ export const countRoutineRun = async (routineId: string) => {
     .onConflictDoUpdate({ target: [schema.spend.orgId, schema.spend.userId, schema.spend.day, schema.spend.key], set: { runs: sql`${schema.spend.runs} + 1` } });
 };
 
-export const deliverRoutineResult = async (r: { routineId: string; runId: string; text: string; tainted: boolean; failed: string | null }) => {
+export const deliverRoutineResult = async (r: { routineId: string; runId: string; text: string; tainted: boolean; failed: string | null; nothingToReport?: boolean }) => {
   const d = db();
   const [routine] = await d.select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, r.routineId)));
   if (!routine) return;
+  // Self-healing: count failures and empty reports in a row; at a threshold the agent diagnoses.
+  const { classifyOutcome, recordRoutineOutcome } = await import("./selfHeal");
+  await recordRoutineOutcome(routine.id, classifyOutcome(r)).catch(() => null);
   const settings = await getSettings();
   const now = new Date();
   const body = r.failed ? `Failed: ${truncate(r.failed, 400)}` : r.text.trim();

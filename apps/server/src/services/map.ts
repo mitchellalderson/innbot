@@ -152,6 +152,8 @@ export const toWait = (r: Row<typeof schema.waits>): Wait => ({
   expiresAt: r.expiresAt.toISOString(),
   status: r.status,
   createdAt: r.createdAt.toISOString(),
+  ...(r.origin === "loop" ? { origin: "loop" as const } : {}),
+  ...(r.tainted ? { tainted: true } : {}),
 });
 
 export const toRoutine = (r: Row<typeof schema.routines>): Routine => ({

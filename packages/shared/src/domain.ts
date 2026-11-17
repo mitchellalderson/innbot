@@ -54,6 +54,10 @@ export const AgentConfig = z.object({
    * Missing means on; off means it replies only when @mentioned.
    */
   replyWhenRelevant: z.boolean().optional(),
+  /** Additive. A daily host check of its routines, docs, connector keys and follow-ups. Missing means on. */
+  heartbeat: z.boolean().optional(),
+  /** Additive. Tracks follow-ups it promises in replies ("I'll check back Friday"). Missing means on. */
+  openLoops: z.boolean().optional(),
 });
 export type AgentConfig = z.infer<typeof AgentConfig>;
 
@@ -246,6 +250,8 @@ export const PostAttachment = z.discriminatedUnion("type", [
   z.object({ type: z.literal("file"), fileId: Id, name: z.string(), mime: z.string(), size: z.number().int(), kind: FileKind }),
   /** The host's one-time "Save this as a skill?" offer after a long, clean run (§3.5, additive). */
   z.object({ type: z.literal("skill_offer"), runId: Id }),
+  /** An agent's proposed fix for a routine that keeps failing or coming back empty (additive). */
+  z.object({ type: z.literal("routine_fix"), fixId: Id }),
   /**
    * A sign-in link a connector returned (`sign_in` in its output, additive): the user opens it to
    * connect an app. The host checks it's https and on the connector's own domain before posting.
@@ -518,8 +524,32 @@ export const Wait = z.object({
   expiresAt: IsoDate,
   status: z.enum(["waiting", "fired", "expired", "cancelled"]),
   createdAt: IsoDate,
+  /** Additive. "loop": a follow-up the host found in the agent's reply (open loops). Missing means "agent". */
+  origin: z.enum(["agent", "loop"]).optional(),
+  /** Additive. It came from a tainted run; the follow-up run is tainted too. */
+  tainted: z.boolean().optional(),
 });
 export type Wait = z.infer<typeof Wait>;
+
+/** Additive. A fix an agent proposed for its routine (self-healing). Nothing changes until the user applies it. */
+export const RoutineFix = z.object({
+  id: Id,
+  routineId: Id,
+  routineName: z.string(),
+  agentId: Id,
+  reason: z.enum(["failing", "empty"]),
+  diagnosis: z.string(),
+  changes: z.object({
+    prompt: z.string().optional(),
+    trigger: Trigger.optional(),
+    scheduleText: z.string().optional(),
+    addConnectors: z.array(z.object({ id: Id, title: z.string() })).optional(),
+  }),
+  status: z.enum(["diagnosing", "proposed", "applied", "dismissed"]),
+  createdAt: IsoDate,
+  decidedAt: IsoDate.nullable(),
+});
+export type RoutineFix = z.infer<typeof RoutineFix>;
 
 // ---------- Connectors: Lua tool packages (§3) ----------
 
@@ -764,6 +794,8 @@ export const Settings = z.object({
   fastModel: z.string(),
   /** Added: Home and DMs start a new session after this many idle hours (§5.1). Server default 6. */
   sessionIdleHours: z.number().min(1).max(168).optional(),
+  /** Additive. Agents diagnose routines that keep failing or come back empty and propose a fix. Missing means on. */
+  selfHealing: z.boolean().optional(),
 });
 export type Settings = z.infer<typeof Settings>;
 
