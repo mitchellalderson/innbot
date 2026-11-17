@@ -7,7 +7,7 @@ import { decideRecipients, type RoutingPost } from "../lib/routing";
 import { send } from "../inngest/client";
 import { defaultAgentRow, getAgentRow } from "./agents";
 import { getChannelRow, joinChannel, memberIds, systemNote } from "./channels";
-import { channelConversation, createRun, finishRun, getRunRow } from "./runs";
+import { channelConversation, createRun, finishRun, getRunRow, taintRun } from "./runs";
 import { modelReady } from "../inngest/models";
 import { routeWithModel } from "./router";
 import { isNative } from "./files";
@@ -48,6 +48,8 @@ export const startAgentWork = async (w: StartWork): Promise<{ runId: string; que
   if (active && ["queued", "running", "waiting_approval", "waiting_children"].includes(active.status)) {
     runId = active.id;
     queued = true;
+    // Untrusted input joining a run taints the rest of it (§2.7).
+    if (w.tainted) await taintRun(runId);
   } else {
     const run = await createRun({
       conversationId: conv.id,

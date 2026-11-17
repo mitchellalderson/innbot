@@ -15,6 +15,7 @@ import { applySectionEdit, getDocRow, listDocRows, saveDoc, splitSections } from
 import { toMemory, toSecretRequest } from "../../services/map";
 import { getRunRow, updateRun } from "../../services/runs";
 import { createRoutineRow } from "../../services/routines";
+import { agentEventsTrigger, WatchInput } from "../../services/watches";
 import { getSettings } from "../../services/settings";
 import { send } from "../client";
 import { oneShot } from "../models";
@@ -465,6 +466,7 @@ const RoutineInput = z.object({
   prompt: z.string().min(1).max(4000).describe("What the routine does each run, written as a brief"),
   cron: z.string().optional().describe("5-field cron in the user's timezone, e.g. '0 8 * * 1-5'"),
   at: z.string().optional().describe("ISO date-time for a one-off run"),
+  watch: WatchInput.optional(),
   forAgent: z.string().optional().describe("@slug of a colleague you can hand work to; default is you"),
   postTo: z.string().optional().describe("#slug, 'home' or 'here' (default)"),
 });
@@ -472,13 +474,13 @@ const RoutineInput = z.object({
 export const createRoutine: ToolSpec<z.infer<typeof RoutineInput>> = {
   name: "create_routine",
   description:
-    "Create a routine: a prompt plus a schedule, run unattended in its own conversation, with results posted to a channel. Use cron for repeating, 'at' for once. You can create one for a colleague you may hand work to; it then belongs to them.",
+    "Create a routine: a prompt plus a trigger, run unattended in its own conversation, with results posted to a channel. Use cron for repeating, 'at' for once, or watch to run when one of your active connectors has something new (e.g. { connector: 'hackernews', name: 'new_stories', params: { query: 'inngest' } }); watched events arrive as untrusted data. You can create one for a colleague you may hand work to; it then belongs to them.",
   input: RoutineInput,
   effect: "write",
-  summary: (i) => `Create routine "${i.name}" (${i.cron ?? i.at ?? "no schedule"})`,
-  gate: async (input) => ({ reason: `Creates a routine that runs ${input.cron ? "on a schedule" : "once"} without asking.` }),
+  summary: (i) => `Create routine "${i.name}" (${i.cron ?? i.at ?? (i.watch ? `on ${i.watch.connector}.${i.watch.name}` : "no schedule")})`,
+  gate: async (input) => ({ reason: `Creates a routine that runs ${input.cron ? "on a schedule" : input.watch ? "on new events" : "once"} without asking.` }),
   execute: async (input, c) => {
-    if (!input.cron && !input.at) throw new Error("Give cron or at.");
+    if ([input.cron, input.at, input.watch].filter(Boolean).length !== 1) throw new Error("Give one of cron, at or watch.");
     if (input.cron && !isValidCron(input.cron)) throw new Error(`"${input.cron}" isn't a valid 5-field cron.`);
     const settings = await getSettings();
     let ownerId = c.run.agent.id;
@@ -494,9 +496,11 @@ export const createRoutine: ToolSpec<z.infer<typeof RoutineInput>> = {
       createdByAgentId: c.run.agent.id,
       name: input.name,
       prompt: input.prompt,
-      trigger: input.cron
-        ? { type: "repeating", cron: input.cron, timezone: settings.timezone }
-        : { type: "once", at: new Date(input.at!).toISOString(), timezone: settings.timezone },
+      trigger: input.watch
+        ? await agentEventsTrigger(ownerId, input.watch)
+        : input.cron
+          ? { type: "repeating", cron: input.cron, timezone: settings.timezone }
+          : { type: "once", at: new Date(input.at!).toISOString(), timezone: settings.timezone },
       postToChannelId: ch.id,
     });
     await createPost({

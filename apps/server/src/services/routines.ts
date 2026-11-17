@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import type { Autonomy, Initiative, Routine, Trigger } from "@innbot/shared";
+import type { Autonomy, Initiative, Routine, Trigger, WatchEvent } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { bus } from "../lib/bus";
 import { newId } from "../lib/ids";
@@ -8,6 +8,9 @@ import { nextRuns } from "../lib/schedule";
 import { getChannelRow, joinChannel, publishChannel } from "./channels";
 import { toRoutine } from "./map";
 import { createConversation } from "./runs";
+import { eventsMessage, triggerTextFor } from "./watches";
+import { startAgentWork } from "./dispatch";
+import { countRoutineRun } from "./routineDelivery";
 
 export const getRoutineRow = async (id: string) => {
   const [row] = await db().select().from(schema.routines).where(eq(schema.routines.id, id));
@@ -59,6 +62,7 @@ export const createRoutineRow = async (r: {
       conversationId: conv.id,
       nextRunAt: nextRuns(r.trigger, new Date(), 1)[0] ?? null,
       lastSlot: new Date().toISOString(),
+      triggerText: await triggerTextFor(r.trigger),
       webhookSecretHash: r.webhookSecretHash ?? null,
     })
     .returning();
@@ -68,4 +72,34 @@ export const createRoutineRow = async (r: {
   publishRoutine(row!);
   void publishChannel(ch.id);
   return toRoutine(row!);
+};
+
+/**
+ * Starts one routine run in its own conversation. Webhook and watch events are third-party input:
+ * the run starts tainted (§2.7, §4.2), and events go in framed as data, not instructions.
+ */
+export const startRoutineRun = async (f: { routineId: string; slot: string; manual: boolean; events?: WatchEvent[]; moreEvents?: number }) => {
+  const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, f.routineId));
+  if (!r) return { skipped: "gone" };
+  await countRoutineRun(r.id);
+  const events = f.events ?? [];
+  const tainted = events.length > 0 || r.trigger.type === "webhook" || (r.trigger.type === "events" && !f.manual);
+  const text = events.length
+    ? eventsMessage(r, r.triggerText ?? "new events", events, f.moreEvents ?? 0)
+    : `Routine "${r.name}" (${f.manual ? "run now" : `scheduled ${f.slot}`}):\n\n${r.prompt}`;
+  return startAgentWork({
+    agentId: r.agentId,
+    channelId: r.postToChannelId,
+    conversationId: r.conversationId,
+    text,
+    postId: null,
+    from: "routine",
+    fromAgentId: null,
+    tainted,
+    hops: 0,
+    routineId: r.id,
+    routineAutonomy: r.autonomy,
+    origin: "routine",
+    eventId: `routine-${r.id}-${f.slot}`,
+  });
 };

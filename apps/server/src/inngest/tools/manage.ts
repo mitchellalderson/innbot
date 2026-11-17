@@ -20,6 +20,7 @@ import { appendLedger } from "../../lib/ledger";
 import { createPost } from "../../services/channels";
 import { getRunRow } from "../../services/runs";
 import { getSettings } from "../../services/settings";
+import { agentEventsTrigger, WatchInput } from "../../services/watches";
 import type { RunCtx } from "../context";
 import type { ToolRunCtx, ToolSpec } from "./wrap";
 
@@ -284,13 +285,14 @@ const UpdateRoutine = z.object({
   prompt: z.string().min(1).max(4000).optional(),
   cron: z.string().optional().describe("New 5-field cron in the user's timezone"),
   at: z.string().optional().describe("New ISO date-time for a one-off run"),
+  watch: WatchInput.optional(),
   postTo: z.string().optional().describe("#slug, or 'here'"),
   paused: z.boolean().optional(),
 });
 
 export const updateRoutineTool: ToolSpec<z.infer<typeof UpdateRoutine>> = {
   name: "update_routine",
-  description: "Change a routine you own (the Chief of Staff can change any): its name, prompt, schedule, where it posts, or pause/resume it. Autonomy and spend caps stay the user's.",
+  description: "Change a routine you own (the Chief of Staff can change any): its name, prompt, schedule (cron, at, or watch to run on a connector's new events), where it posts, or pause/resume it. Autonomy and spend caps stay the user's.",
   input: UpdateRoutine,
   effect: "write",
   summary: (i) => `Change routine "${i.routine}": ${Object.keys(i).filter((k) => k !== "routine").join(", ") || "nothing"}`,
@@ -300,13 +302,22 @@ export const updateRoutineTool: ToolSpec<z.infer<typeof UpdateRoutine>> = {
     if (!r) refuse(`No routine "${input.routine}".`);
     if (!mayManageRoutine(c.run, r)) refuse("That routine isn't yours to change.");
     if (input.cron && !isValidCron(input.cron)) refuse(`"${input.cron}" isn't a valid 5-field cron.`);
+    if ([input.cron, input.at, input.watch].filter(Boolean).length > 1) refuse("Give only one of cron, at or watch.");
+    let events: Awaited<ReturnType<typeof agentEventsTrigger>> | null = null;
+    if (input.watch) {
+      try {
+        events = await agentEventsTrigger(r.agentId, input.watch);
+      } catch (err) {
+        refuse((err as Error).message);
+      }
+    }
     const { timezone } = await getSettings();
     const post = input.postTo ? await channelByRef(input.postTo, c.run) : null;
     if (input.postTo && !post) refuse(`No channel ${input.postTo}.`);
     await api("PATCH", `/routines/${r.id}`, {
       ...(input.name ? { name: input.name } : {}),
       ...(input.prompt ? { prompt: input.prompt } : {}),
-      ...(input.cron ? { trigger: { type: "repeating", cron: input.cron, timezone } } : input.at ? { trigger: { type: "once", at: new Date(input.at).toISOString(), timezone } } : {}),
+      ...(events ? { trigger: events } : input.cron ? { trigger: { type: "repeating", cron: input.cron, timezone } } : input.at ? { trigger: { type: "once", at: new Date(input.at).toISOString(), timezone } } : {}),
       ...(post ? { postToChannelId: post.id } : {}),
     });
     if (input.paused !== undefined) await api("POST", `/routines/${r.id}/${input.paused ? "pause" : "resume"}`);
