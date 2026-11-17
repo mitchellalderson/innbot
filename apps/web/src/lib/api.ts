@@ -1,5 +1,5 @@
 // Typed API client built from the shared route table. The transport is swappable: the real one
-// uses fetch + EventSource against /api, the mock one runs the same table in the browser.
+// uses fetch against /api plus Inngest Realtime, the mock one runs the same table in the browser.
 import type { z } from "zod";
 import { routes, type RouteName, type Routes, type StreamEvent } from "@innbot/shared";
 
@@ -65,103 +65,139 @@ export function buildPath(path: string, params?: Record<string, string>, query?:
 }
 
 // ---- Real transport -------------------------------------------------------------------------
+// REST over fetch; live events over Inngest Realtime. The server hands out a short-lived token
+// scoped to its workspace channel (GET /api/live/token) and the browser opens one WebSocket to
+// Inngest with it. Every message's `data` is a StreamEvent; the `ping` topic is a 15s heartbeat.
 
-const STREAM_TYPES: StreamEvent["type"][] = [
-  "hello",
-  "post.created",
-  "post.updated",
-  "run.delta",
-  "run.reasoning",
-  "run.phase",
-  "run.updated",
-  "toolcall.updated",
-  "batch.updated",
-  "approval.updated",
-  "secret_request.updated",
-  "signin.requested",
-  "outbox.updated",
-  "wait.updated",
-  "channel.updated",
-  "agent.updated",
-  "routine.updated",
-  "tasks.changed",
-  "doc.updated",
-  "notify",
-  "spend.updated",
-];
+/** What GET /api/live/token returns (apps/server/src/api/live.ts). */
+export interface LiveToken {
+  key: string;
+  apiBaseUrl: string | null;
+  channel: string;
+  topics: string[];
+  serverVersion: string;
+}
+
+/** One realtime message, as the Inngest subscription delivers it. */
+export interface LiveMessage {
+  kind: string;
+  topic?: string;
+  data: unknown;
+}
+
+/** The slice of `inngest/realtime` the transport uses, so tests can pass a fake. */
+export type RealtimeSubscribe = (args: {
+  key: string;
+  channel: string;
+  topics: string[];
+  apiBaseUrl?: string;
+}) => Promise<ReadableStream<LiveMessage> & { close(reason?: string): void }>;
+
+const loadRealtime: RealtimeSubscribe = async (args) => {
+  const { subscribe } = await import("inngest/realtime");
+  return (await subscribe({ ...args, validate: false })) as unknown as Awaited<ReturnType<RealtimeSubscribe>>;
+};
 
 /** Three missed 15s pings. */
 const STREAM_SILENCE_MS = 45_000;
+const RETRY_MIN_MS = 1_000;
+const RETRY_MAX_MS = 10_000;
 
-export function serverTransport(base = "/api"): Transport {
+export function serverTransport(base = "/api", realtime: RealtimeSubscribe = loadRealtime): Transport {
+  async function request(method: string, path: string, body: unknown) {
+    const res = await fetch(base + path, {
+      method,
+      headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    const json = text ? (JSON.parse(text) as unknown) : null;
+    if (!res.ok) {
+      const err = (json as { error?: { code?: string; message?: string } } | null)?.error;
+      throw new ApiError(res.status, err?.code ?? "http_error", err?.message ?? `Request failed (${res.status})`);
+    }
+    return json;
+  }
+
   return {
     kind: "server",
-    async request(method, path, body) {
-      const res = await fetch(base + path, {
-        method,
-        headers: body !== undefined ? { "content-type": "application/json" } : undefined,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-      });
-      const text = await res.text();
-      const json = text ? (JSON.parse(text) as unknown) : null;
-      if (!res.ok) {
-        const err = (json as { error?: { code?: string; message?: string } } | null)?.error;
-        throw new ApiError(res.status, err?.code ?? "http_error", err?.message ?? `Request failed (${res.status})`);
-      }
-      return json;
-    },
+    request,
     subscribe({ onEvent, onOpen, onDown }) {
-      let es: EventSource | null = null;
       let opened = false;
       let closed = false;
+      // Each connect() bumps this; a stale attempt or reader sees the mismatch and stops.
+      let gen = 0;
+      let sub: { close(reason?: string): void } | null = null;
       let retry: ReturnType<typeof setTimeout> | null = null;
-      // The server sends a ping every 15s. A connection that stays quiet for longer than this is
-      // treated as dead even if EventSource still says it's open (a proxy can leave it that way).
+      let backoff = RETRY_MIN_MS;
       let lastHeard = Date.now();
-      let watchdog: ReturnType<typeof setInterval> | null = null;
-      const handle = (ev: MessageEvent) => {
-        lastHeard = Date.now();
-        try {
-          onEvent(JSON.parse(ev.data as string) as StreamEvent);
-        } catch (e) {
-          console.warn("bad stream event", e);
-        }
-      };
-      const connect = () => {
-        es = new EventSource(base + "/stream");
-        lastHeard = Date.now();
-        es.onopen = () => {
-          lastHeard = Date.now();
-          onOpen(opened);
-          opened = true;
-        };
-        es.addEventListener("ping", () => {
-          lastHeard = Date.now();
-        });
-        es.onmessage = handle;
-        for (const t of STREAM_TYPES) es.addEventListener(t, handle as EventListener);
-        es.onerror = () => {
-          onDown();
-          // EventSource retries on its own unless the server closed with an error status.
-          if (es?.readyState === EventSource.CLOSED && !closed) {
-            retry = setTimeout(connect, 2000);
-          }
-        };
-      };
-      connect();
-      watchdog = setInterval(() => {
-        if (closed || Date.now() - lastHeard < STREAM_SILENCE_MS) return;
-        // Quiet for too long: drop it and reconnect. onOpen(reconnect) re-bootstraps and re-checks
-        // every busy state, so nothing missed is lost.
-        es?.close();
+
+      // Drops the current attempt and schedules the next. Bumping `gen` makes a second call for the
+      // same attempt (the reader ending after the watchdog closed it) a no-op.
+      const down = (g: number) => {
+        if (closed || g !== gen) return;
+        gen++;
+        sub?.close("reconnecting");
+        sub = null;
         onDown();
-        connect();
+        retry = setTimeout(connect, backoff);
+        backoff = Math.min(backoff * 2, RETRY_MAX_MS);
+      };
+
+      const connect = async () => {
+        retry = null;
+        const g = ++gen;
+        lastHeard = Date.now();
+        let stream: Awaited<ReturnType<RealtimeSubscribe>>;
+        let token: LiveToken;
+        try {
+          token = (await request("GET", "/live/token", undefined)) as LiveToken;
+          stream = await realtime({ key: token.key, channel: token.channel, topics: token.topics, apiBaseUrl: token.apiBaseUrl ?? undefined });
+        } catch {
+          return down(g);
+        }
+        if (closed || g !== gen) return stream.close("stale");
+        sub = stream;
+        backoff = RETRY_MIN_MS;
+        lastHeard = Date.now();
+        // onOpen(true) re-bootstraps and re-checks every busy state: events published while we were
+        // away are not replayed, so this is how nothing missed stays missing.
+        onOpen(opened);
+        opened = true;
+        onEvent({ type: "hello", serverVersion: token.serverVersion, seq: 0 });
+        const reader = stream.getReader();
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done || g !== gen) break;
+            lastHeard = Date.now();
+            if (value.kind !== "data" || value.topic === "ping") continue;
+            try {
+              onEvent(value.data as StreamEvent);
+            } catch (e) {
+              console.warn("bad stream event", e);
+            }
+          }
+        } catch {
+          // Falls through to reconnect.
+        }
+        down(g);
+      };
+
+      void connect();
+      // A socket can look open and carry nothing (a proxy or a sleeping laptop can leave it that
+      // way). The server pings every 15s; silence for longer means drop it and reconnect.
+      const watchdog = setInterval(() => {
+        if (closed || !sub || Date.now() - lastHeard < STREAM_SILENCE_MS) return;
+        down(gen);
       }, 5_000);
+
       return () => {
         closed = true;
+        gen++;
         if (retry) clearTimeout(retry);
-        if (watchdog) clearInterval(watchdog);
-        es?.close();
+        clearInterval(watchdog);
+        sub?.close("unsubscribed");
       };
     },
   };

@@ -1,7 +1,8 @@
-// Server-sent events on GET /api/stream. One stream per client; the client filters by channel.
-// Each SSE message: `event: <type>` and `data: <json StreamEvent>`. `id:` is a monotonic sequence;
-// on reconnect the client sends Last-Event-ID and then always re-calls /bootstrap and re-checks
-// every busy state (§9 lesson: a lost "finished" signal must never leave a spinner).
+// Live events go out over Inngest Realtime: one channel per workspace, a topic per event family
+// (apps/server/src/lib/realtime.ts). Each message's data is a StreamEvent. There is no replay: on
+// every reconnect the client re-calls /bootstrap and re-checks every busy state (§9 lesson: a lost
+// "finished" signal must never leave a spinner). `hello` is made by the client transport from the
+// token response; its `seq` is always 0 now.
 import { z } from "zod";
 import {
   AgentSummary,
