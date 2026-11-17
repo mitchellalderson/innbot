@@ -14,6 +14,8 @@ import { handTargets } from "../context";
 import { toolError, type ToolSpec } from "./wrap";
 
 export const REPORT_CAP = 8000;
+/** All reports of one fan-out together, so a wide fan-out can't flood the caller's context. */
+export const FANOUT_BUDGET = 24_000;
 export const SUBAGENT_LIMITS = { concurrentPerParent: 4, perRun: 12, system: 8, stepLimit: 12, stepCeiling: 30, tokenBudget: 200_000, tokenCeiling: 600_000 };
 
 type StartFn = (data: MessageEventData, opts: { thread: string }) => { result: (o?: { timeout?: string }) => Promise<unknown> };
@@ -30,8 +32,14 @@ const saveBatch = async (batchId: string, children: ChildRunRow[]) => {
   if (row) bus.publish({ type: "batch.updated", batch: toBatch(row), channelId: row.channelId });
 };
 
-const capReport = (text: string) =>
-  text.length <= REPORT_CAP ? text : `${text.slice(0, REPORT_CAP)}\n\n[Report cut at ${REPORT_CAP} characters; ${text.length - REPORT_CAP} more not shown.]`;
+const capReport = (text: string, cap = REPORT_CAP) =>
+  text.length <= cap ? text : `${text.slice(0, cap)}\n\n[Report cut at ${cap} characters; ${text.length - cap} more. Read the rest with read_report.]`;
+
+/** Each child's share of the fan-out budget, never more than the per-report cap. */
+export const reportShare = (children: number) => Math.min(REPORT_CAP, Math.floor(FANOUT_BUDGET / Math.max(1, children)));
+
+/** Keeps the full report on the child's run, for read_report. */
+const keepReport = (runId: string, text: string) => db().update(schema.runs).set({ report: text }).where(eq(schema.runs.id, runId));
 
 const childStatus = async (runId: string): Promise<ChildRunRow["status"]> => {
   const r = await getRunRow(runId);
@@ -124,7 +132,9 @@ export const delegate: ToolSpec<{ agent: string; brief: string }> = {
     return step.run("delegate-done", async () => {
       const status = failed ? "failed" : await childStatus(setup.data.runId);
       const child = await getRunRow(setup.data.runId);
-      const capped = capReport(report || (failed ? `Failed: ${failed}` : ""));
+      const full = report || (failed ? `Failed: ${failed}` : "");
+      await keepReport(setup.data.runId, full);
+      const capped = capReport(full);
       await saveBatch(setup.batchId, setup.children.map((ch) => ({ ...ch, status, report: capped })));
       await updatePost(setup.pointerId, { text: `Worked for ${c.run.agent.name} · 1 task · ${status === "done" ? "done" : status}` });
       await updateRun(c.runId, { status: "running" });
@@ -251,7 +261,9 @@ export const spawnSubagents: ToolSpec<z.infer<typeof SpawnInput>> = {
         for (let j = 0; j < wave.length; j++) {
           const r = results[j]!;
           const status = r.ok ? await childStatus(wave[j]!.runId) : "failed";
-          next[i + j] = { ...next[i + j]!, status, report: capReport(r.ok ? r.text : `Failed: ${r.text}`) };
+          const full = r.ok ? r.text : `Failed: ${r.text}`;
+          await keepReport(wave[j]!.runId, full);
+          next[i + j] = { ...next[i + j]!, status, report: capReport(full, reportShare(next.length)) };
         }
         await saveBatch(setup.batchId, next);
         return next;
@@ -267,5 +279,33 @@ export const spawnSubagents: ToolSpec<z.infer<typeof SpawnInput>> = {
       if (rows.some((r) => r.tainted)) await taintRun(c.runId);
       return children.map((x) => ({ label: x.label, status: x.status, report: x.report, untrustedContent: !!rows.find((r) => r.id === x.runId)?.tainted }));
     });
+  },
+};
+
+// ---------- read_report ----------
+
+/** The rest of a report that was cut: only reports of this run's own sub-agents and delegates. */
+export const readReport: ToolSpec<{ label: string; from?: number }> = {
+  name: "read_report",
+  description:
+    "Read more of a sub-agent's or delegate's report that was cut short. Give its label (the sub-agent label, or the agent's slug for a hand-off) and where to continue from, in characters.",
+  input: z.object({ label: z.string().min(1), from: z.number().int().min(0).optional() }),
+  effect: "read",
+  summary: (i) => `Read report of ${i.label}${i.from ? ` from ${i.from}` : ""}`,
+  run: async (input, c) => {
+    const label = input.label.replace(/^@/, "").toLowerCase();
+    const kids = await db()
+      .select({ id: schema.runs.id, report: schema.runs.report, tainted: schema.runs.tainted, conversationId: schema.runs.conversationId })
+      .from(schema.runs)
+      .where(eq(schema.runs.parentRunId, c.runId));
+    const convs = kids.length
+      ? await db().select({ id: schema.conversations.id, label: schema.conversations.label }).from(schema.conversations).where(inArray(schema.conversations.id, kids.map((k) => k.conversationId)))
+      : [];
+    const hit = kids.find((k) => convs.find((cv) => cv.id === k.conversationId)?.label?.toLowerCase() === label);
+    if (!hit?.report) return toolError(`No report from ${input.label} in this task.`);
+    if (hit.tainted) await taintRun(c.runId);
+    const from = input.from ?? 0;
+    const to = Math.min(hit.report.length, from + REPORT_CAP);
+    return { text: hit.report.slice(from, to), from, to, total: hit.report.length, more: to < hit.report.length };
   },
 };

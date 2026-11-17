@@ -2,7 +2,7 @@
 // are per-run functions that load the agent's frozen config version (spec §1 rule 3).
 import { invoke } from "inngest";
 import { formatEvent, type AgentEvent, type AgentTurn } from "inngest/experimental/agents";
-import { and, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, ne, sql, or, notInArray, isNull } from "drizzle-orm";
 import { EV, MessageEventData, type AgentConfig } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { bus } from "../lib/bus";
@@ -114,6 +114,10 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
           eq(schema.posts.channelId, ctx.channel.id),
           conv?.lastSeenPostId ? gt(schema.posts.id, conv.lastSeenPostId) : undefined,
           ne(schema.posts.kind, "session_divider"),
+          // Run byproducts (memory saved, handed to, started sub-agents, needs-you pointers, cards)
+          // are for the user's eyes; every other member would pay context for them. Notes with no
+          // run (joined, sent to, a blocked wake) stay: agents should see those.
+          or(notInArray(schema.posts.kind, ["system", "needs_you"]), isNull(schema.posts.runId)),
         ),
       )
       .orderBy(desc(schema.posts.id))

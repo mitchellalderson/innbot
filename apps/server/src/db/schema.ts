@@ -192,6 +192,8 @@ export const runs = pgTable(
     error: text("error"),
     usage: jsonb("usage").$type<RunUsage>().notNull().default({ inputTokens: 0, outputTokens: 0, cacheRead: 0, usd: 0 }),
     modelsUsed: jsonb("models_used").$type<{ model: string; turn: number; reason: string | null }[]>().notNull().default([]),
+    /** A child run's full report. Its caller sees a capped version and reads the rest with read_report. */
+    report: text("report"),
   },
   (t) => [index("runs_conv").on(t.conversationId), index("runs_status").on(t.status)],
 );
