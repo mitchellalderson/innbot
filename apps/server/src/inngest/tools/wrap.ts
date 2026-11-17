@@ -36,12 +36,16 @@ export interface GateInfo {
   movesMoney?: boolean;
   /** Why it is asking, in the agent's frame. */
   reason?: string;
+  /** Asks every time, once only, whatever the autonomy or grants. */
+  alwaysAsk?: boolean;
 }
 
 export interface ToolSpec<I> {
   name: string;
   description: string;
   input: z.ZodType<I>;
+  /** A JSON Schema object given to the model instead of `input` (MCP tools bring their own). */
+  inputSchema?: Record<string, unknown>;
   effect: Effect | ((input: I) => Effect | Promise<Effect>);
   summary: (input: I) => string;
   /** Marks the result as outside text for the model (SDK untrusted wrapper). */
@@ -144,6 +148,7 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
         account: info.account ?? null,
         host: info.host ?? null,
         input,
+        alwaysAsk: !!info.alwaysAsk,
       },
       grants,
     );
@@ -294,7 +299,7 @@ export const makeTool = <I>(spec: ToolSpec<I>, run: RunCtx) => {
   if (spec.execute || spec.group) {
     return tool.group({
       description: spec.description,
-      input: spec.input as unknown as z.ZodType<Record<string, unknown>>,
+      input: (spec.inputSchema ?? spec.input) as unknown as z.ZodType<Record<string, unknown>>,
       ...(untrusted ? { untrusted: untrusted as (i: Record<string, unknown>) => string } : {}),
       run: async (rawInput: Record<string, unknown>, tctx) => {
         const input = rawInput as unknown as I;
@@ -327,7 +332,7 @@ export const makeTool = <I>(spec: ToolSpec<I>, run: RunCtx) => {
 
   return tool.step({
     description: spec.description,
-    input: spec.input as unknown as z.ZodType<Record<string, unknown>>,
+    input: (spec.inputSchema ?? spec.input) as unknown as z.ZodType<Record<string, unknown>>,
     ...(untrusted ? { untrusted: untrusted as (i: Record<string, unknown>) => string } : {}),
     run: async (rawInput: Record<string, unknown>, tctx) => {
       const input = rawInput as unknown as I;

@@ -40,8 +40,8 @@ export const bootstrapApi = new Hono().get("/bootstrap", async (c) => {
     spendToday: { usd: spend?.usd ?? 0, capUsd: settings.dailySpendCapUsd },
     modelReady: await modelReady(),
     connectorDriver: driverKind(),
-    // Hidden if absent (§6.10): stubbed features (mcp, bundles, gateways, devices, code mode, audit) are left out.
-    features: ["routines", "connectors", "memory", "docs", "ledger", "webhooks", "waits", "outbox"],
+    // Hidden if absent (§6.10): stubbed features (bundles, gateways, devices, code mode, audit) are left out.
+    features: ["routines", "connectors", "memory", "docs", "ledger", "webhooks", "waits", "outbox", "mcp", "skills"],
   });
 });
 

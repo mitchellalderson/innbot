@@ -25,6 +25,7 @@ import { summarizeTopic } from "../services/sessions";
 import { loadRunCtx } from "./context";
 import { worker } from "./agent";
 import { executorFor } from "./tools";
+import { mcpExecutorFor } from "./tools/mcp";
 import type { ToolRunCtx } from "./tools/wrap";
 
 // ---------- Routines ----------
@@ -298,7 +299,12 @@ export const outboxExecute = inngest.createFunction(
         routineId: run.routineId,
       };
       const ctx = await loadRunCtx({ data });
-      const exec = executorFor(item.tool, ctx);
+      let exec = executorFor(item.tool, ctx);
+      if (!exec) {
+        // An MCP write: only against the same server host the approval showed.
+        const [appr] = item.approvalId ? await db().select().from(schema.approvals).where(inWs(schema.approvals, eq(schema.approvals.id, item.approvalId))) : [];
+        exec = await mcpExecutorFor(item.tool, ctx, appr?.host ?? null);
+      }
       const c: ToolRunCtx = { run: ctx, runId: run.id, callId: `obx_${item.id}` };
       let status: "done" | "failed" = "done";
       let result = "";

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, CornerDownRight, FileText, GitFork, Hash, Plug, Shield } from "lucide-react";
-import type { SubagentBatch } from "@innbot/shared";
+import { BookOpen, ChevronRight, CornerDownRight, FileText, GitFork, Hash, Plug, Shield } from "lucide-react";
+import type { SkillOffer, SubagentBatch } from "@innbot/shared";
 import { callGap } from "../../lib/api";
 import { api } from "../../lib/api";
 import { useApp } from "../../store/app";
@@ -249,5 +249,60 @@ export function DocCard({ slug, text, unverified }: { slug: string; text: string
       )}
       <span className="shrink-0 text-link">Open</span>
     </button>
+  );
+}
+
+/** The host's one-time offer after a long, clean run (§3.5). Accepting writes a draft and opens it. */
+export function SkillOfferCard({ runId }: { runId: string }) {
+  const [offer, setOffer] = useState<SkillOffer | null>(null);
+  const [busy, setBusy] = useState<"accept" | "dismiss" | null>(null);
+  useEffect(() => {
+    api.getSkillOffer({ params: { runId } }).then(setOffer, () => setOffer(null));
+  }, [runId]);
+  if (!offer) return null;
+  if (offer.status === "dismissed") return <p className="text-center text-xs text-subtle">Not saved as a skill</p>;
+  if (offer.status === "accepted" && offer.skillId) {
+    return (
+      <button type="button" onClick={() => go({ page: "skills", id: offer.skillId })} className="card mx-auto flex h-control w-full max-w-[480px] items-center gap-2 px-3 text-left text-sm hover:bg-surface-1">
+        <BookOpen size={14} strokeWidth={1.75} className="shrink-0 text-muted" />
+        <span className="min-w-0 flex-1 truncate text-text">Saved as a draft skill</span>
+        <span className="shrink-0 text-link">Review</span>
+      </button>
+    );
+  }
+  const accept = async () => {
+    setBusy("accept");
+    try {
+      const skill = await api.acceptSkillOffer({ params: { runId } });
+      setOffer({ runId, status: "accepted", skillId: skill.id });
+      go({ page: "skills", id: skill.id });
+    } catch {
+      toast({ kind: "error", text: "Couldn't save the skill." });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const dismiss = async () => {
+    setBusy("dismiss");
+    try {
+      setOffer(await api.dismissSkillOffer({ params: { runId } }));
+    } catch {
+      toast({ kind: "error", text: "Couldn't dismiss it." });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="mx-auto flex w-full max-w-[480px] flex-col gap-2 rounded-lg border border-subtle bg-bg p-4">
+      <div className="flex items-center gap-2">
+        <BookOpen size={16} strokeWidth={1.5} className="text-muted" />
+        <p className="font-medium text-text">Save this as a skill?</p>
+      </div>
+      <p className="text-sm text-muted">Agents could follow the same method next time. It's saved as a draft for you to review; nothing changes until you publish it.</p>
+      <div className="flex gap-2">
+        <Button variant="primary" size="sm" loading={busy === "accept"} disabled={busy !== null} onClick={() => void accept()}>Save as draft</Button>
+        <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void dismiss()}>Not now</Button>
+      </div>
+    </div>
   );
 }

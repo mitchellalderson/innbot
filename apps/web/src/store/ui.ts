@@ -8,7 +8,9 @@ export type Route =
   | { page: "connectors"; id: string | null }
   | { page: "activity" }
   | { page: "memory" }
-  | { page: "docs"; id: string | null };
+  | { page: "docs"; id: string | null }
+  | { page: "mcp" }
+  | { page: "skills"; id: string | null };
 
 export type Panel =
   | { kind: "info" } // side panel for the current conversation (agent or channel)
@@ -36,6 +38,10 @@ export function parseHash(hash: string): Route {
       return { page: "memory" };
     case "docs":
       return { page: "docs", id: parts[1] ?? null };
+    case "mcp":
+      return { page: "mcp" };
+    case "skills":
+      return { page: "skills", id: parts[1] ?? null };
     default:
       return { page: "channel", id: null };
   }
@@ -49,6 +55,8 @@ export function routeHref(r: Route): string {
       return r.id ? `#/connectors/${encodeURIComponent(r.id)}` : "#/connectors";
     case "docs":
       return r.id ? `#/docs/${encodeURIComponent(r.id)}` : "#/docs";
+    case "skills":
+      return r.id ? `#/skills/${encodeURIComponent(r.id)}` : "#/skills";
     default:
       return `#/${r.page}`;
   }

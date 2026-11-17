@@ -9,9 +9,11 @@ import { MANAGE_TOOL_NAMES, manageToolsFor } from "./manage";
 import { inspectWork } from "./inspect";
 import { briefTeam } from "./brief";
 import { makeTool, type ToolSpec } from "./wrap";
+import { mcpSpecsFor } from "./mcp";
+import { MCP_TOOL_NAMES, mcpManageToolsFor } from "./mcpManage";
 
 /** Children can never manage routines, set waits, build or activate tools, or hand work on. */
-const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draft", "connector_test", "delegate", "spawn_subagents", "read_report", "propose_channel", "brief_team", ...MANAGE_TOOL_NAMES]);
+const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draft", "connector_test", "delegate", "spawn_subagents", "read_report", "propose_channel", "brief_team", ...MANAGE_TOOL_NAMES, ...MCP_TOOL_NAMES]);
 
 export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
   const scope = ctx.config.toolScope;
@@ -28,6 +30,7 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
     inspect_work: inspectWork as unknown as ToolSpec<never>,
     brief_team: briefTeam as unknown as ToolSpec<never>,
     ...Object.fromEntries(manageToolsFor(ctx).map((t) => [t.name, t])),
+    ...Object.fromEntries(mcpManageToolsFor(ctx).map((t) => [t.name, t])),
     connector_draft: connectorDraft as unknown as ToolSpec<never>,
     connector_test: connectorTest as unknown as ToolSpec<never>,
     ...(scope.packages.length
@@ -43,6 +46,8 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
       (n === "read_report" && (enabled.has("delegate") || enabled.has("spawn_subagents"))) ||
       // Workspace management: the Chief of Staff, and every agent for its own routines.
       MANAGE_TOOL_NAMES.includes(n) ||
+      // MCP servers: propose an add (always asks) and list; the Chief of Staff also manages them.
+      MCP_TOOL_NAMES.includes(n) ||
       // Every agent can look at its own work.
       n === "inspect_work" ||
       // Whoever can hand work out can also brief those colleagues.
@@ -59,9 +64,11 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
   return names.map((n) => all[n]!);
 };
 
-export const buildTools = (ctx: RunCtx) => {
+export const buildTools = async (ctx: RunCtx) => {
   const out: Record<string, ReturnType<typeof makeTool>> = {};
   for (const spec of toolSpecsFor(ctx)) out[spec.name] = makeTool(spec, ctx);
+  // MCP servers granted in the agent's scope (and enabled): `<server>_<tool>`, never shadowing ours.
+  for (const spec of await mcpSpecsFor(ctx)) if (!out[spec.name]) out[spec.name] = makeTool(spec, ctx);
   return out;
 };
 

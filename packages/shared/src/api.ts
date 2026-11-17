@@ -33,6 +33,11 @@ import {
   Trigger,
   Wait,
   WorkCard,
+  McpAuth,
+  McpServer,
+  McpTestResult,
+  Skill,
+  SkillOffer,
 } from "./domain";
 
 export const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
@@ -177,6 +182,25 @@ export const ConnectorValidation = z.object({
 });
 export const ConnectorTestBody = z.object({ tool: z.string(), input: z.unknown(), account: z.string().optional() });
 
+// ---- MCP servers (additive) ----
+export const McpServerBody = z.object({
+  name: McpServer.shape.name,
+  url: z.string().url(),
+  auth: McpAuth,
+  enabled: z.boolean().optional(),
+});
+export const McpTestBody = z.object({ url: z.string().url(), auth: McpAuth, name: z.string().optional() });
+
+// ---- Skills (additive) ----
+/** A whole SKILL.md (front matter + body). */
+export const SkillBody = z.object({ markdown: z.string().min(1).max(100_000), files: z.record(z.string(), z.string()).optional() });
+export const SkillDeleteImpact = z.object({
+  /** Agents that list it by name in their tool scope. */
+  agents: z.array(z.object({ id: z.string(), name: z.string() })),
+  /** Agents with "all skills" that will stop seeing it. */
+  allSkillsAgents: z.number().int(),
+});
+
 // ---- Living docs ----
 export const UpdateDocBody = z.object({ body: z.string(), note: z.string().max(200).optional() });
 export const RevertDocBody = z.object({ versionId: z.string() });
@@ -250,6 +274,31 @@ export const routes = {
   activationPlan: { method: "GET", path: "/connectors/:id/activation", res: ActivationPlan },
   activateConnector: { method: "POST", path: "/connectors/:id/activate", body: z.object({ hash: z.string() }), res: ConnectorPackage },
   removeConnector: { method: "DELETE", path: "/connectors/:id", res: z.object({ ok: z.boolean() }) },
+
+  // MCP servers (additive). Every add and edit is tested first; nothing is saved if the test fails.
+  listMcpServers: { method: "GET", path: "/mcp-servers", res: z.array(McpServer) },
+  testMcpDraft: { method: "POST", path: "/mcp-servers/test", body: McpTestBody, res: McpTestResult },
+  addMcpServer: { method: "POST", path: "/mcp-servers", body: McpServerBody, res: McpServer },
+  updateMcpServer: { method: "PATCH", path: "/mcp-servers/:id", body: McpServerBody.partial(), res: McpServer },
+  retestMcpServer: { method: "POST", path: "/mcp-servers/:id/test", res: McpServer },
+  signInMcpServer: { method: "POST", path: "/mcp-servers/:id/sign-in", res: z.object({ url: z.string() }) },
+  signOutMcpServer: { method: "POST", path: "/mcp-servers/:id/sign-out", res: McpServer },
+  mcpServerDeleteImpact: { method: "GET", path: "/mcp-servers/:id/delete-impact", res: z.object({ agents: z.array(z.object({ id: z.string(), name: z.string() })) }) },
+  deleteMcpServer: { method: "DELETE", path: "/mcp-servers/:id", res: z.object({ ok: z.boolean() }) },
+  // GET /mcp/callback finishes a per-user OAuth sign-in (public; tied to the browser that opened the link).
+
+  // Skills (additive). A draft does nothing until published.
+  listSkills: { method: "GET", path: "/skills", res: z.array(Skill) },
+  getSkill: { method: "GET", path: "/skills/:id", res: Skill },
+  createSkill: { method: "POST", path: "/skills", body: SkillBody, res: Skill },
+  updateSkill: { method: "PUT", path: "/skills/:id", body: SkillBody, res: Skill },
+  publishSkill: { method: "POST", path: "/skills/:id/publish", res: Skill },
+  unpublishSkill: { method: "POST", path: "/skills/:id/unpublish", res: Skill },
+  skillDeleteImpact: { method: "GET", path: "/skills/:id/delete-impact", res: SkillDeleteImpact },
+  deleteSkill: { method: "DELETE", path: "/skills/:id", res: z.object({ ok: z.boolean() }) },
+  getSkillOffer: { method: "GET", path: "/skill-offers/:runId", res: SkillOffer },
+  acceptSkillOffer: { method: "POST", path: "/skill-offers/:runId/accept", res: Skill },
+  dismissSkillOffer: { method: "POST", path: "/skill-offers/:runId/dismiss", res: SkillOffer },
 
   listMemory: { method: "GET", path: "/memory", res: z.array(Memory) },
   updateMemory: { method: "PATCH", path: "/memory/:id", body: z.object({ text: z.string() }), res: Memory },

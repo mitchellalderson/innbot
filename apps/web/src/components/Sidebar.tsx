@@ -3,6 +3,7 @@ import { clerkEnabled } from "../lib/auth";
 import {
   Activity,
   Archive,
+  BookOpen,
   Boxes,
   Brain,
   ChevronRight,
@@ -184,7 +185,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <LibRow route={{ page: "connectors", id: null }} icon={<Plug size={16} strokeWidth={1.5} />} label="Connections" onNavigate={onNavigate} />
         {features.has("docs") && <LibRow route={{ page: "docs", id: null }} icon={<FileText size={16} strokeWidth={1.5} />} label="Docs" onNavigate={onNavigate} />}
         {features.has("memory") && <LibRow route={{ page: "memory" }} icon={<Brain size={16} strokeWidth={1.5} />} label="Memory" onNavigate={onNavigate} />}
-        {features.has("mcp") && <LibRow route={{ page: "connectors", id: null }} icon={<Server size={16} strokeWidth={1.5} />} label="MCP servers" onNavigate={onNavigate} />}
+        {features.has("mcp") && <LibRow route={{ page: "mcp" }} icon={<Server size={16} strokeWidth={1.5} />} label="MCP servers" onNavigate={onNavigate} />}
+        {features.has("skills") && <LibRow route={{ page: "skills", id: null }} icon={<BookOpen size={16} strokeWidth={1.5} />} label="Skills" onNavigate={onNavigate} />}
         {features.has("bundles") && <LibRow route={{ page: "connectors", id: null }} icon={<Boxes size={16} strokeWidth={1.5} />} label="Bundles" onNavigate={onNavigate} />}
         <LibRow route={{ page: "activity" }} icon={<Activity size={16} strokeWidth={1.5} />} label="Activity ledger" onNavigate={onNavigate} />
       </div>

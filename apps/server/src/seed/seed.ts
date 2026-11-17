@@ -7,6 +7,7 @@ import { mine, owned, tenant } from "../db/scope";
 import { newId } from "../lib/ids";
 import { configAt, createAgent, defaultAgentRow, updateAgentConfig } from "../services/agents";
 import { seedConnectors } from "../services/connectors";
+import { seedSkills } from "../services/skills";
 import { createDoc } from "../services/docs";
 import { createRoutineRow } from "../services/routines";
 import { getSettings, updateSettings } from "../services/settings";
@@ -228,4 +229,5 @@ export const seed = async () => {
   }
 
   await seedConnectors().catch((err) => console.warn("[seed] connectors:", (err as Error).message));
+  await seedSkills().catch((err) => console.warn("[seed] skills:", (err as Error).message));
 };
