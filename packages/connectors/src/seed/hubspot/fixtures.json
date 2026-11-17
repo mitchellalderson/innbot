@@ -1,0 +1,21 @@
+[
+  {
+    "request": {
+      "method": "POST",
+      "url": "https://api.hubapi.com/crm/objects/2026-09/contacts/search",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"limit\":2,\"properties\":[\"email\",\"firstname\",\"lastname\",\"company\",\"jobtitle\",\"lifecyclestage\"],\"query\":\"ada\"}",
+      "credential": "HUBSPOT_ACCESS_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"total\":2,\"results\":[{\"id\":\"100451\",\"properties\":{\"createdate\":\"2024-01-17T19:55:04.281Z\",\"email\":\"ada@acme.com\",\"firstname\":\"Ada\",\"lastname\":\"Lovelace\",\"company\":\"Acme\",\"jobtitle\":\"CTO\",\"lifecyclestage\":\"opportunity\",\"hs_object_id\":\"100451\"},\"createdAt\":\"2024-01-17T19:55:04.281Z\",\"updatedAt\":\"2025-11-11T13:27:39.356Z\",\"archived\":false},{\"id\":\"100452\",\"properties\":{\"createdate\":\"2024-03-02T10:00:00.000Z\",\"email\":\"adam@globex.io\",\"firstname\":\"Adam\",\"lastname\":\"Ng\",\"company\":\"Globex\",\"jobtitle\":\"Head of Platform\",\"lifecyclestage\":\"lead\",\"hs_object_id\":\"100452\"},\"createdAt\":\"2024-03-02T10:00:00.000Z\",\"updatedAt\":\"2025-10-30T09:00:00.000Z\",\"archived\":false}]}",
+      "truncated": false
+    }
+  }
+]

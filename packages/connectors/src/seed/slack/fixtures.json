@@ -1,0 +1,20 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://slack.com/api/conversations.history?channel=C0MARKETING&limit=2",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "credential": "SLACK_BOT_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"ok\":true,\"messages\":[{\"type\":\"message\",\"user\":\"U0ANA\",\"text\":\"Launch post is up, please share!\",\"ts\":\"1763229600.000200\",\"reply_count\":3,\"thread_ts\":\"1763229600.000200\"},{\"type\":\"message\",\"user\":\"U0DAN\",\"text\":\"Webinar signups passed 400.\",\"ts\":\"1763215200.000100\"}],\"has_more\":true,\"response_metadata\":{\"next_cursor\":\"bmV4dF90czoxNTEyMDg1ODYxMDAwNTQz\"}}",
+      "truncated": false
+    }
+  }
+]

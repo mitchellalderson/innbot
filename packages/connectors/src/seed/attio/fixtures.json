@@ -1,0 +1,21 @@
+[
+  {
+    "request": {
+      "method": "POST",
+      "url": "https://api.attio.com/v2/objects/records/search",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"limit\":2,\"objects\":[\"people\",\"companies\"],\"query\":\"acme\",\"request_as\":{\"type\":\"workspace\"}}",
+      "credential": "ATTIO_API_KEY"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"data\":[{\"id\":{\"workspace_id\":\"14beef7a-0000-4000-8000-000000000001\",\"object_id\":\"97052eb9-0000-4000-8000-000000000002\",\"record_id\":\"bf071e1f-0000-4000-8000-000000000003\"},\"record_text\":\"Acme\",\"record_image\":null,\"object_slug\":\"companies\",\"domains\":[\"acme.com\"]},{\"id\":{\"workspace_id\":\"14beef7a-0000-4000-8000-000000000001\",\"object_id\":\"97052eb9-0000-4000-8000-000000000004\",\"record_id\":\"bf071e1f-0000-4000-8000-000000000005\"},\"record_text\":\"Ada Lovelace\",\"record_image\":null,\"object_slug\":\"people\",\"email_addresses\":[\"ada@acme.com\"],\"phone_numbers\":[]}]}",
+      "truncated": false
+    }
+  }
+]

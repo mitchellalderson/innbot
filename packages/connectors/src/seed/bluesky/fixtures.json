@@ -1,0 +1,19 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://api.bsky.app/xrpc/app.bsky.feed.searchPosts?limit=2&q=inngest&sort=latest",
+      "headers": {
+        "Accept": "application/json"
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"posts\":[{\"uri\":\"at://did:plc:abc123/app.bsky.feed.post/3m5hjnkz7ty2g\",\"cid\":\"bafyreia1\",\"author\":{\"did\":\"did:plc:abc123\",\"handle\":\"jess.dev\",\"displayName\":\"Jess\"},\"record\":{\"$type\":\"app.bsky.feed.post\",\"text\":\"Inngest's step.waitForEvent made our approval flow tiny.\",\"createdAt\":\"2025-11-15T18:00:14Z\"},\"replyCount\":2,\"repostCount\":4,\"likeCount\":31,\"quoteCount\":0,\"indexedAt\":\"2025-11-15T18:00:15.747Z\"},{\"uri\":\"at://did:plc:def456/app.bsky.feed.post/3m5gq2abcde2x\",\"cid\":\"bafyreia2\",\"author\":{\"did\":\"did:plc:def456\",\"handle\":\"opsdan.bsky.social\",\"displayName\":\"Dan\"},\"record\":{\"$type\":\"app.bsky.feed.post\",\"text\":\"Comparing inngest and queues for fan-out jobs, notes soon.\",\"createdAt\":\"2025-11-15T09:12:00Z\"},\"replyCount\":0,\"repostCount\":1,\"likeCount\":7,\"quoteCount\":0,\"indexedAt\":\"2025-11-15T09:12:01.000Z\"}],\"cursor\":\"MjU\",\"hitsTotal\":120}",
+      "truncated": false
+    }
+  }
+]

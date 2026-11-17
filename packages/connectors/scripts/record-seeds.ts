@@ -1,18 +1,21 @@
-// Re-records seed fixtures. HN and RSS hit the real network; Reddit (app-only OAuth, with a crafted token
-// endpoint), X and Slack (need credentials) use crafted responses in the real
-// API shapes, captured through the real bridge so the request keys match.
+// Re-records seed fixtures. HN and RSS hit the real network; everything else uses crafted responses
+// in the real API shapes (scripts/crafted.ts, scripts/crafted-pool.ts), captured through the real
+// bridge so the request keys match. No real API is called with a key.
 //   npx tsx scripts/record-seeds.ts [name...]
 import { writeFileSync } from "node:fs";
 import { createHttpBridge, createTokenBucketLimiter, memoryRecorder, seedPackages, wasmDriver } from "../src/index";
 import { crafted } from "./crafted";
+import { craftedPool } from "./crafted-pool";
 
 const only = new Set(process.argv.slice(2));
+const dirOf: Record<string, string> = { "x-search": "x" };
 for (const pkg of seedPackages()) {
   const name = pkg.manifest.name;
   if (only.size && !only.has(name)) continue;
   const rec = memoryRecorder("record");
-  const dir = name === "x-search" ? "x" : name;
-  const fake = crafted[dir];
+  const dir = dirOf[name] ?? name;
+  const fake = crafted[dir] ?? craftedPool[dir];
+  if (!fake && name !== "hackernews" && name !== "rss") throw new Error(`No crafted responses for ${name}`);
   const bridge = createHttpBridge({
     manifest: pkg.manifest,
     getSecret: async (n) => `fake-${n.toLowerCase()}-value`,
@@ -23,6 +26,7 @@ for (const pkg of seedPackages()) {
   for (const ex of pkg.examples) {
     const res = await wasmDriver.run({ manifest: pkg.manifest, files: pkg.files, tool: ex.tool, input: ex.input, storage: {} }, bridge);
     console.log(name, ex.tool, res.ok ? "ok" : res.error);
+    if (!res.ok) process.exitCode = 1;
   }
   const fixtures = rec.entries().map((e) => {
     let body = e.response.body;

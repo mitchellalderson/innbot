@@ -1,0 +1,20 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://api.airtable.com/v0/appContent0001/Posts?maxRecords=2&pageSize=2",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "credential": "AIRTABLE_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"records\":[{\"id\":\"rec560UJdUtocSouk\",\"createdTime\":\"2025-11-01T21:03:48.000Z\",\"fields\":{\"Name\":\"Launch week recap\",\"Status\":\"Published\",\"Channel\":\"Blog\"}},{\"id\":\"rec3lbPRG4aVqkeOQ\",\"createdTime\":\"2025-11-03T09:12:00.000Z\",\"fields\":{\"Name\":\"Agent patterns guide\",\"Status\":\"Draft\",\"Channel\":\"Docs\"}}],\"offset\":\"itrZXXXXXXXX/rec3lbPRG4aVqkeOQ\"}",
+      "truncated": false
+    }
+  }
+]

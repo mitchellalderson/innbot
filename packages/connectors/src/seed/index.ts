@@ -1,6 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { ConnectorManifest } from "@innbot/shared";
 import type { Recording } from "../bridge";
+import { hostSpecProblem } from "../hosts";
+import { defaultLimits, type SeedEntry } from "./define";
+import { crmSeeds } from "./crm";
+import { analyticsSeeds } from "./analytics";
+import { contentSeeds } from "./content";
+import { socialSeeds } from "./social";
+import { teamSeeds } from "./team";
 
 export interface SeedPackage {
   manifest: ConnectorManifest;
@@ -13,7 +20,13 @@ export interface SeedPackage {
 
 const dirUrl = (name: string) => new URL(`./${name}/`, import.meta.url);
 
+// Seed files never change at runtime: read each directory once.
+const fileCache = new Map<string, Record<string, string>>();
+const fixtureCache = new Map<string, Recording[]>();
+
 function loadFiles(name: string): Record<string, string> {
+  const hit = fileCache.get(name);
+  if (hit) return { ...hit };
   const files: Record<string, string> = {};
   for (const sub of ["tools", "lib"]) {
     const url = new URL(`${sub}/`, dirUrl(name));
@@ -22,15 +35,19 @@ function loadFiles(name: string): Record<string, string> {
       if (f.endsWith(".lua")) files[`${sub}/${f}`] = readFileSync(new URL(f, url), "utf8");
     }
   }
-  return files;
+  fileCache.set(name, files);
+  return { ...files };
 }
 
 function loadFixtures(name: string): Recording[] {
-  const url = new URL("fixtures.json", dirUrl(name));
-  return existsSync(url) ? (JSON.parse(readFileSync(url, "utf8")) as Recording[]) : [];
+  let hit = fixtureCache.get(name);
+  if (!hit) {
+    const url = new URL("fixtures.json", dirUrl(name));
+    hit = existsSync(url) ? (JSON.parse(readFileSync(url, "utf8")) as Recording[]) : [];
+    fixtureCache.set(name, hit);
+  }
+  return [...hit];
 }
-
-const defaultLimits = { timeoutMs: 20_000, memoryMb: 64, maxResponseBytes: 1_000_000 };
 
 // ---------- Manifests ----------
 
@@ -187,9 +204,13 @@ export function rssManifest(hosts: string[] = ["news.ycombinator.com/rss"], name
 const x: ConnectorManifest = {
   name: "x-search",
   title: "X",
-  description: "Search posts from the last 7 days on X (API v2 recent search). Needs an app bearer token.",
+  description:
+    "Search posts from the last 7 days on X (API v2 recent search) with an app bearer token. Posting needs a user token: paste an OAuth 2.0 user access token with tweet.write as X_USER_TOKEN (it expires after 2 hours); sign-in isn't supported yet. X bills each post on pay-per-use plans. Docs: https://docs.x.com/x-api/posts/create-post",
   hosts: ["api.x.com/2"],
-  credentials: [{ name: "X_BEARER_TOKEN", attach: { type: "bearer" } }],
+  credentials: [
+    { name: "X_BEARER_TOKEN", attach: { type: "bearer" } },
+    { name: "X_USER_TOKEN", attach: { type: "bearer" } },
+  ],
   rateLimit: { requests: 15, perSeconds: 900 },
   limits: defaultLimits,
   tools: [
@@ -207,6 +228,22 @@ const x: ConnectorManifest = {
           limit: { type: "integer", minimum: 10, maximum: 100, default: 10 },
         },
         required: ["query"],
+      },
+    },
+    {
+      name: "create_post",
+      description: "Post to X from your account (280 characters unless the account has Premium). Each post is billed by X.",
+      effect: "write",
+      untrusted: false,
+      idempotent: false,
+      movesMoney: false,
+      input: {
+        type: "object",
+        properties: {
+          text: { type: "string", maxLength: 4000 },
+          reply_to: { type: "string", description: "Optional post id to reply to" },
+        },
+        required: ["text"],
       },
     },
   ],
@@ -261,8 +298,24 @@ const EXAMPLES: Record<string, SeedPackage["examples"]> = {
   "webhook-poster": [{ tool: "post_message", input: { channel: "#marketing", text: "Weekly digest is ready." } }],
 };
 
+const communitySeeds: SeedEntry[] = [
+  { manifest: hackernews, examples: EXAMPLES.hackernews! },
+  { manifest: reddit, examples: EXAMPLES.reddit! },
+  { manifest: rssManifest(), dir: "rss", examples: EXAMPLES.rss! },
+  { manifest: x, dir: "x", examples: EXAMPLES["x-search"]! },
+  { manifest: webhookPoster, examples: EXAMPLES["webhook-poster"]! },
+];
+
+/** Every seed, grouped: community and news, social, CRM, analytics, content and publishing, team. */
+const ALL_SEEDS: SeedEntry[] = [...communitySeeds, ...socialSeeds, ...crmSeeds, ...analyticsSeeds, ...contentSeeds, ...teamSeeds];
+
+function fromEntry(e: SeedEntry): SeedPackage {
+  const dir = e.dir ?? e.manifest.name;
+  return { manifest: e.manifest, files: loadFiles(dir), fixtures: loadFixtures(dir), examples: e.examples };
+}
+
 function build(manifest: ConnectorManifest, dir: string = manifest.name): SeedPackage {
-  return { manifest, files: loadFiles(dir), fixtures: loadFixtures(dir), examples: EXAMPLES[manifest.name] ?? [] };
+  return fromEntry({ manifest, dir, examples: EXAMPLES[manifest.name] ?? [] });
 }
 
 /** An RSS connector for your own feed hosts. Fixtures only cover the default feed. */
@@ -270,9 +323,30 @@ export function rssPackage(opts: { hosts: string[]; name?: string }): SeedPackag
   return { ...build(rssManifest(opts.hosts, opts.name ?? "rss"), "rss"), fixtures: [], examples: [] };
 }
 
+/**
+ * Template connectors whose API host differs per account or instance (Mastodon, Mailchimp). The host
+ * is listed in the manifest and written to lib/config.lua so the tools know where to call; change
+ * both together. Fixtures only cover the default host.
+ */
+export function templatePackage(name: "mastodon" | "mailchimp", host: string): SeedPackage {
+  const entry = ALL_SEEDS.find((e) => e.manifest.name === name)!;
+  const pkg = fromEntry(entry);
+  const base = host.trim().toLowerCase().replace(/^https:\/\//, "").replace(/\/.*$/, "");
+  const first = entry.manifest.hosts[0]!;
+  const spec = base + (first.includes("/") ? first.slice(first.indexOf("/")) : "");
+  const problem = hostSpecProblem(spec);
+  if (problem) throw new Error(problem);
+  return {
+    manifest: { ...entry.manifest, hosts: [spec], credentials: entry.manifest.credentials.map((c) => ({ ...c, hosts: undefined })) },
+    files: { ...pkg.files, "lib/config.lua": `return { host = "${base}" }\n` },
+    fixtures: [],
+    examples: [],
+  };
+}
+
 /** The connectors a new install starts with. Each arrives as a draft and needs activation. */
 export function seedPackages(): SeedPackage[] {
-  return [build(hackernews), build(reddit), build(rssManifest(), "rss"), build(x, "x"), build(webhookPoster)];
+  return ALL_SEEDS.map(fromEntry);
 }
 
 /** All seed recordings, keyed by package name. */

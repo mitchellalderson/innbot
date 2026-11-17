@@ -1,0 +1,20 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://app.hex.tech/api/v1/projects?includeArchived=false&limit=2&sortBy=LAST_EDITED_AT",
+      "headers": {
+        "Accept": "application/json"
+      },
+      "credential": "HEX_API_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"values\":[{\"id\":\"5a8f1c2e-0000-4000-8000-000000000001\",\"title\":\"Weekly pipeline\",\"description\":\"Signups to paid by channel\",\"type\":\"PROJECT\",\"lastEditedAt\":\"2025-11-14T16:00:00Z\",\"lastPublishedAt\":\"2025-11-14T16:05:00Z\",\"owner\":{\"email\":\"data@example.com\"},\"status\":{\"name\":\"Published\"}},{\"id\":\"5a8f1c2e-0000-4000-8000-000000000002\",\"title\":\"Launch dashboard\",\"description\":null,\"type\":\"PROJECT\",\"lastEditedAt\":\"2025-11-10T12:00:00Z\",\"lastPublishedAt\":null,\"owner\":{\"email\":\"growth@example.com\"},\"status\":{\"name\":\"In development\"}}],\"pagination\":{\"after\":\"abc\",\"before\":null}}",
+      "truncated": false
+    }
+  }
+]

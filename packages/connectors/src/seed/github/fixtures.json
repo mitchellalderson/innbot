@@ -1,0 +1,21 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://api.github.com/repos/inngest/inngest",
+      "headers": {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28"
+      },
+      "credential": "GITHUB_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\":371112285,\"full_name\":\"inngest/inngest\",\"description\":\"A workflow orchestration platform.\",\"html_url\":\"https://github.com/inngest/inngest\",\"stargazers_count\":4812,\"forks_count\":241,\"subscribers_count\":38,\"open_issues_count\":117,\"pushed_at\":\"2025-11-15T21:10:00Z\"}",
+      "truncated": false
+    }
+  }
+]

@@ -1,0 +1,23 @@
+[
+  {
+    "request": {
+      "method": "GET",
+      "url": "https://api.linkedin.com/rest/posts?author=urn%3Ali%3Aorganization%3A2414183&count=2&q=author&sortBy=LAST_MODIFIED",
+      "headers": {
+        "Accept": "application/json",
+        "LinkedIn-Version": "202610",
+        "X-RestLi-Method": "FINDER",
+        "X-Restli-Protocol-Version": "2.0.0"
+      },
+      "credential": "LINKEDIN_ACCESS_TOKEN"
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"paging\":{\"start\":0,\"count\":2,\"links\":[]},\"elements\":[{\"id\":\"urn:li:share:7393000000000000001\",\"author\":\"urn:li:organization:2414183\",\"commentary\":\"Durable execution for AI agents: what we shipped this quarter.\",\"visibility\":\"PUBLIC\",\"lifecycleState\":\"PUBLISHED\",\"createdAt\":1763049600000,\"publishedAt\":1763049600000,\"lastModifiedAt\":1763049605000,\"distribution\":{\"feedDistribution\":\"MAIN_FEED\"}},{\"id\":\"urn:li:share:7392000000000000002\",\"author\":\"urn:li:organization:2414183\",\"commentary\":\"We're hiring developer advocates.\",\"visibility\":\"PUBLIC\",\"lifecycleState\":\"PUBLISHED\",\"createdAt\":1762790400000,\"publishedAt\":1762790400000,\"lastModifiedAt\":1762790400000}]}",
+      "truncated": false
+    }
+  }
+]
