@@ -1,6 +1,8 @@
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { Channel, Post, PostAttachment, Run } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { readMarkers } from "./channelReads";
+import { inWs, mine, tenant } from "../db/scope";
 import { bus } from "../lib/bus";
 import { newId } from "../lib/ids";
 import { unreadChannels } from "./agents";
@@ -11,37 +13,37 @@ type ChannelRow = typeof schema.channels.$inferSelect;
 export const ACTIVE_RUN = ["queued", "running", "waiting_approval", "waiting_children"];
 
 export const getChannelRow = async (id: string) => {
-  const [row] = await db().select().from(schema.channels).where(eq(schema.channels.id, id));
+  const [row] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.id, id)));
   return row ?? null;
 };
 
 export const memberIds = async (channelId: string) =>
-  (await db().select().from(schema.channelMembers).where(eq(schema.channelMembers.channelId, channelId))).map((m) => m.agentId);
+  (await db().select().from(schema.channelMembers).where(inWs(schema.channelMembers, eq(schema.channelMembers.channelId, channelId)))).map((m) => m.agentId);
 
 export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
   if (rows.length === 0) return [];
   const d = db();
   const ids = rows.map((r) => r.id);
-  const members = await d.select().from(schema.channelMembers).where(inArray(schema.channelMembers.channelId, ids));
-  const unread = await unreadChannels(ids);
+  const members = await d.select().from(schema.channelMembers).where(inWs(schema.channelMembers, inArray(schema.channelMembers.channelId, ids)));
+  const [unread, marks] = await Promise.all([unreadChannels(ids), readMarkers(ids)]);
   const working = await d
     .selectDistinct({ channelId: schema.runs.channelId })
     .from(schema.runs)
-    .where(and(inArray(schema.runs.channelId, ids), inArray(schema.runs.status, ACTIVE_RUN)));
+    .where(inWs(schema.runs, inArray(schema.runs.channelId, ids), inArray(schema.runs.status, ACTIVE_RUN)));
   const waiting = await d
     .select({ channelId: schema.approvals.channelId, n: sql<number>`count(*)::int` })
     .from(schema.approvals)
-    .where(and(inArray(schema.approvals.channelId, ids), eq(schema.approvals.status, "pending")))
+    .where(inWs(schema.approvals, inArray(schema.approvals.channelId, ids), eq(schema.approvals.status, "pending")))
     .groupBy(schema.approvals.channelId);
   const secretsWaiting = await d
     .select({ channelId: schema.secretRequests.channelId, n: sql<number>`count(*)::int` })
     .from(schema.secretRequests)
-    .where(and(inArray(schema.secretRequests.channelId, ids), eq(schema.secretRequests.status, "pending")))
+    .where(inWs(schema.secretRequests, inArray(schema.secretRequests.channelId, ids), eq(schema.secretRequests.status, "pending")))
     .groupBy(schema.secretRequests.channelId);
   const routines = await d
     .select({ channelId: schema.routines.postToChannelId, n: sql<number>`count(*)::int` })
     .from(schema.routines)
-    .where(and(inArray(schema.routines.postToChannelId, ids), eq(schema.routines.deleted, false)))
+    .where(mine(schema.routines, inArray(schema.routines.postToChannelId, ids), eq(schema.routines.deleted, false)))
     .groupBy(schema.routines.postToChannelId);
   // The current topic's conversation per channel: the owner's (Home, DMs) or the lead's (topics).
   const convs = await d
@@ -53,7 +55,7 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
       createdAt: schema.conversations.createdAt,
     })
     .from(schema.conversations)
-    .where(and(inArray(schema.conversations.channelId, ids), eq(schema.conversations.kind, "channel")))
+    .where(inWs(schema.conversations, inArray(schema.conversations.channelId, ids), eq(schema.conversations.kind, "channel")))
     .orderBy(desc(schema.conversations.createdAt));
   const contextOf = (r: ChannelRow) => {
     const agentId = r.kind === "topic" ? r.leadAgentId : r.agentId;
@@ -78,7 +80,7 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
       workingFolder: r.workingFolder,
       archived: r.archived,
       unread: unread.has(r.id),
-      lastReadPostId: r.lastReadPostId ?? null,
+      lastReadPostId: marks.get(r.id) ?? null,
       working: working.some((w) => w.channelId === r.id),
       waitingCount:
         (waiting.find((w) => w.channelId === r.id)?.n ?? 0) + (secretsWaiting.find((w) => w.channelId === r.id)?.n ?? 0),
@@ -95,10 +97,10 @@ export const getChannel = async (id: string) => {
 };
 
 export const listChannels = async () => {
-  const rows = await db().select().from(schema.channels).orderBy(schema.channels.createdAt);
+  const rows = await db().select().from(schema.channels).where(mine(schema.channels)).orderBy(schema.channels.createdAt);
   // Hide DMs of deleted agents.
   const deleted = new Set(
-    (await db().select().from(schema.agents).where(eq(schema.agents.deleted, true))).map((a) => a.dmChannelId),
+    (await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.deleted, true)))).map((a) => a.dmChannelId),
   );
   return toChannels(rows.filter((r) => !deleted.has(r.id)));
 };
@@ -135,6 +137,7 @@ export const createPost = async (p: NewPost): Promise<Post> => {
   const [row] = await db()
     .insert(schema.posts)
     .values({
+      ...tenant(),
       id: newId("post"),
       channelId: p.channelId,
       kind: p.kind,
@@ -162,7 +165,7 @@ export const createPost = async (p: NewPost): Promise<Post> => {
 };
 
 export const updatePost = async (id: string, patch: Partial<typeof schema.posts.$inferInsert>) => {
-  const [row] = await db().update(schema.posts).set(patch).where(eq(schema.posts.id, id)).returning();
+  const [row] = await db().update(schema.posts).set(patch).where(inWs(schema.posts, eq(schema.posts.id, id))).returning();
   if (row) bus.publish({ type: "post.updated", post: toPost(row) });
   return row ? toPost(row) : null;
 };
@@ -176,10 +179,10 @@ export const joinChannel = async (channelId: string, agentId: string) => {
   const existing = await d
     .select()
     .from(schema.channelMembers)
-    .where(and(eq(schema.channelMembers.channelId, channelId), eq(schema.channelMembers.agentId, agentId)));
+    .where(inWs(schema.channelMembers, eq(schema.channelMembers.channelId, channelId), eq(schema.channelMembers.agentId, agentId)));
   if (existing.length > 0) return false;
-  await d.insert(schema.channelMembers).values({ channelId, agentId }).onConflictDoNothing();
-  const [agent] = await d.select().from(schema.agents).where(eq(schema.agents.id, agentId));
+  await d.insert(schema.channelMembers).values({ ...tenant(), channelId, agentId }).onConflictDoNothing();
+  const [agent] = await d.select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, agentId)));
   await systemNote(channelId, `${agent?.name ?? "An agent"} joined`);
   await publishChannel(channelId);
   return true;
@@ -187,8 +190,8 @@ export const joinChannel = async (channelId: string, agentId: string) => {
 
 export const timelinePosts = async (channelId: string, before: string | null, limit: number) => {
   const where = before
-    ? and(eq(schema.posts.channelId, channelId), lt(schema.posts.id, before))
-    : eq(schema.posts.channelId, channelId);
+    ? inWs(schema.posts, eq(schema.posts.channelId, channelId), lt(schema.posts.id, before))
+    : inWs(schema.posts, eq(schema.posts.channelId, channelId));
   const rows = await db().select().from(schema.posts).where(where).orderBy(desc(schema.posts.id)).limit(limit + 1);
   const hasMore = rows.length > limit;
   return { posts: rows.slice(0, limit).reverse().map(toPost), hasMore };
@@ -199,5 +202,5 @@ export const activeRunsIn = async (channelId: string): Promise<Run[]> =>
     await db()
       .select()
       .from(schema.runs)
-      .where(and(eq(schema.runs.channelId, channelId), inArray(schema.runs.status, ACTIVE_RUN)))
+      .where(inWs(schema.runs, eq(schema.runs.channelId, channelId), inArray(schema.runs.status, ACTIVE_RUN)))
   ).map(toRun);

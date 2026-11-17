@@ -7,6 +7,11 @@ import { drizzle as drizzlePg } from "drizzle-orm/postgres-js";
 import { migrate as migratePg } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import * as schema from "./schema";
+import { guardQuery } from "./scope";
+import { asSystem } from "../lib/tenant";
+
+/** Every query passes the tenant guard (a no-op unless a test installed it). */
+const logger = { logQuery: (query: string) => guardQuery(query) };
 
 export type DB = PgliteDatabase<typeof schema>;
 
@@ -20,6 +25,11 @@ export const db = (): DB => {
   return current;
 };
 
+/** Tests: use an already-migrated database. */
+export const setDbForTests = (d: DB) => {
+  current = d;
+};
+
 /**
  * Opens the database and runs migrations. `url` empty = PGlite file at `dataDir`;
  * "memory://" = in-memory PGlite (tests); otherwise a Postgres URL.
@@ -27,8 +37,8 @@ export const db = (): DB => {
 export const initDb = async (opts: { url: string; dataDir?: string }): Promise<DB> => {
   if (opts.url && !opts.url.startsWith("memory://")) {
     const client = postgres(opts.url, { max: 10 });
-    const d = drizzlePg(client, { schema });
-    await migratePg(d, { migrationsFolder });
+    const d = drizzlePg(client, { schema, logger });
+    await asSystem(() => migratePg(d, { migrationsFolder }));
     current = d as unknown as DB;
     return current;
   }
@@ -40,8 +50,8 @@ export const initDb = async (opts: { url: string; dataDir?: string }): Promise<D
     mkdirSync(dir, { recursive: true });
     client = new PGlite(dir);
   }
-  const d = drizzlePglite(client, { schema });
-  await migratePglite(d, { migrationsFolder });
+  const d = drizzlePglite(client, { schema, logger });
+  await asSystem(() => migratePglite(d, { migrationsFolder }));
   current = d;
   return d;
 };

@@ -1,11 +1,13 @@
 import { Hono } from "hono";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { EV, Trigger, UpsertRoutineBody } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { inWs, mine } from "../db/scope";
 import { sha256 } from "../lib/crypto";
 import { appendLedger } from "../lib/ledger";
+import { asSystem, eventActor, withActor } from "../lib/tenant";
 import { isValidCron, nextRuns, scheduleText } from "../lib/schedule";
 import { send } from "../inngest/client";
 import { getAgentRow } from "../services/agents";
@@ -36,7 +38,7 @@ export const routinesApi = new Hono()
   .get("/routines", async (c) => {
     const agentId = c.req.query("agentId");
     const channelId = c.req.query("channelId");
-    const rows = await db().select().from(schema.routines).where(eq(schema.routines.deleted, false)).orderBy(schema.routines.createdAt);
+    const rows = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.deleted, false))).orderBy(schema.routines.createdAt);
     return c.json(rows.filter((r) => (!agentId || r.agentId === agentId) && (!channelId || r.postToChannelId === channelId)).map(toRoutine));
   })
   .post("/routines", async (c) => {
@@ -73,7 +75,7 @@ export const routinesApi = new Hono()
         // A routine's autonomy level can be set only by the user (this API is the user).
         ...(b.autonomy !== undefined ? { autonomy: b.autonomy } : {}),
       })
-      .where(eq(schema.routines.id, r.id))
+      .where(mine(schema.routines, eq(schema.routines.id, r.id)))
       .returning();
     // A new trigger starts its watch over: the next poll sets a fresh baseline.
     if (b.trigger) await resetWatch(r.id);
@@ -108,7 +110,7 @@ export const routinesApi = new Hono()
     return c.json({ runId: res.runId });
   })
   .post("/routines/:id/pause", async (c) => {
-    const [row] = await db().update(schema.routines).set({ paused: true, pausedReason: null }).where(eq(schema.routines.id, c.req.param("id"))).returning();
+    const [row] = await db().update(schema.routines).set({ paused: true, pausedReason: null }).where(mine(schema.routines, eq(schema.routines.id, c.req.param("id")))).returning();
     if (!row) throw notFound("Routine");
     publishRoutine(row);
     return c.json(toRoutine(row));
@@ -121,7 +123,7 @@ export const routinesApi = new Hono()
     const [row] = await db()
       .update(schema.routines)
       .set({ paused: false, pausedReason: null, resumesAt: null, lastSlot: now.toISOString(), nextRunAt: nextRuns(r.trigger, now, 1)[0] ?? null })
-      .where(eq(schema.routines.id, r.id))
+      .where(mine(schema.routines, eq(schema.routines.id, r.id)))
       .returning();
     // Nor does it replay events from while it was paused: the watch sets a new baseline.
     await resetWatch(r.id);
@@ -129,7 +131,7 @@ export const routinesApi = new Hono()
     return c.json(toRoutine(row!));
   })
   .delete("/routines/:id", async (c) => {
-    const [row] = await db().update(schema.routines).set({ deleted: true, paused: true }).where(eq(schema.routines.id, c.req.param("id"))).returning();
+    const [row] = await db().update(schema.routines).set({ deleted: true, paused: true }).where(mine(schema.routines, eq(schema.routines.id, c.req.param("id")))).returning();
     if (!row) throw notFound("Routine");
     await resetWatch(row.id);
     await appendLedger({ kind: "routine", summary: `Routine deleted: ${row.name}`, actor: "user", ref: { type: "routine", id: row.id } });
@@ -150,16 +152,16 @@ export const routinesApi = new Hono()
     if (r.trigger.type !== "events") throw bad("Only routines on events can check for new events.");
     if (r.paused) throw bad("Resume the routine first.");
     const slot = `check-${Date.now()}`;
-    await send({ name: EV.watchPoll, id: `${r.id}:${slot}`, data: { routineId: r.id, slot } });
+    await send({ name: EV.watchPoll, id: `${r.id}:${slot}`, data: { actor: eventActor(), routineId: r.id, slot } });
     return c.json({ ok: true });
   })
   .post("/waits/:id/cancel", async (c) => {
     const [row] = await db()
       .update(schema.waits)
       .set({ status: "cancelled" })
-      .where(and(eq(schema.waits.id, c.req.param("id")), eq(schema.waits.status, "waiting")))
+      .where(inWs(schema.waits, eq(schema.waits.id, c.req.param("id")), eq(schema.waits.status, "waiting")))
       .returning();
-    const [w] = row ? [row] : await db().select().from(schema.waits).where(eq(schema.waits.id, c.req.param("id")));
+    const [w] = row ? [row] : await db().select().from(schema.waits).where(inWs(schema.waits, eq(schema.waits.id, c.req.param("id"))));
     if (!w) throw notFound("Wait");
     if (row) await send({ name: EV.waitCancelled, data: { waitId: row.id } });
     bus.publish({ type: "wait.updated", wait: toWait(w) });
@@ -168,11 +170,14 @@ export const routinesApi = new Hono()
 
 /** Webhook trigger (stub-level): secret-protected, starts a tainted run. Mounted at /api/hooks. */
 export const hooksApi = new Hono().post("/routines/:id", async (c) => {
-  const r = await getRoutineRow(c.req.param("id"));
-  if (!r || r.trigger.type !== "webhook" || !r.webhookSecretHash || r.paused) throw notFound("Webhook");
+  // Unauthenticated: the secret is the credential. The lookup crosses workspaces; the rest runs as the routine's owner.
+  const [r] = await asSystem(() => db().select().from(schema.routines).where(eq(schema.routines.id, c.req.param("id"))));
+  if (!r || r.deleted || r.trigger.type !== "webhook" || !r.webhookSecretHash || r.paused) throw notFound("Webhook");
   const given = sha256(c.req.header("x-innbot-secret") ?? c.req.query("secret") ?? "");
   if (!timingSafeEqual(Buffer.from(given), Buffer.from(r.webhookSecretHash))) return c.json({ error: { code: "forbidden", message: "Bad secret." } }, 403);
   const slot = `hook-${Math.floor(Date.now() / 1000)}`;
-  await send({ name: EV.routineFire, id: `${r.id}:${slot}`, data: { routineId: r.id, slot, manual: false } });
+  await withActor({ orgId: r.orgId, userId: r.ownerUserId, role: "member" }, () =>
+    send({ name: EV.routineFire, id: `${r.id}:${slot}`, data: { actor: eventActor(), routineId: r.id, slot, manual: false } }),
+  );
   return c.json({ ok: true });
 });

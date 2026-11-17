@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@clerk/react": "^6.18.8",
     "@innbot/shared": "workspace:*",
     "inngest": "4.26.3-agents.19",
     "lucide-react": "^1.73.0",

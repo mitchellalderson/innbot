@@ -3,9 +3,11 @@
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { EV, type MessageEventData } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { inWs, mine } from "../db/scope";
 import { bus } from "../lib/bus";
 import { sha256 } from "../lib/crypto";
 import { truncate } from "../lib/ids";
+import { asSystem, eventActor, fromEventActor, withActor } from "../lib/tenant";
 import { dueSlot, nextRuns } from "../lib/schedule";
 import { systemNote } from "../services/channels";
 import { startAgentWork } from "../services/dispatch";
@@ -34,27 +36,33 @@ export const routineScheduler = inngest.createFunction(
     const fires = await step.run("scan", async () => {
       const d = db();
       const now = new Date();
+      // The scans cross workspaces; each per-row action runs as the routine's owner.
+      const as = (r: { orgId: string; ownerUserId: string }) => ({ orgId: r.orgId, userId: r.ownerUserId, role: "member" as const });
       // Budget pauses end at the next local day.
-      const resumed = await d
-        .update(schema.routines)
-        .set({ paused: false, pausedReason: null, resumesAt: null })
-        .where(and(eq(schema.routines.pausedReason, "budget"), lt(schema.routines.resumesAt, now)))
-        .returning();
-      resumed.forEach(publishRoutine);
+      const resumed = await asSystem(() =>
+        d
+          .update(schema.routines)
+          .set({ paused: false, pausedReason: null, resumesAt: null })
+          .where(and(eq(schema.routines.pausedReason, "budget"), lt(schema.routines.resumesAt, now)))
+          .returning(),
+      );
+      for (const r of resumed) withActor(as(r), () => publishRoutine(r));
 
-      const rows = await d.select().from(schema.routines).where(and(eq(schema.routines.paused, false), eq(schema.routines.deleted, false)));
-      const out: { routineId: string; slot: string }[] = [];
+      const rows = await asSystem(() => d.select().from(schema.routines).where(and(eq(schema.routines.paused, false), eq(schema.routines.deleted, false))));
+      const out: { routineId: string; slot: string; orgId: string; ownerUserId: string }[] = [];
       for (const r of rows) {
         const after = r.lastSlot ? new Date(r.lastSlot) : r.createdAt;
         const slot = dueSlot(r.trigger, after, now);
         if (!slot) continue;
-        out.push({ routineId: r.id, slot });
-        const [row] = await d
-          .update(schema.routines)
-          .set({ lastSlot: slot, nextRunAt: nextRuns(r.trigger, now, 1)[0] ?? null })
-          .where(eq(schema.routines.id, r.id))
-          .returning();
-        if (row) publishRoutine(row);
+        out.push({ routineId: r.id, slot, orgId: r.orgId, ownerUserId: r.ownerUserId });
+        await withActor(as(r), async () => {
+          const [row] = await d
+            .update(schema.routines)
+            .set({ lastSlot: slot, nextRunAt: nextRuns(r.trigger, now, 1)[0] ?? null })
+            .where(mine(schema.routines, eq(schema.routines.id, r.id)))
+            .returning();
+          if (row) publishRoutine(row);
+        });
       }
       return out;
     });
@@ -62,23 +70,31 @@ export const routineScheduler = inngest.createFunction(
       // A run cannot start twice for the same slot: the event id is routineId:slot.
       await step.sendEvent(
         "fire",
-        fires.map((f) => ({ name: EV.routineFire, id: `${f.routineId}:${f.slot}`, data: { routineId: f.routineId, slot: f.slot, manual: false } })),
+        fires.map((f) => ({
+          name: EV.routineFire,
+          id: `${f.routineId}:${f.slot}`,
+          data: { actor: { orgId: f.orgId, initiatorUserId: f.ownerUserId }, routineId: f.routineId, slot: f.slot, manual: false },
+        })),
       );
     }
     await step.run("housekeeping", async () => {
       await releaseDeliveries();
       // Safety net: a run whose end we never heard about must not spin forever (§9 lesson).
-      const stale = await db()
-        .select()
-        .from(schema.runs)
-        .where(and(inArray(schema.runs.status, ["queued", "running"]), lt(schema.runs.startedAt, new Date(Date.now() - STALE_RUN_MS))));
-      for (const r of stale) await finishRun(r.id, "interrupted", "Lost track of this run.");
-      const expired = await db()
-        .update(schema.outbox)
-        .set({ status: "expired" })
-        .where(and(eq(schema.outbox.status, "queued"), lt(schema.outbox.expiresAt, new Date())))
-        .returning();
-      for (const o of expired) bus.publish({ type: "outbox.updated", item: toOutbox(o) });
+      const stale = await asSystem(() =>
+        db()
+          .select()
+          .from(schema.runs)
+          .where(and(inArray(schema.runs.status, ["queued", "running"]), lt(schema.runs.startedAt, new Date(Date.now() - STALE_RUN_MS)))),
+      );
+      for (const r of stale) await withActor({ orgId: r.orgId, userId: r.initiatorUserId, role: "member" }, () => finishRun(r.id, "interrupted", "Lost track of this run."));
+      const expired = await asSystem(() =>
+        db()
+          .update(schema.outbox)
+          .set({ status: "expired" })
+          .where(and(eq(schema.outbox.status, "queued"), lt(schema.outbox.expiresAt, new Date())))
+          .returning(),
+      );
+      for (const o of expired) withActor({ orgId: o.orgId, userId: o.initiatorUserId, role: "member" }, () => bus.publish({ type: "outbox.updated", item: toOutbox(o) }));
     });
     return { fired: fires.length };
   },
@@ -98,7 +114,7 @@ export const routineRun = inngest.createFunction(
     const events = event.data.events ?? [];
     const moreEvents = event.data.moreEvents ?? 0;
     const pre = await step.run("check", async () => {
-      const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, routineId));
+      const [r] = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.id, routineId)));
       if (!r || r.deleted) return { go: false as const, why: "gone" };
       if (r.paused && !manual) return { go: false as const, why: "paused" };
       // "Run now" is not blocked by caps, but counts.
@@ -114,9 +130,9 @@ export const routineRun = inngest.createFunction(
         try {
           const res = await fetch(r.gate, { signal: AbortSignal.timeout(15_000) });
           const h = sha256(await res.text());
-          await db().update(schema.routines).set({ gateState: h }).where(eq(schema.routines.id, routineId));
+          await db().update(schema.routines).set({ gateState: h }).where(mine(schema.routines, eq(schema.routines.id, routineId)));
           if (res.ok && r.gateState === h) {
-            await db().update(schema.routines).set({ lastRun: { at: new Date().toISOString(), status: "quiet", postId: null } }).where(eq(schema.routines.id, routineId));
+            await db().update(schema.routines).set({ lastRun: { at: new Date().toISOString(), status: "quiet", postId: null } }).where(mine(schema.routines, eq(schema.routines.id, routineId)));
             return { go: false as const, why: "gate: nothing changed" };
           }
         } catch {
@@ -145,7 +161,7 @@ export const watchScheduler = inngest.createFunction(
     if (due.length) {
       await step.sendEvent(
         "poll",
-        due.map((d) => ({ name: EV.watchPoll, id: `${d.routineId}:${d.slot}`, data: d })),
+        due.map((d) => ({ name: EV.watchPoll, id: `${d.routineId}:${d.slot}`, data: { actor: d.actor, routineId: d.routineId, slot: d.slot } })),
       );
     }
     return { polled: due.length };
@@ -179,7 +195,7 @@ export const watchPollRun = inngest.createFunction(
     await step.sendEvent("fire", {
       name: EV.routineFire,
       id: `${routineId}:${fireSlot}`,
-      data: { routineId, slot: fireSlot, manual: false, events: rec.events, moreEvents: rec.more },
+      data: { actor: eventActor(), routineId, slot: fireSlot, manual: false, events: rec.events, moreEvents: rec.more },
     });
     return { status: rec.status, events: rec.events.length + rec.more };
   },
@@ -197,7 +213,7 @@ export const waitRunner = inngest.createFunction(
   async ({ event, step }) => {
     const waitId = event.data.waitId;
     const w = await step.run("load", async () => {
-      const [row] = await db().select().from(schema.waits).where(eq(schema.waits.id, waitId));
+      const [row] = await db().select().from(schema.waits).where(inWs(schema.waits, eq(schema.waits.id, waitId)));
       return row ? { ...row, expiresAt: row.expiresAt.toISOString(), spec: row.spec as { minutes: number | null; url: string | null; contains: string | null } } : null;
     });
     if (!w || w.status !== "waiting") return { skipped: true };
@@ -232,7 +248,7 @@ export const waitRunner = inngest.createFunction(
       const [row] = await db()
         .update(schema.waits)
         .set({ status: outcome.fired ? "fired" : "expired" })
-        .where(and(eq(schema.waits.id, waitId), eq(schema.waits.status, "waiting")))
+        .where(inWs(schema.waits, eq(schema.waits.id, waitId), eq(schema.waits.status, "waiting")))
         .returning();
       if (!row) return { skipped: "cancelled" };
       bus.publish({ type: "wait.updated", wait: toWait(row) });
@@ -260,12 +276,13 @@ export const outboxExecute = inngest.createFunction(
   { id: "outbox-execute", name: "Outbox write", triggers: [outboxApproved], idempotency: "event.data.outboxId" },
   async ({ event, step }) => {
     return step.run("execute", async () => {
-      const [item] = await db().select().from(schema.outbox).where(eq(schema.outbox.id, event.data.outboxId));
+      const [item] = await db().select().from(schema.outbox).where(inWs(schema.outbox, eq(schema.outbox.id, event.data.outboxId)));
       if (!item || item.status !== "approved") return { skipped: true };
       const run = await getRunRow(item.runId);
       const conv = await getConversation(item.conversationId);
       if (!run || !conv) return { skipped: true };
       const data: MessageEventData = {
+        actor: eventActor(),
         conversationId: run.conversationId,
         agentId: run.agentId,
         configVersion: run.configVersion,
@@ -292,7 +309,7 @@ export const outboxExecute = inngest.createFunction(
         status = "failed";
         result = String((err as Error)?.message ?? err);
       }
-      const [row] = await db().update(schema.outbox).set({ status, result: truncate(result, 4000) }).where(eq(schema.outbox.id, item.id)).returning();
+      const [row] = await db().update(schema.outbox).set({ status, result: truncate(result, 4000) }).where(inWs(schema.outbox, eq(schema.outbox.id, item.id))).returning();
       if (row) bus.publish({ type: "outbox.updated", item: toOutbox(row) });
       await systemNote(item.channelId, status === "done" ? `Done: ${item.summary}` : `Failed: ${item.summary}. ${truncate(result, 200)}`);
       return { status };
@@ -331,8 +348,11 @@ export const fileExtract = inngest.createFunction(
     retries: 2,
     idempotency: "event.data.fileId",
     onFailure: async ({ event, error }) => {
-      const fileId = (event.data as { event?: { data?: { fileId?: string } } }).event?.data?.fileId;
-      if (fileId) await markFailed(fileId, plainExtractError(error.message));
+      const orig = (event.data as { event?: { data?: { fileId?: string; actor?: Parameters<typeof fromEventActor>[0] } } }).event?.data;
+      if (!orig?.fileId) return;
+      const fileId = orig.fileId;
+      const fail = () => markFailed(fileId, plainExtractError(error.message));
+      await (orig.actor ? withActor(fromEventActor(orig.actor), fail) : fail());
     },
   },
   async ({ event, step }) => step.run("extract", () => extractAndStore(event.data.fileId)),

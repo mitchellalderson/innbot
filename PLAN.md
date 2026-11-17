@@ -78,9 +78,20 @@ paired devices, code mode, skills auto-offer, security audit.
 - **Telegram and all chat gateways** (spec §5.6, §2.6 "chat gateways", §4.1 "sent to a chat target"):
   not built, not stubbed. Routines post to channels only; "Also send to" stays hidden.
 
-## Decided, not yet built
-- **Accounts and orgs with Clerk** (research: `docs/research/accounts-and-orgs.md`): users own agents
-  and can share them; channels hold both people and agents.
+## Accounts and orgs with Clerk
+Research and decisions: `docs/research/accounts-and-orgs.md`.
+- **Phase 1 built** (branch `claude/accounts-phase-1-*`):
+  - `AUTH_MODE=none|clerk`, our own Hono middleware (`lib/auth.ts`).
+  - JIT users, workspaces and memberships, with the first sign-in claiming `usr_local`/`ws_local`.
+  - `orgId` on every table, plus owner columns.
+  - The tenant layer: `lib/tenant.ts` (AsyncLocalStorage actor), `db/scope.ts` (`inWs`/`mine`), and an Inngest `TenantMiddleware` that carries `event.data.actor`.
+  - Per-user settings, providers, secrets (v2 with AAD), memory, files and spend.
+  - A per-workspace ledger chain.
+  - Per-user live channels.
+  - Clerk sign-in, a workspace switcher and sign-out on the web.
+  - Phase 1 keeps everything a user makes private to them inside a workspace.
+- **Next (phase 2):** sharing agents for use only, people in channels (mentions-only), per-channel live topics, a KMS key-encryption key with per-scope data keys, and S3 ACLs.
+- Decided, still to build: users own agents and can share them; channels hold both people and agents.
   - Decided 2026-11-17: shared agents can be talked to, never configured; no credential lending
     (everyone brings their own keys; the owner keeps the agent and its connectors); model keys are
     per user; in channels with several people agents answer only when @mentioned; a member who

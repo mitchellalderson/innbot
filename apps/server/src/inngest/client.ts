@@ -3,33 +3,37 @@ import { env } from "../env";
 import { sandboxMiddleware } from "inngest/experimental";
 import { createAgents } from "inngest/experimental/agents";
 import { z } from "zod";
-import { ApprovalAnsweredData, EV, MessageEventData, RoutineFireData, WatchPollData } from "@innbot/shared";
+import { ApprovalAnsweredData, EV, EventActor, MessageEventData, RoutineFireData, WatchPollData } from "@innbot/shared";
+import { TenantMiddleware } from "./tenantMiddleware";
 
 // sandboxMiddleware() adds step.sandbox, which the Lua connector driver uses (spec §3, PLAN.md).
-export const inngest = new Inngest({ id: "innbot", isDev: env.inngestDev, middleware: [sandboxMiddleware()] });
+// TenantMiddleware runs every function and step as the actor its event names (accounts, phase 1).
+export const inngest = new Inngest({ id: "innbot", isDev: env.inngestDev, middleware: [TenantMiddleware, sandboxMiddleware()] });
+
+const actor = EventActor.optional();
 export const agents = createAgents(inngest);
 
 // Typed events, wrapped from the shared contract.
 export const messageSent = eventType(EV.message, { schema: MessageEventData });
 export const approvalAnswered = eventType(EV.approvalAnswered, { schema: ApprovalAnsweredData });
 export const secretAnswered = eventType(EV.secretAnswered, {
-  schema: z.object({ requestId: z.string(), status: z.enum(["set", "skipped"]) }),
+  schema: z.object({ actor, requestId: z.string(), status: z.enum(["set", "skipped"]) }),
 });
 export const routineFire = eventType(EV.routineFire, { schema: RoutineFireData });
 export const watchPoll = eventType(EV.watchPoll, { schema: WatchPollData });
-export const waitCreated = eventType(EV.waitCreated, { schema: z.object({ waitId: z.string() }) });
-export const waitCancelled = eventType(EV.waitCancelled, { schema: z.object({ waitId: z.string() }) });
-export const runStop = eventType(EV.runStop, { schema: z.object({ runId: z.string(), conversationId: z.string() }) });
+export const waitCreated = eventType(EV.waitCreated, { schema: z.object({ actor, waitId: z.string() }) });
+export const waitCancelled = eventType(EV.waitCancelled, { schema: z.object({ actor, waitId: z.string() }) });
+export const runStop = eventType(EV.runStop, { schema: z.object({ actor, runId: z.string(), conversationId: z.string() }) });
 export const outboxApproved = eventType(EV.outboxApproved, {
-  schema: z.object({ outboxId: z.string(), input: z.unknown() }),
+  schema: z.object({ actor, outboxId: z.string(), input: z.unknown() }),
 });
 
-export const fileUploaded = eventType(EV.fileUploaded, { schema: z.object({ fileId: z.string() }) });
+export const fileUploaded = eventType(EV.fileUploaded, { schema: z.object({ actor, fileId: z.string() }) });
 
 /** New topic: write the carry-over for the new sessions (§5.1). Server-internal. */
 export const TOPIC_SUMMARIZE = "innbot/topic.summarize";
 export const topicSummarize = eventType(TOPIC_SUMMARIZE, {
-  schema: z.object({ channelId: z.string(), sessionIds: z.array(z.string()) }),
+  schema: z.object({ actor, channelId: z.string(), sessionIds: z.array(z.string()) }),
 });
 
 /** Send an event from outside a function (API routes). */

@@ -1,6 +1,8 @@
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { Agent, AgentConfig, AgentSummary, FleetStatus } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { readMarkers } from "./channelReads";
+import { inWs, mine, owned, tenant } from "../db/scope";
 import { bus } from "../lib/bus";
 import { newId, slugify } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
@@ -38,7 +40,7 @@ export const avatarFor = (seed: string) => {
 type AgentRow = typeof schema.agents.$inferSelect;
 
 export const getAgentRow = async (id: string) => {
-  const [row] = await db().select().from(schema.agents).where(eq(schema.agents.id, id));
+  const [row] = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, id)));
   return row ?? null;
 };
 
@@ -46,7 +48,7 @@ export const configAt = async (agentId: string, version: number): Promise<AgentC
   const [row] = await db()
     .select()
     .from(schema.agentConfigVersions)
-    .where(and(eq(schema.agentConfigVersions.agentId, agentId), eq(schema.agentConfigVersions.version, version)));
+    .where(inWs(schema.agentConfigVersions, eq(schema.agentConfigVersions.agentId, agentId), eq(schema.agentConfigVersions.version, version)));
   return row?.config ?? null;
 };
 
@@ -76,12 +78,12 @@ export const getAgent = async (id: string) => {
 };
 
 export const listAgentRows = async (includeDeleted = false) => {
-  const rows = await db().select().from(schema.agents).orderBy(schema.agents.createdAt);
+  const rows = await db().select().from(schema.agents).where(mine(schema.agents)).orderBy(schema.agents.createdAt);
   return includeDeleted ? rows : rows.filter((r) => !r.deleted);
 };
 
 export const defaultAgentRow = async () => {
-  const [row] = await db().select().from(schema.agents).where(eq(schema.agents.isDefault, true));
+  const [row] = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.isDefault, true)));
   return row ?? null;
 };
 
@@ -92,25 +94,25 @@ export const agentSummaries = async (): Promise<AgentSummary[]> => {
   const pendingApprovals = await d
     .select({ agentId: schema.approvals.askingAgentId, n: sql<number>`count(*)::int` })
     .from(schema.approvals)
-    .where(eq(schema.approvals.status, "pending"))
+    .where(inWs(schema.approvals, eq(schema.approvals.status, "pending")))
     .groupBy(schema.approvals.askingAgentId);
   const pendingSecrets = await d
     .select({ agentId: schema.secretRequests.agentId, n: sql<number>`count(*)::int` })
     .from(schema.secretRequests)
-    .where(eq(schema.secretRequests.status, "pending"))
+    .where(inWs(schema.secretRequests, eq(schema.secretRequests.status, "pending")))
     .groupBy(schema.secretRequests.agentId);
   const active = await d
     .select({ agentId: schema.runs.agentId })
     .from(schema.runs)
-    .where(inArray(schema.runs.status, ["queued", "running", "waiting_approval", "waiting_children"]));
+    .where(inWs(schema.runs, inArray(schema.runs.status, ["queued", "running", "waiting_approval", "waiting_children"])));
   const recent = await d
     .select({ agentId: schema.runs.agentId })
     .from(schema.runs)
-    .where(and(eq(schema.runs.status, "completed"), gt(schema.runs.endedAt, new Date(Date.now() - 10 * 60_000))));
+    .where(inWs(schema.runs, eq(schema.runs.status, "completed"), gt(schema.runs.endedAt, new Date(Date.now() - 10 * 60_000))));
   const budget = await d
     .select({ agentId: schema.routines.agentId })
     .from(schema.routines)
-    .where(and(eq(schema.routines.paused, true), eq(schema.routines.pausedReason, "budget")));
+    .where(mine(schema.routines, eq(schema.routines.paused, true), eq(schema.routines.pausedReason, "budget")));
   const dmIds = rows.map((r) => r.dmChannelId);
   const unreadSet = await unreadChannels(dmIds);
 
@@ -150,22 +152,22 @@ export const publishAgent = async (id: string) => {
 export const unreadChannels = async (channelIds: string[]) => {
   if (channelIds.length === 0) return new Set<string>();
   const d = db();
-  const chans = await d.select().from(schema.channels).where(inArray(schema.channels.id, channelIds));
+  const marks = await readMarkers(channelIds);
   const latest = await d
     .select({ channelId: schema.posts.channelId, max: sql<string>`max(${schema.posts.id})` })
     .from(schema.posts)
-    .where(and(inArray(schema.posts.channelId, channelIds), sql`${schema.posts.kind} <> 'user'`))
+    .where(inWs(schema.posts, inArray(schema.posts.channelId, channelIds), sql`${schema.posts.kind} <> 'user'`))
     .groupBy(schema.posts.channelId);
   const out = new Set<string>();
   for (const l of latest) {
-    const ch = chans.find((c) => c.id === l.channelId);
-    if (ch && l.max && (!ch.lastReadPostId || l.max > ch.lastReadPostId)) out.add(ch.id);
+    const seen = marks.get(l.channelId) ?? null;
+    if (l.max && (!seen || l.max > seen)) out.add(l.channelId);
   }
   return out;
 };
 
 const uniqueSlug = async (base: string) => {
-  const rows = await db().select({ slug: schema.agents.slug }).from(schema.agents);
+  const rows = await db().select({ slug: schema.agents.slug }).from(schema.agents).where(mine(schema.agents));
   const taken = new Set(rows.map((r) => r.slug));
   let slug = base;
   for (let i = 2; taken.has(slug); i++) slug = `${base}-${i}`;
@@ -223,6 +225,7 @@ export const createAgent = async (input: {
 
   await d.transaction(async (tx) => {
     await tx.insert(schema.agents).values({
+      ...owned(),
       id,
       slug,
       name: input.name,
@@ -233,29 +236,30 @@ export const createAgent = async (input: {
       dmChannelId: dmId,
       configVersion: 1,
     });
-    await tx.insert(schema.agentConfigVersions).values({ agentId: id, version: 1, config });
+    await tx.insert(schema.agentConfigVersions).values({ ...tenant(), agentId: id, version: 1, config });
     await tx.insert(schema.channels).values({
+      ...owned(),
       id: dmId,
       kind: input.isDefault ? "home" : "dm",
       title: input.isDefault ? "Home" : input.name,
       agentId: id,
       leadAgentId: id,
     });
-    await tx.insert(schema.channelMembers).values({ channelId: dmId, agentId: id });
+    await tx.insert(schema.channelMembers).values({ ...tenant(), channelId: dmId, agentId: id });
     // Other starter agents can now hand work to this one too.
     if (starter) {
       for (const otherId of canHandTo) {
-        const other = await tx.select().from(schema.agents).where(eq(schema.agents.id, otherId));
+        const other = await tx.select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, otherId)));
         const o = other[0];
         if (!o) continue;
         const [cv] = await tx
           .select()
           .from(schema.agentConfigVersions)
-          .where(and(eq(schema.agentConfigVersions.agentId, otherId), eq(schema.agentConfigVersions.version, o.configVersion)));
+          .where(inWs(schema.agentConfigVersions, eq(schema.agentConfigVersions.agentId, otherId), eq(schema.agentConfigVersions.version, o.configVersion)));
         if (!cv || cv.config.canHandTo.includes(id)) continue;
         const next = { ...cv.config, canHandTo: [...cv.config.canHandTo, id] };
-        await tx.insert(schema.agentConfigVersions).values({ agentId: otherId, version: o.configVersion + 1, config: next });
-        await tx.update(schema.agents).set({ configVersion: o.configVersion + 1, updatedAt: new Date() }).where(eq(schema.agents.id, otherId));
+        await tx.insert(schema.agentConfigVersions).values({ ...tenant(), agentId: otherId, version: o.configVersion + 1, config: next });
+        await tx.update(schema.agents).set({ configVersion: o.configVersion + 1, updatedAt: new Date() }).where(mine(schema.agents, eq(schema.agents.id, otherId)));
       }
     }
   });
@@ -275,7 +279,7 @@ export const updateAgentConfig = async (id: string, patch: Partial<AgentConfig>,
   const next = { ...current, ...patch, toolScope: { ...current.toolScope, ...(patch.toolScope ?? {}) } };
   const version = hasConfig ? row.configVersion + 1 : row.configVersion;
   await db().transaction(async (tx) => {
-    if (hasConfig) await tx.insert(schema.agentConfigVersions).values({ agentId: id, version, config: next });
+    if (hasConfig) await tx.insert(schema.agentConfigVersions).values({ ...tenant(), agentId: id, version, config: next });
     await tx
       .update(schema.agents)
       .set({
@@ -285,9 +289,9 @@ export const updateAgentConfig = async (id: string, patch: Partial<AgentConfig>,
         ...(meta.description !== undefined ? { description: meta.description } : {}),
         ...(meta.avatar ? { avatar: meta.avatar } : {}),
       })
-      .where(eq(schema.agents.id, id));
+      .where(mine(schema.agents, eq(schema.agents.id, id)));
     if (meta.name !== undefined && !row.isDefault) {
-      await tx.update(schema.channels).set({ title: meta.name }).where(eq(schema.channels.id, row.dmChannelId));
+      await tx.update(schema.channels).set({ title: meta.name }).where(mine(schema.channels, eq(schema.channels.id, row.dmChannelId)));
     }
   });
   if (patch.autonomyCeiling !== undefined && patch.autonomyCeiling !== current.autonomyCeiling) {
@@ -298,4 +302,4 @@ export const updateAgentConfig = async (id: string, patch: Partial<AgentConfig>,
 };
 
 export const recentlyDoneRuns = async (agentId: string) =>
-  db().select().from(schema.runs).where(eq(schema.runs.agentId, agentId)).orderBy(desc(schema.runs.startedAt)).limit(20);
+  db().select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.agentId, agentId))).orderBy(desc(schema.runs.startedAt)).limit(20);

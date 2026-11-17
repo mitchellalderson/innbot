@@ -1,8 +1,9 @@
 // Living docs: list, read, history, user edit, revert (spec: PLAN.md "Positioning brief", "Audience insights").
 import { Hono } from "hono";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { RevertDocBody, UpdateDocBody } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { inWs } from "../db/scope";
 import { deleteDoc, docDeleteImpact, docHistory, getDocRow, listDocRows, saveDoc, toDoc } from "../services/docs";
 import { bad, body, notFound } from "./http";
 
@@ -36,7 +37,7 @@ export const docsApi = new Hono()
     const [v] = await db()
       .select()
       .from(schema.docVersions)
-      .where(and(eq(schema.docVersions.docId, doc.id), eq(schema.docVersions.id, b.versionId)));
+      .where(inWs(schema.docVersions, eq(schema.docVersions.docId, doc.id), eq(schema.docVersions.id, b.versionId)));
     if (!v) throw bad("That version is not part of this doc.");
     // Reverting keeps the target's verification: an unverified version stays unverified.
     const out = await saveDoc({ docId: doc.id, body: v.body, author: "user", note: `Reverted to version ${v.version}`, unverified: v.unverified });

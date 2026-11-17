@@ -26,8 +26,6 @@ export const filesApi = new Hono()
         const { row, needsExtraction } = await createUpload({
           bytes: new Uint8Array(await file.arrayBuffer()),
           name: file.name,
-          ownerUserId: currentUserId(c),
-          orgId: currentOrgId(c),
           channelId: str(form.channelId),
           conversationId: str(form.conversationId),
         });
@@ -39,12 +37,12 @@ export const filesApi = new Hono()
     },
   )
   .get("/files/:id", async (c) => {
-    const row = await getFileRow(c.req.param("id"), currentUserId(c));
+    const row = await getFileRow(c.req.param("id"), currentUserId());
     if (!row) throw notFound("File");
     return c.json(toFileRef(row));
   })
   .get("/files/:id/content", async (c) => {
-    const row = await getFileRow(c.req.param("id"), currentUserId(c));
+    const row = await getFileRow(c.req.param("id"), currentUserId());
     if (!row) throw notFound("File");
     const bytes = await fileStore().get(row.blobKey);
     if (!bytes) throw notFound("File");
@@ -63,7 +61,7 @@ export const filesApi = new Hono()
     });
   })
   .get("/files/:id/text", async (c) => {
-    const row = await getFileRow(c.req.param("id"), currentUserId(c));
+    const row = await getFileRow(c.req.param("id"), currentUserId());
     if (!row) throw notFound("File");
     const from = Number(c.req.query("from") ?? 0) || 0;
     const to = c.req.query("to") !== undefined ? Number(c.req.query("to")) || 0 : from + READ_SPAN;

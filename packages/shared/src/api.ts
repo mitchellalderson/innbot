@@ -50,6 +50,17 @@ export const BootstrapResponse = z.object({
   modelReady: z.boolean(), // false -> inline setup (§14)
   connectorDriver: z.enum(["inngest-sandbox", "wasm"]),
   features: z.array(z.string()), // hidden-if-absent (§6.10), e.g. "webhooks", "mcp", "gateways"
+  /** Added (accounts): who is signed in and which workspace this bootstrap is for. */
+  account: z
+    .object({
+      authMode: z.enum(["none", "clerk"]),
+      userId: z.string(),
+      workspaceId: z.string(),
+      workspaceName: z.string(),
+      personal: z.boolean(),
+      role: z.enum(["owner", "admin", "member"]),
+    })
+    .optional(),
 });
 
 // ---- Agents ----

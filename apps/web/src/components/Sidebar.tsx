@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
+import { clerkEnabled } from "../lib/auth";
 import {
   Activity,
   Archive,
@@ -23,6 +24,9 @@ import { usd } from "../lib/format";
 import { Avatar, Dot, IconButton, STATUS_WORD, Tooltip, cx } from "./ui";
 import { ConnectionMenu } from "./ConnectionMenu";
 import { NewChannelDialog } from "./NewChannelDialog";
+
+/** Clerk mode only: loaded on demand so a local install never fetches Clerk. */
+const AccountFooter = lazy(() => import("./AccountFooter"));
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const boot = useApp((s) => s.boot);
@@ -186,6 +190,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </div>
 
       <div className="border-t border-subtle px-2 py-2">
+        {clerkEnabled() && (
+          <Suspense fallback={null}>
+            <AccountFooter />
+          </Suspense>
+        )}
         {boot && <Spend usdToday={boot.spendToday.usd} cap={boot.spendToday.capUsd} />}
         <div className="flex items-center gap-1">
           <ConnectionMenu />

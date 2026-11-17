@@ -616,9 +616,12 @@ export type DocVersion = z.infer<typeof DocVersion>;
 export const LedgerEntry = z.object({
   id: Id,
   seq: z.number().int(),
-  kind: z.enum(["approval", "effect", "grant", "activation", "connection", "memory_write", "secret", "routine", "agent", "doc"]),
+  kind: z.enum(["approval", "effect", "grant", "activation", "connection", "memory_write", "secret", "routine", "agent", "doc", "workspace"]),
   summary: z.string(),
   actor: z.string(), // "user" | agent slug
+  /** Added (accounts): the human who did it, and on whose behalf. Absent on entries from before accounts. */
+  actorUserId: z.string().nullable().optional(),
+  initiatorUserId: z.string().nullable().optional(),
   ref: z.object({ type: z.string(), id: Id }).nullable(),
   data: z.unknown(),
   prevHash: z.string(),

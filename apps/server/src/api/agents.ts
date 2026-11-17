@@ -3,6 +3,8 @@ import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { CreateAgentBody, DeleteAgentBody, UpdateAgentBody } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { inWs, mine } from "../db/scope";
+import { eventActor } from "../lib/tenant";
 import { appendLedger } from "../lib/ledger";
 import { oneShot } from "../inngest/models";
 import { toolSpecsFor } from "../inngest/tools";
@@ -51,7 +53,7 @@ export const agentsApi = new Hono()
     const posts = await db()
       .select()
       .from(schema.posts)
-      .where(and(eq(schema.posts.channelId, row.dmChannelId), eq(schema.posts.kind, "user")))
+      .where(inWs(schema.posts, eq(schema.posts.channelId, row.dmChannelId), eq(schema.posts.kind, "user")))
       .orderBy(desc(schema.posts.id))
       .limit(10);
     // Re-infer always gives an answer.
@@ -68,9 +70,9 @@ export const agentsApi = new Hono()
     const row = await getAgentRow(c.req.param("id"));
     if (!row) throw notFound("Agent");
     if (row.isDefault) throw bad("The default agent can't be archived.");
-    await db().update(schema.agents).set({ archived: true, updatedAt: new Date() }).where(eq(schema.agents.id, row.id));
+    await db().update(schema.agents).set({ archived: true, updatedAt: new Date() }).where(mine(schema.agents, eq(schema.agents.id, row.id)));
     // Archive pauses its routines.
-    const paused = await db().update(schema.routines).set({ paused: true, pausedReason: "archived" }).where(and(eq(schema.routines.agentId, row.id), eq(schema.routines.paused, false))).returning();
+    const paused = await db().update(schema.routines).set({ paused: true, pausedReason: "archived" }).where(mine(schema.routines, eq(schema.routines.agentId, row.id), eq(schema.routines.paused, false))).returning();
     paused.forEach(publishRoutine);
     await appendLedger({ kind: "agent", summary: `Archived ${row.name}`, actor: "user", ref: { type: "agent", id: row.id } });
     await publishAgent(row.id);
@@ -79,7 +81,7 @@ export const agentsApi = new Hono()
   .post("/agents/:id/unarchive", async (c) => {
     const row = await getAgentRow(c.req.param("id"));
     if (!row) throw notFound("Agent");
-    await db().update(schema.agents).set({ archived: false, updatedAt: new Date() }).where(eq(schema.agents.id, row.id));
+    await db().update(schema.agents).set({ archived: false, updatedAt: new Date() }).where(mine(schema.agents, eq(schema.agents.id, row.id)));
     await appendLedger({ kind: "agent", summary: `Restored ${row.name}`, actor: "user", ref: { type: "agent", id: row.id } });
     await publishAgent(row.id);
     return c.json(await getAgent(row.id));
@@ -97,27 +99,27 @@ export const agentsApi = new Hono()
       const action = b.routineActions[r.id];
       if (!action) throw bad(`Choose what to do with the routine "${r.name}".`);
       if (action === "delete") {
-        await db().update(schema.routines).set({ deleted: true, paused: true }).where(eq(schema.routines.id, r.id));
+        await db().update(schema.routines).set({ deleted: true, paused: true }).where(mine(schema.routines, eq(schema.routines.id, r.id)));
       } else {
         if (!(await getAgentRow(action.reassignTo))) throw bad("Reassign to an agent that exists.");
-        await db().update(schema.routines).set({ agentId: action.reassignTo }).where(eq(schema.routines.id, r.id));
+        await db().update(schema.routines).set({ agentId: action.reassignTo }).where(mine(schema.routines, eq(schema.routines.id, r.id)));
       }
     }
     // History keeps showing a deleted agent's name.
-    await db().update(schema.agents).set({ deleted: true, archived: true, updatedAt: new Date() }).where(eq(schema.agents.id, id));
-    await db().delete(schema.channelMembers).where(eq(schema.channelMembers.agentId, id));
+    await db().update(schema.agents).set({ deleted: true, archived: true, updatedAt: new Date() }).where(mine(schema.agents, eq(schema.agents.id, id)));
+    await db().delete(schema.channelMembers).where(inWs(schema.channelMembers, eq(schema.channelMembers.agentId, id)));
     await appendLedger({ kind: "agent", summary: `Deleted ${row.name}`, actor: "user", ref: { type: "agent", id } });
     return c.json({ ok: true });
   })
   .get("/agents/:id/recent-work", async (c) => {
     const id = c.req.param("id");
     const d = db();
-    const batches = await d.select().from(schema.subagentBatches).where(eq(schema.subagentBatches.kind, "delegate")).orderBy(desc(schema.subagentBatches.createdAt)).limit(100);
+    const batches = await d.select().from(schema.subagentBatches).where(inWs(schema.subagentBatches, eq(schema.subagentBatches.kind, "delegate"))).orderBy(desc(schema.subagentBatches.createdAt)).limit(100);
     const delegated = batches
       .filter((b) => b.children.some((ch) => ch.agentId === id))
       .slice(0, 20)
       .map((b) => ({ kind: "delegated" as const, title: `Worked on a hand-off`, channelId: b.channelId, postId: null, at: b.createdAt.toISOString() }));
-    const routines = await d.select().from(schema.routines).where(eq(schema.routines.agentId, id));
+    const routines = await d.select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.agentId, id)));
     const routineWork = routines
       .filter((r) => r.lastRun)
       .map((r) => ({ kind: "routine" as const, title: r.name, channelId: r.postToChannelId, postId: r.lastRun!.postId, at: r.lastRun!.at }));
@@ -128,7 +130,7 @@ export const agentsApi = new Hono()
     const rows = await db()
       .select()
       .from(schema.memories)
-      .where(or(and(inArray(schema.memories.scope, ["agent_private", "agent_profile", "shared"]), eq(schema.memories.agentId, id)), eq(schema.memories.scope, "user_profile")))
+      .where(mine(schema.memories, or(and(inArray(schema.memories.scope, ["agent_private", "agent_profile", "shared"]), eq(schema.memories.agentId, id)), eq(schema.memories.scope, "user_profile"))))
       .orderBy(desc(schema.memories.updatedAt));
     return c.json(rows.map(toMemory));
   })
@@ -136,7 +138,7 @@ export const agentsApi = new Hono()
     const a = await getAgent(c.req.param("id"));
     if (!a) throw notFound("Agent");
     const specs = toolSpecsFor({
-      data: { conversationId: "", agentId: a.id, configVersion: a.configVersion, channelId: "", runId: "", text: "", postId: null, from: "user", fromAgentId: null, tainted: false, hops: 0, parent: null, routineId: null },
+      data: { actor: eventActor(), conversationId: "", agentId: a.id, configVersion: a.configVersion, channelId: "", runId: "", text: "", postId: null, from: "user", fromAgentId: null, tainted: false, hops: 0, parent: null, routineId: null },
       agent: (await getAgentRow(a.id))!,
       config: a.config,
       channel: {} as never,
@@ -166,11 +168,11 @@ const deleteImpact = async (id: string) => {
   const row = await getAgentRow(id);
   if (!row) throw notFound("Agent");
   const blockers: string[] = [];
-  const running = await d.select().from(schema.runs).where(and(eq(schema.runs.agentId, id), inArray(schema.runs.status, ACTIVE_RUN)));
+  const running = await d.select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.agentId, id), inArray(schema.runs.status, ACTIVE_RUN)));
   if (running.length) blockers.push(`${row.name} has ${running.length} run${running.length === 1 ? "" : "s"} working. Stop them first.`);
-  const waiting = await d.select().from(schema.outbox).where(and(eq(schema.outbox.agentId, id), eq(schema.outbox.status, "queued")));
+  const waiting = await d.select().from(schema.outbox).where(inWs(schema.outbox, eq(schema.outbox.agentId, id), eq(schema.outbox.status, "queued")));
   if (waiting.length) blockers.push(`${waiting.length} write${waiting.length === 1 ? " is" : "s are"} waiting in the outbox.`);
-  const routines = await d.select().from(schema.routines).where(and(eq(schema.routines.agentId, id), eq(schema.routines.deleted, false)));
+  const routines = await d.select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.agentId, id), eq(schema.routines.deleted, false)));
   return { blockers, routines: routines.map((r) => ({ id: r.id, name: r.name })) };
 };
 

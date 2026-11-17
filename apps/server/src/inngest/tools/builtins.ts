@@ -3,6 +3,8 @@ import { step } from "inngest";
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../../db/client";
+import { inWs, mine as mineOf, tenant } from "../../db/scope";
+import { eventActor, me } from "../../lib/tenant";
 import { bus } from "../../lib/bus";
 import { newId, truncate } from "../../lib/ids";
 import { appendLedger } from "../../lib/ledger";
@@ -29,9 +31,9 @@ const MEMORY_MAX = 2000;
 /** Channels the agent may read and post in: member channels, its DM, the one it is in (§2.2). */
 export const accessibleChannels = async (ctx: RunCtx) => {
   const d = db();
-  const mine = await d.select().from(schema.channelMembers).where(eq(schema.channelMembers.agentId, ctx.agent.id));
-  const ids = new Set([...mine.map((m) => m.channelId), ctx.agent.dmChannelId, ctx.channel.id]);
-  return d.select().from(schema.channels).where(inArray(schema.channels.id, [...ids]));
+  const memberships = await d.select().from(schema.channelMembers).where(inWs(schema.channelMembers, eq(schema.channelMembers.agentId, ctx.agent.id)));
+  const ids = new Set([...memberships.map((m) => m.channelId), ctx.agent.dmChannelId, ctx.channel.id]);
+  return d.select().from(schema.channels).where(mineOf(schema.channels, inArray(schema.channels.id, [...ids])));
 };
 
 const resolveChannel = async (ctx: RunCtx, ref: string | undefined) => {
@@ -66,7 +68,7 @@ export const postToChannel: ToolSpec<{ channel?: string; text: string; needsYou?
     if (!ch) return toolError(`You can't post in ${input.channel}. You can post only in channels you belong to.`);
     const run = await getRunRow(c.runId);
     if ((run?.postsCount ?? 0) >= MAX_POSTS_PER_RUN) return toolError(`Posting limit reached (${MAX_POSTS_PER_RUN} per run).`);
-    const agents = await db().select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents);
+    const agents = await db().select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents).where(mineOf(schema.agents));
     const mentions = parseMentions(input.text, agents);
     const isChild = !!ctx.data.parent;
     const post = await createPost({
@@ -102,12 +104,12 @@ export const searchHistory: ToolSpec<{ query: string; channel?: string; limit?: 
     const rows = await db()
       .select()
       .from(schema.posts)
-      .where(and(inArray(schema.posts.channelId, chans.map((x) => x!.id)), ilike(schema.posts.text, `%${input.query}%`)))
+      .where(inWs(schema.posts, inArray(schema.posts.channelId, chans.map((x) => x!.id)), ilike(schema.posts.text, `%${input.query}%`)))
       .orderBy(desc(schema.posts.id))
       .limit(input.limit ?? 15);
     // Reading a tainted post taints the reader (§2.7).
     if (rows.some((r) => r.tainted)) await taint(c);
-    const agents = await db().select().from(schema.agents);
+    const agents = await db().select().from(schema.agents).where(mineOf(schema.agents));
     return rows.map((r) => ({
       at: r.createdAt.toISOString(),
       channel: chans.find((x) => x!.id === r.channelId)?.slug ?? "dm",
@@ -137,20 +139,20 @@ export const memorySave: ToolSpec<{ text: string; about?: "user" | "work"; share
     const d = db();
     let id: string;
     if (input.about === "user") {
-      const [existing] = await d.select().from(schema.memories).where(eq(schema.memories.scope, "user_profile"));
+      const [existing] = await d.select().from(schema.memories).where(mineOf(schema.memories, eq(schema.memories.scope, "user_profile")));
       const text = existing ? `${existing.text}\n${input.text}` : input.text;
       if (text.length > 4000) return toolError("The profile note about the user is full. Tidy it up before adding more.");
       if (existing) {
-        await d.update(schema.memories).set({ text, unverified: existing.unverified || unverified, updatedAt: new Date() }).where(eq(schema.memories.id, existing.id));
+        await d.update(schema.memories).set({ text, unverified: existing.unverified || unverified, updatedAt: new Date() }).where(mineOf(schema.memories, eq(schema.memories.id, existing.id)));
         id = existing.id;
       } else {
         id = newId("mem");
-        await d.insert(schema.memories).values({ id, scope: "user_profile", text, unverified });
+        await d.insert(schema.memories).values({ ...tenant(), userId: me(), id, scope: "user_profile", text, unverified });
       }
     } else {
       const shared = input.shared ?? c.run.config.memoryMode === "shared";
       id = newId("mem");
-      await d.insert(schema.memories).values({ id, scope: shared ? "shared" : "agent_private", agentId: c.run.agent.id, text: input.text, unverified });
+      await d.insert(schema.memories).values({ ...tenant(), userId: me(), id, scope: shared ? "shared" : "agent_private", agentId: c.run.agent.id, text: input.text, unverified });
     }
     await appendLedger({ kind: "memory_write", summary: `${c.run.agent.name} saved a memory${unverified ? " (unverified)" : ""}`, actor: c.run.agent.slug, ref: { type: "memory", id } });
     await createPost({ channelId: c.run.channel.id, kind: "system", text: `${c.run.agent.name} saved a memory`, runId: c.runId });
@@ -170,7 +172,8 @@ export const memorySearch: ToolSpec<{ query: string }> = {
       .select()
       .from(schema.memories)
       .where(
-        and(
+        mineOf(
+          schema.memories,
           or(
             inArray(schema.memories.scope, ["shared", "user_profile"]),
             and(eq(schema.memories.scope, "agent_private"), eq(schema.memories.agentId, c.run.agent.id)),
@@ -271,14 +274,14 @@ export const requestSecret: ToolSpec<{ name: string; reason: string }> = {
   group: true,
   run: async (input, c) => {
     const req = await step.run("secret-request", async () => {
-      const [existing] = await db().select().from(schema.secrets).where(eq(schema.secrets.name, input.name));
+      const [existing] = await db().select().from(schema.secrets).where(mineOf(schema.secrets, eq(schema.secrets.name, input.name)));
       if (existing) return { already: true as const, id: null };
       let channelId = c.run.channel.id;
       if (c.run.data.parent) channelId = (await getRunRow(c.run.data.parent.runId))?.channelId ?? channelId;
       const id = newId("sec");
       const [row] = await db()
         .insert(schema.secretRequests)
-        .values({ id, runId: c.runId, channelId, agentId: c.run.agent.id, name: input.name, reason: input.reason })
+        .values({ ...tenant(), initiatorUserId: me(), id, runId: c.runId, channelId, agentId: c.run.agent.id, name: input.name, reason: input.reason })
         .returning();
       await createPost({
         channelId,
@@ -302,7 +305,7 @@ export const requestSecret: ToolSpec<{ name: string; reason: string }> = {
     });
     return step.run("secret-resolve", async () => {
       if (ans) return { status: (ans.data as { status: string }).status };
-      const [row] = await db().update(schema.secretRequests).set({ status: "timed_out" }).where(and(eq(schema.secretRequests.id, req.id!), eq(schema.secretRequests.status, "pending"))).returning();
+      const [row] = await db().update(schema.secretRequests).set({ status: "timed_out" }).where(inWs(schema.secretRequests, eq(schema.secretRequests.id, req.id!), eq(schema.secretRequests.status, "pending"))).returning();
       if (row) bus.publish({ type: "secret_request.updated", request: toSecretRequest(row) });
       return { status: row ? "timed_out" : "set" };
     });
@@ -437,6 +440,7 @@ export const proposeChannel: ToolSpec<{ slug: string; title: string; reason: str
   run: async (input, c) => {
     const id = newId("sug");
     await db().insert(schema.channelSuggestions).values({
+      ...tenant(),
       id,
       fromChannelId: c.run.channel.id,
       agentId: c.run.agent.id,
@@ -537,7 +541,7 @@ export const waitUntil: ToolSpec<z.infer<typeof WaitInput>> = {
     const [{ n } = { n: 0 }] = await db()
       .select({ n: sql<number>`count(*)::int` })
       .from(schema.waits)
-      .where(and(eq(schema.waits.agentId, c.run.agent.id), eq(schema.waits.status, "waiting")));
+      .where(inWs(schema.waits, eq(schema.waits.agentId, c.run.agent.id), eq(schema.waits.status, "waiting")));
     if (n >= MAX_WAITS_PER_AGENT) return toolError(`You already have ${MAX_WAITS_PER_AGENT} waits. Cancel one first.`);
     if (input.kind === "delay" && !input.minutes) return toolError("Give minutes for a delay.");
     if (input.kind === "url" && !input.url) return toolError("Give url to check.");
@@ -546,6 +550,7 @@ export const waitUntil: ToolSpec<z.infer<typeof WaitInput>> = {
     const [row] = await db()
       .insert(schema.waits)
       .values({
+        ...tenant(),
         id,
         agentId: c.run.agent.id,
         conversationId: c.run.conv.id,
@@ -558,7 +563,7 @@ export const waitUntil: ToolSpec<z.infer<typeof WaitInput>> = {
       .returning();
     const { toWait } = await import("../../services/map");
     bus.publish({ type: "wait.updated", wait: toWait(row!) });
-    await send({ name: "innbot/wait.created", data: { waitId: id }, id: `wait-${id}` });
+    await send({ name: "innbot/wait.created", data: { actor: eventActor(), waitId: id }, id: `wait-${id}` });
     return { ok: true, waitId: id };
   },
 };

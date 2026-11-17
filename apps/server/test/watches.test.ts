@@ -36,7 +36,7 @@ beforeAll(async () => {
 describe("on events", () => {
   it("polls when due, and the first poll only sets a baseline", async () => {
     const now = new Date("2026-11-16T10:00:00Z");
-    expect(await dueWatchPolls(now)).toEqual([{ routineId, slot: "2026-11-16T10:00:00.000Z" }]);
+    expect(await dueWatchPolls(now)).toEqual([{ routineId, slot: "2026-11-16T10:00:00.000Z", actor: { orgId: "ws_local", initiatorUserId: "usr_local" } }]);
     expect(await dueWatchPolls(new Date(now.getTime() + 60_000))).toEqual([]); // next one in 5 min
 
     const plan = await planWatchPoll(routineId);

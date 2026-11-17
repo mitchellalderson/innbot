@@ -1,12 +1,18 @@
 // Uploaded files (docs/research/file-uploads.md): metadata in Postgres, bytes in the FileStore.
-import { and, eq, ilike, inArray, isNull } from "drizzle-orm";
+import { eq, ilike, inArray, isNull } from "drizzle-orm";
 import { FILE_LIMITS, type FileRef } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { fileStore, sha256Hex, userBlobKey } from "../lib/fileStore";
+import { inWs, tenant } from "../db/scope";
+import { me, ws } from "../lib/tenant";
+import { fileStore, sha256Hex } from "../lib/fileStore";
+import { userBlobKey } from "../lib/fileStore";
 import { chunkText, extractText, humanSize, pdfPageCount, sniff, typeLabel } from "../lib/extract";
 import { newId } from "../lib/ids";
 
 type FileRow = typeof schema.files.$inferSelect;
+
+/** The store key of a new upload: per workspace and user, so the same bytes from two users are two objects. Older rows keep their stored blobKey. */
+const orgBlobKey = (sha: string) => userBlobKey(ws(), me(), sha);
 
 /** Native PDFs: at most this size and page count; larger ones are read through the file tools. */
 export const NATIVE_PDF = { maxBytes: 10 * 1024 * 1024, maxPages: 100 } as const;
@@ -44,7 +50,7 @@ export const getFileRow = async (id: string, ownerUserId: string | null) => {
   const [row] = await db()
     .select()
     .from(schema.files)
-    .where(and(eq(schema.files.id, id), isNull(schema.files.deletedAt), ownerUserId === null ? undefined : eq(schema.files.ownerUserId, ownerUserId)));
+    .where(inWs(schema.files, eq(schema.files.id, id), isNull(schema.files.deletedAt), ownerUserId === null ? undefined : eq(schema.files.ownerUserId, ownerUserId)));
   return row ?? null;
 };
 
@@ -77,7 +83,8 @@ const downscale = async (bytes: Uint8Array, mime: string) => {
  * Stores an upload. Sniffs the type from the bytes, enforces limits, and returns the ref: `ready`
  * for images and plain text (handled here), `processing` for the rest (an extraction function runs).
  */
-export const createUpload = async (p: { bytes: Uint8Array; name: string; ownerUserId: string; orgId?: string | null; channelId?: string | null; conversationId?: string | null }) => {
+/** The file belongs to the current user in the current workspace. */
+export const createUpload = async (p: { bytes: Uint8Array; name: string; channelId?: string | null; conversationId?: string | null }) => {
   if (p.bytes.length === 0) throw new FileError(400, "This file is empty.");
   if (p.bytes.length > FILE_LIMITS.maxFileBytes) throw new FileError(413, `Too large. ${FILE_LIMITS.maxFileBytes / 1024 / 1024} MB max.`);
   const name = p.name.replace(/[\u0000-\u001f/\\]/g, "_").trim().slice(0, 200) || "file";
@@ -85,7 +92,7 @@ export const createUpload = async (p: { bytes: Uint8Array; name: string; ownerUs
   if (!s.ok) throw new FileError(415, s.message);
 
   const sha = sha256Hex(p.bytes);
-  const blobKey = userBlobKey(p.ownerUserId, sha);
+  const blobKey = orgBlobKey(sha);
   const store = fileStore();
   await store.put(blobKey, p.bytes, s.mime);
 
@@ -119,7 +126,7 @@ export const createUpload = async (p: { bytes: Uint8Array; name: string; ownerUs
 
   const [row] = await db()
     .insert(schema.files)
-    .values({ id, name, mime: s.mime, size: p.bytes.length, kind: s.kind, status, pages, textKey, textChars, sha256: sha, blobKey, ownerUserId: p.ownerUserId, orgId: p.orgId ?? null, meta, origin: "user", trusted: false, channelId: p.channelId ?? null, conversationId: p.conversationId ?? null })
+    .values({ ...tenant(), id, name, mime: s.mime, size: p.bytes.length, kind: s.kind, status, pages, textKey, textChars, sha256: sha, blobKey, ownerUserId: me(), meta, origin: "user", trusted: false, channelId: p.channelId ?? null, conversationId: p.conversationId ?? null })
     .returning();
   return { row: row!, needsExtraction: status === "processing" };
 };
@@ -128,10 +135,10 @@ export const createUpload = async (p: { bytes: Uint8Array; name: string; ownerUs
 const saveText = async (fileId: string, blobKey: string, text: string) => {
   const key = `${blobKey}.txt`;
   await fileStore().put(key, new TextEncoder().encode(text), "text/plain; charset=utf-8");
-  await db().delete(schema.fileChunks).where(eq(schema.fileChunks.fileId, fileId));
+  await db().delete(schema.fileChunks).where(inWs(schema.fileChunks, eq(schema.fileChunks.fileId, fileId)));
   const chunks = chunkText(text);
   for (let i = 0; i < chunks.length; i += 200) {
-    await db().insert(schema.fileChunks).values(chunks.slice(i, i + 200).map((c) => ({ fileId, ...c })));
+    await db().insert(schema.fileChunks).values(chunks.slice(i, i + 200).map((c) => ({ ...tenant(), fileId, ...c })));
   }
   return key;
 };
@@ -147,12 +154,12 @@ export const extractAndStore = async (fileId: string) => {
   await db()
     .update(schema.files)
     .set({ status: "ready", error: null, textKey, textChars: ex.text.length, pages: ex.pages ?? row.pages, meta: { ...row.meta, ...ex.meta } })
-    .where(eq(schema.files.id, fileId));
+    .where(inWs(schema.files, eq(schema.files.id, fileId)));
   return { status: "ready", textChars: ex.text.length, pages: ex.pages ?? row.pages };
 };
 
 export const markFailed = async (fileId: string, error: string) => {
-  await db().update(schema.files).set({ status: "failed", error: error.slice(0, 300) }).where(eq(schema.files.id, fileId));
+  await db().update(schema.files).set({ status: "failed", error: error.slice(0, 300) }).where(inWs(schema.files, eq(schema.files.id, fileId)));
   return { status: "failed" as const, error };
 };
 
@@ -170,7 +177,7 @@ export const filesForMessage = async (ids: string[], ownerUserId: string) => {
   const unique = [...new Set(ids)];
   if (unique.length > FILE_LIMITS.maxFilesPerMessage) throw new FileError(400, `At most ${FILE_LIMITS.maxFilesPerMessage} files per message.`);
   if (unique.length === 0) return [];
-  const rows = await db().select().from(schema.files).where(and(inArray(schema.files.id, unique), isNull(schema.files.deletedAt)));
+  const rows = await db().select().from(schema.files).where(inWs(schema.files, inArray(schema.files.id, unique), isNull(schema.files.deletedAt)));
   const byId = new Map(rows.map((r) => [r.id, r]));
   const out: FileRow[] = [];
   for (const id of unique) {
@@ -185,7 +192,7 @@ export const filesForMessage = async (ids: string[], ownerUserId: string) => {
 
 /** Records where files were sent: agents in that channel can reach them. */
 export const recordUses = async (fileIds: string[], channelId: string, postId: string) => {
-  for (const fileId of fileIds) await db().insert(schema.fileUses).values({ fileId, channelId, postId }).onConflictDoNothing();
+  for (const fileId of fileIds) await db().insert(schema.fileUses).values({ ...tenant(), fileId, channelId, postId }).onConflictDoNothing();
 };
 
 /** The file, if it is the user's and a run in this channel (or one carrying it on its message) may read it. */
@@ -193,7 +200,7 @@ export const reachableFile = async (fileId: string, channelId: string, ownerUser
   const row = await getFileRow(fileId, ownerUserId);
   if (!row) return null;
   if (carried.includes(fileId)) return row;
-  const [use] = await db().select().from(schema.fileUses).where(and(eq(schema.fileUses.fileId, fileId), eq(schema.fileUses.channelId, channelId))).limit(1);
+  const [use] = await db().select().from(schema.fileUses).where(inWs(schema.fileUses, eq(schema.fileUses.fileId, fileId), eq(schema.fileUses.channelId, channelId))).limit(1);
   return use ? row : null;
 };
 
@@ -204,21 +211,21 @@ export const searchFiles = async (query: string, channelId: string, ownerUserId:
   const reach = await db()
     .select({ fileId: schema.fileUses.fileId })
     .from(schema.fileUses)
-    .where(eq(schema.fileUses.channelId, channelId));
+    .where(inWs(schema.fileUses, eq(schema.fileUses.channelId, channelId)));
   let ids = [...new Set([...reach.map((r) => r.fileId), ...(opts.carried ?? [])])];
   if (opts.fileId) ids = ids.filter((i) => i === opts.fileId);
   if (!ids.length) return [];
   // Only the user's own files.
-  ids = (await db().select({ id: schema.files.id }).from(schema.files).where(and(inArray(schema.files.id, ids), eq(schema.files.ownerUserId, ownerUserId), isNull(schema.files.deletedAt)))).map((r) => r.id);
+  ids = (await db().select({ id: schema.files.id }).from(schema.files).where(inWs(schema.files, inArray(schema.files.id, ids), eq(schema.files.ownerUserId, ownerUserId), isNull(schema.files.deletedAt)))).map((r) => r.id);
   if (!ids.length) return [];
   const esc = (w: string) => `%${w.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
   const rows = await db()
     .select()
     .from(schema.fileChunks)
-    .where(and(inArray(schema.fileChunks.fileId, ids), ...words.map((w) => ilike(schema.fileChunks.text, esc(w)))))
+    .where(inWs(schema.fileChunks, inArray(schema.fileChunks.fileId, ids), ...words.map((w) => ilike(schema.fileChunks.text, esc(w)))))
     .orderBy(schema.fileChunks.fileId, schema.fileChunks.idx)
     .limit(opts.limit ?? 8);
-  const names = new Map((await db().select({ id: schema.files.id, name: schema.files.name }).from(schema.files).where(inArray(schema.files.id, ids))).map((r) => [r.id, r.name]));
+  const names = new Map((await db().select({ id: schema.files.id, name: schema.files.name }).from(schema.files).where(inWs(schema.files, inArray(schema.files.id, ids)))).map((r) => [r.id, r.name]));
   return rows.map((c) => {
     const at = Math.max(0, c.text.toLowerCase().indexOf(words[0]!.toLowerCase()));
     const s = Math.max(0, at - 200);

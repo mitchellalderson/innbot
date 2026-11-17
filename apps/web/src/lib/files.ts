@@ -1,6 +1,7 @@
 // File uploads and reads. Upload uses XHR (fetch has no upload progress). In mock mode the bytes
 // stay in the browser as object URLs. Chips per channel live in a small store so uploads keep
 // going while the user looks at another conversation.
+import { authHeaders } from "./auth";
 import { create } from "zustand";
 import type { FileRef } from "@innbot/shared";
 import { ApiError, api, getTransport } from "./api";
@@ -13,9 +14,10 @@ export type UploadOpts = { onProgress: (fraction: number) => void; signal: Abort
 export function uploadFile(file: File, opts: UploadOpts): Promise<FileRef> {
   const mock = getTransport().kind === "mock" ? getMock() : null;
   if (mock) return mock.uploadFile(file, opts);
-  return new Promise((resolve, reject) => {
+  return authHeaders().then((headers) => new Promise<FileRef>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/files");
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
     xhr.responseType = "json";
     xhr.upload.onprogress = (e) => e.lengthComputable && opts.onProgress(e.loaded / e.total);
     xhr.onload = () => {
@@ -30,7 +32,7 @@ export function uploadFile(file: File, opts: UploadOpts): Promise<FileRef> {
     form.append("file", file, file.name);
     if (opts.channelId) form.append("channelId", opts.channelId);
     xhr.send(form);
-  });
+  }));
 }
 
 /** Where the original bytes are: for previews, or with `download` for the Download button. */

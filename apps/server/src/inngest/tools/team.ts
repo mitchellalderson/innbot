@@ -1,10 +1,12 @@
 // Hand-offs and sub-agents (spec §2.4, §2.5): both start the same `worker` agent on a fresh thread
 // with `worker.start(data, { thread }).result()` inside a tool.group. Reach only narrows.
 import { step } from "inngest";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { minAutonomy, type Autonomy, type MessageEventData } from "@innbot/shared";
 import { db, schema } from "../../db/client";
+import { inWs, tenant } from "../../db/scope";
+import { eventActor } from "../../lib/tenant";
 import { bus } from "../../lib/bus";
 import { newId, truncate } from "../../lib/ids";
 import { createPost, updatePost } from "../../services/channels";
@@ -28,7 +30,7 @@ export const bindWorker = (fn: StartFn) => {
 type ChildRunRow = { runId: string; conversationId: string; label: string; agentId: string; status: "queued" | "running" | "asking" | "waiting_approval" | "done" | "failed" | "stopped"; question: string | null; report: string | null };
 
 const saveBatch = async (batchId: string, children: ChildRunRow[]) => {
-  const [row] = await db().update(schema.subagentBatches).set({ children }).where(eq(schema.subagentBatches.id, batchId)).returning();
+  const [row] = await db().update(schema.subagentBatches).set({ children }).where(inWs(schema.subagentBatches, eq(schema.subagentBatches.id, batchId))).returning();
   if (row) bus.publish({ type: "batch.updated", batch: toBatch(row), channelId: row.channelId });
 };
 
@@ -39,7 +41,7 @@ const capReport = (text: string, cap = REPORT_CAP) =>
 export const reportShare = (children: number) => Math.min(REPORT_CAP, Math.floor(FANOUT_BUDGET / Math.max(1, children)));
 
 /** Keeps the full report on the child's run, for read_report. */
-const keepReport = (runId: string, text: string) => db().update(schema.runs).set({ report: text }).where(eq(schema.runs.id, runId));
+const keepReport = (runId: string, text: string) => db().update(schema.runs).set({ report: text }).where(inWs(schema.runs, eq(schema.runs.id, runId)));
 
 /**
  * What a caller is told when work it handed out didn't finish: who stopped it or what failed, what
@@ -102,7 +104,7 @@ export const delegate: ToolSpec<{ agent: string; brief: string }> = {
       });
       const batchId = newId("bat");
       const children: ChildRunRow[] = [{ runId: child.id, conversationId: conv.id, label: target.slug, agentId: target.id, status: "running", question: null, report: null }];
-      const [batch] = await db().insert(schema.subagentBatches).values({ id: batchId, parentRunId: c.runId, channelId: c.run.channel.id, kind: "delegate", children }).returning();
+      const [batch] = await db().insert(schema.subagentBatches).values({ ...tenant(), id: batchId, parentRunId: c.runId, channelId: c.run.channel.id, kind: "delegate", children }).returning();
       bus.publish({ type: "batch.updated", batch: toBatch(batch!), channelId: c.run.channel.id });
       await createPost({ channelId: c.run.channel.id, kind: "system", text: `Handed to ${target.name}`, attachments: [{ type: "fanout", batchId }], runId: c.runId });
       // One pointer in the delegate's DM, updated in place (§2.4).
@@ -115,6 +117,7 @@ export const delegate: ToolSpec<{ agent: string; brief: string }> = {
       await updateRun(c.runId, { status: "waiting_children" });
       await setPhase(c.runId, "waiting_agents", `Waiting on ${target.name}`);
       const data: MessageEventData = {
+        actor: eventActor(),
         conversationId: conv.id,
         agentId: target.id,
         configVersion: target.configVersion,
@@ -138,7 +141,7 @@ export const delegate: ToolSpec<{ agent: string; brief: string }> = {
         },
         routineId: parent?.routineId ?? null,
       };
-      await db().update(schema.conversations).set({ parent: data.parent }).where(eq(schema.conversations.id, conv.id));
+      await db().update(schema.conversations).set({ parent: data.parent }).where(inWs(schema.conversations, eq(schema.conversations.id, conv.id)));
       return { error: null, data, batchId, pointerId: pointer.id, children, name: target.name } as const;
     });
     if (setup.error !== null) return toolError(setup.error);
@@ -196,7 +199,7 @@ export const spawnSubagents: ToolSpec<z.infer<typeof SpawnInput>> = {
     if (c.run.data.parent) return toolError("Sub-agents can't start sub-agents.");
     const setup = await step.run("spawn-setup", async () => {
       const d = db();
-      const batches = await d.select().from(schema.subagentBatches).where(and(eq(schema.subagentBatches.parentRunId, c.runId), eq(schema.subagentBatches.kind, "subagent")));
+      const batches = await d.select().from(schema.subagentBatches).where(inWs(schema.subagentBatches, eq(schema.subagentBatches.parentRunId, c.runId), eq(schema.subagentBatches.kind, "subagent")));
       const used = batches.reduce((n, b) => n + b.children.length, 0);
       if (used + input.tasks.length > SUBAGENT_LIMITS.perRun) {
         return { error: `That would be more than ${SUBAGENT_LIMITS.perRun} sub-agents in this run (${used} used).` } as const;
@@ -221,6 +224,7 @@ export const spawnSubagents: ToolSpec<z.infer<typeof SpawnInput>> = {
         });
         children.push({ runId: run.id, conversationId: conv.id, label: t.label, agentId: c.run.agent.id, status: "queued", question: null, report: null });
         datas.push({
+          actor: eventActor(),
           conversationId: conv.id,
           agentId: c.run.agent.id,
           configVersion: c.run.data.configVersion,
@@ -244,10 +248,10 @@ export const spawnSubagents: ToolSpec<z.infer<typeof SpawnInput>> = {
           },
           routineId: parent?.routineId ?? null,
         });
-        await d.update(schema.conversations).set({ parent: datas[datas.length - 1]!.parent }).where(eq(schema.conversations.id, conv.id));
+        await d.update(schema.conversations).set({ parent: datas[datas.length - 1]!.parent }).where(inWs(schema.conversations, eq(schema.conversations.id, conv.id)));
       }
       const batchId = newId("bat");
-      const [batch] = await d.insert(schema.subagentBatches).values({ id: batchId, parentRunId: c.runId, channelId: c.run.channel.id, kind: "subagent", children }).returning();
+      const [batch] = await d.insert(schema.subagentBatches).values({ ...tenant(), id: batchId, parentRunId: c.runId, channelId: c.run.channel.id, kind: "subagent", children }).returning();
       bus.publish({ type: "batch.updated", batch: toBatch(batch!), channelId: c.run.channel.id });
       await createPost({ channelId: c.run.channel.id, kind: "system", text: `Started ${children.length} sub-agent${children.length === 1 ? "" : "s"}`, attachments: [{ type: "fanout", batchId }], runId: c.runId });
       await updateRun(c.runId, { status: "waiting_children" });
@@ -255,7 +259,7 @@ export const spawnSubagents: ToolSpec<z.infer<typeof SpawnInput>> = {
       const [{ n: running } = { n: 0 }] = await d
         .select({ n: sql<number>`count(*)::int` })
         .from(schema.runs)
-        .where(and(eq(schema.runs.origin, "subagent"), inArray(schema.runs.status, ["running"])));
+        .where(inWs(schema.runs, eq(schema.runs.origin, "subagent"), inArray(schema.runs.status, ["running"])));
       const wave = Math.max(1, Math.min(SUBAGENT_LIMITS.concurrentPerParent, SUBAGENT_LIMITS.system - running));
       return { error: null, batchId, children, datas, wave } as const;
     });
@@ -302,7 +306,7 @@ export const spawnSubagents: ToolSpec<z.infer<typeof SpawnInput>> = {
       const children = final;
       await updateRun(c.runId, { status: "running" });
       await setPhase(c.runId, "thinking");
-      const rows = await db().select().from(schema.runs).where(inArray(schema.runs.id, children.map((x) => x.runId)));
+      const rows = await db().select().from(schema.runs).where(inWs(schema.runs, inArray(schema.runs.id, children.map((x) => x.runId))));
       if (rows.some((r) => r.tainted)) await taintRun(c.runId);
       const out = [];
       for (const x of children) {
@@ -334,9 +338,9 @@ export const readReport: ToolSpec<{ label: string; from?: number }> = {
     const kids = await db()
       .select({ id: schema.runs.id, report: schema.runs.report, tainted: schema.runs.tainted, conversationId: schema.runs.conversationId })
       .from(schema.runs)
-      .where(eq(schema.runs.parentRunId, c.runId));
+      .where(inWs(schema.runs, eq(schema.runs.parentRunId, c.runId)));
     const convs = kids.length
-      ? await db().select({ id: schema.conversations.id, label: schema.conversations.label }).from(schema.conversations).where(inArray(schema.conversations.id, kids.map((k) => k.conversationId)))
+      ? await db().select({ id: schema.conversations.id, label: schema.conversations.label }).from(schema.conversations).where(inWs(schema.conversations, inArray(schema.conversations.id, kids.map((k) => k.conversationId))))
       : [];
     const hit = kids.find((k) => convs.find((cv) => cv.id === k.conversationId)?.label?.toLowerCase() === label);
     if (!hit?.report) return toolError(`No report from ${input.label} in this task.`);

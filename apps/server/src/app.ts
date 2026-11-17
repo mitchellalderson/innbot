@@ -10,13 +10,36 @@ import { bootstrapApi, connectorsApi, memoryApi, miscApi } from "./api/misc";
 import { hooksApi, routinesApi } from "./api/routines";
 import { liveApi } from "./api/live";
 import { workApi } from "./api/work";
+import { webhooksApi } from "./api/webhooks";
+import { env } from "./env";
+import { authMiddleware, clerkVerifier, isPublicPath, type ResolveActor, type Verifier } from "./lib/auth";
+import { resolveActorFrom } from "./services/accounts";
+import { onboard } from "./services/onboarding";
+import { clerkProfiles } from "./services/clerkProfiles";
 import { inngest } from "./inngest/client";
 import { allFunctions } from "./inngest/worker";
 
-/** `serveInngest` mounts the HTTP handler at /api/inngest (INNGEST_TRANSPORT=serve). */
-export const createApp = ({ serveInngest = false }: { serveInngest?: boolean } = {}) => {
+export interface AppOptions {
+  /** Mounts the HTTP handler at /api/inngest (INNGEST_TRANSPORT=serve). */
+  serveInngest?: boolean;
+  authMode?: "none" | "clerk";
+  /** Tests pass a fake verifier and resolver; the server uses Clerk's. */
+  verify?: Verifier;
+  resolve?: ResolveActor;
+}
+
+export const createApp = ({ serveInngest = false, authMode = env.authMode, verify, resolve }: AppOptions = {}) => {
   const app = new Hono();
   app.use("/api/*", cors());
+  app.use(
+    "/api/*",
+    authMiddleware({
+      mode: authMode,
+      verify: authMode === "clerk" ? (verify ?? clerkVerifier()) : undefined,
+      resolve: authMode === "clerk" ? (resolve ?? resolveActorFrom({ profiles: clerkProfiles(), onboard: () => onboard() })) : undefined,
+      isPublic: isPublicPath,
+    }),
+  );
   app.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: { code: err.code, message: err.message } }, err.status);
     console.error("[api]", err);
@@ -30,6 +53,9 @@ export const createApp = ({ serveInngest = false }: { serveInngest?: boolean } =
   }
 
   app.get("/api/health", (c) => c.json({ ok: true }));
+  // What the web needs to start before anyone is signed in.
+  app.get("/api/auth/config", (c) => c.json({ authMode, clerkPublishableKey: authMode === "clerk" ? env.clerkPublishableKey : null }));
+  app.route("/api", webhooksApi());
   app.route("/api", bootstrapApi);
   app.route("/api", agentsApi);
   app.route("/api", channelsApi);
