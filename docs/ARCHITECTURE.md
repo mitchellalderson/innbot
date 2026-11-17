@@ -374,6 +374,49 @@ happens silently. Each one has a switch in Settings › General, on by default, 
 so a retry or a race never checks twice, and counting the rows enforces the caps.
 `proactive_offers` holds the cards, unique per person, kind and pattern or topic. `user_presence`
 holds when you were last seen and the day of your last brief.
+## Agents that follow through
+
+Three host-driven habits make agents act on their own, within rules you set. Each has a switch and
+is on by default: **Track follow-ups** and **Daily check** per agent (`AgentConfig.openLoops`,
+`AgentConfig.heartbeat`), and **Fix failing routines** for your workspace (`Settings.selfHealing`).
+
+- **Open loops.** When an agent says "I'll check back when the data's in" or "waiting on Riley's
+  answer", it follows up without being asked.
+  - After a run in a conversation, the host reads the reply. A plain pattern check comes first, so a
+    reply that promises nothing costs no model call. Only then does the fast model pick out the
+    follow-ups and when they're due.
+  - Each follow-up is a wait (`waits.origin = "loop"`), so it uses the same `wait-runner` function as
+    `wait_until`. When it's due, outside your quiet hours, the agent is woken in the same
+    conversation to check, nudge or report.
+  - You see follow-ups above the composer and in Tasks, and can cancel any of them.
+  - Caps: 3 new per run, 10 open per agent, due between 10 minutes and 2 weeks out. None for routine
+    runs or sub-agents.
+  - A follow-up from a tainted run is tainted, and so is the run it wakes.
+- **Daily heartbeat.** Once a day, each agent gets a check in your local morning (8 to noon, outside
+  quiet hours, not on vacation). `heartbeat-scheduler` runs hourly; `agent-heartbeat` is idempotent
+  per agent per day.
+  - The check is host code only. It looks for:
+    - routines failing or coming back empty in a row, hitting a cap, or paused for lost access;
+    - docs the agent owns that haven't changed in 30 days;
+    - connectors in its scope with a missing or rejected key;
+    - follow-ups that are overdue.
+  - Nothing found means no model call, the same rule as event watches. The same findings as a wake
+    in the last 7 days don't wake it again.
+  - Otherwise the agent gets a short digest in its DM. It fixes what it can within its normal
+    approval rules (asking for a key with a secret card, say) and posts one message.
+- **Self-healing routines.** The host counts failed runs and empty or near-empty reports in a row
+  (`routines.fail_streak`, `empty_streak`). A deliberate `NOTHING_TO_REPORT` is a healthy quiet run,
+  not an empty one.
+  - After 2 failures or 3 empty reports, the routine's agent is woken in its DM to diagnose with
+    `inspect_work`.
+  - It proposes one fix (a new prompt, schedule, or connector to add) with `propose_routine_fix`.
+    That posts a card and changes nothing.
+  - You apply the fix with one click (through the same routine API the editor uses) or dismiss it.
+  - At most one diagnosis per routine per 7 days (`routine_fixes`). The tool only works while the
+    host has a diagnosis open, so the cap is the host's, not the model's.
+
+**Why:** proactive agents are only useful if they're predictable. The host decides when to look and
+when to stay quiet, the agent decides what to say, and you decide what changes.
 
 ## Memory, docs and context
 

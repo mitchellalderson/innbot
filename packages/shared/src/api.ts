@@ -45,6 +45,7 @@ import {
   ConnectionOffer,
   RoutineOffer,
   TopicShiftHint,
+  RoutineFix,
 } from "./domain";
 
 export const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
@@ -354,6 +355,10 @@ export const routes = {
   acceptTopicShift: { method: "POST", path: "/topic-shifts/:id/accept", res: TopicShiftHint },
   dismissTopicShift: { method: "POST", path: "/topic-shifts/:id/dismiss", res: TopicShiftHint },
   presence: { method: "POST", path: "/presence", res: z.object({ ok: z.boolean(), brief: z.boolean() }) },
+  // Additive: self-healing routines. A proposed fix is applied or dismissed by the user, never silently.
+  getRoutineFix: { method: "GET", path: "/routine-fixes/:id", res: RoutineFix },
+  applyRoutineFix: { method: "POST", path: "/routine-fixes/:id/apply", res: RoutineFix },
+  dismissRoutineFix: { method: "POST", path: "/routine-fixes/:id/dismiss", res: RoutineFix },
 
   listMemory: { method: "GET", path: "/memory", res: z.array(Memory) },
   updateMemory: { method: "PATCH", path: "/memory/:id", body: z.object({ text: z.string() }), res: Memory },

@@ -20,6 +20,8 @@ export const EV = {
   connectorTest: "innbot/connector.test",
   /** Added: a connector OAuth sign-in finished (the callback ran). `state` names the sign-in. */
   connectorOAuthDone: "innbot/connector.oauth.done",
+  /** Added: one agent's daily heartbeat check (server-internal). Event id and idempotency: agentId:day. */
+  heartbeat: "innbot/agent.heartbeat",
 } as const;
 
 /**

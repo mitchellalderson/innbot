@@ -452,6 +452,19 @@ function SettingsBody() {
       ),
     },
     {
+      id: "self-healing", section: "safety", label: "Fix failing routines", keywords: "self healing routines broken empty diagnose propose",
+      node: (
+        <ToggleRow
+          label="Fix failing routines"
+          note="When a routine keeps failing or comes back empty, its agent looks into it and proposes a fix for you to apply."
+          checked={settings.selfHealing !== false}
+          onChange={(v) => void save({ selfHealing: v })}
+          changed={changed("selfHealing")}
+          onReset={() => void save({ selfHealing: o.selfHealing !== false })}
+        />
+      ),
+    },
+    {
       id: "quiet", section: "safety", label: "Quiet hours", keywords: "night sleep do not disturb notifications start end",
       node: (
         <Row

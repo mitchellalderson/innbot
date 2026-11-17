@@ -12,7 +12,9 @@ import { bus } from "../lib/bus";
 import { sha256 } from "../lib/crypto";
 import { truncate } from "../lib/ids";
 import { asSystem, eventActor, fromEventActor, withActor } from "../lib/tenant";
-import { dueSlot, nextRuns } from "../lib/schedule";
+import { dueSlot, inQuietHours, nextRuns, quietEndsAt } from "../lib/schedule";
+import { loopWakeText } from "../services/openLoops";
+import { dueHeartbeats, runHeartbeat } from "../services/heartbeat";
 import { systemNote } from "../services/channels";
 import { startAgentWork } from "../services/dispatch";
 import { toOutbox, toWait } from "../services/map";
@@ -22,7 +24,7 @@ import { finishRun, getConversation, getRunRow } from "../services/runs";
 
 const STALE_RUN_MS = 3 * 3600_000;
 const STALE_WAITING_MS = 12 * 3600_000;
-import { DOC_REVIEW, MEMORY_TIDY, awayBrief, topicCheck, connectorTestEvent, docReview, fileUploaded, memoryTidy, inngest, messageSent, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
+import { awayBrief, connectorTestEvent, DOC_REVIEW, docReview, fileUploaded, heartbeatEvent, inngest, MEMORY_TIDY, memoryTidy, messageSent, outboxApproved, routineFire, runStop, topicCheck, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
 import { driverKind, runConnectorTool, runConnectorWatch } from "../services/connectors";
 import { dueWatchPolls, planWatchPoll, recordWatchPoll } from "../services/watches";
 import { extractAndStore, markFailed } from "../services/files";
@@ -220,6 +222,32 @@ export const watchPollRun = inngest.createFunction(
   },
 );
 
+// ---------- Daily heartbeat per agent ----------
+
+/**
+ * Hourly: agents whose owner's local morning it is (outside quiet hours) get one heartbeat event a day.
+ * The event id and the function's idempotency are agentId:day, so later hours of the window are no-ops.
+ */
+export const heartbeatScheduler = inngest.createFunction(
+  { id: "heartbeat-scheduler", name: "Heartbeat scheduler", triggers: [{ cron: "7 * * * *" }], concurrency: { limit: 1 } },
+  async ({ step }) => {
+    const due = await step.run("scan", () => dueHeartbeats());
+    if (due.length) {
+      await step.sendEvent(
+        "check",
+        due.map((d) => ({ name: EV.heartbeat, id: `heartbeat-${d.agentId}-${d.day}`, data: { actor: d.actor, agentId: d.agentId, day: d.day } })),
+      );
+    }
+    return { due: due.length };
+  },
+);
+
+/** One agent's daily check: host code first; the agent is woken only when something needs it. */
+export const heartbeatRun = inngest.createFunction(
+  { id: "agent-heartbeat", name: "Agent heartbeat", triggers: [heartbeatEvent], idempotency: "event.data.agentId + ':' + event.data.day", retries: 2 },
+  async ({ event, step }) => step.run("check", () => runHeartbeat(event.data.agentId, event.data.day)),
+);
+
 // ---------- Waits (§4.6) ----------
 
 export const waitRunner = inngest.createFunction(
@@ -241,6 +269,15 @@ export const waitRunner = inngest.createFunction(
     if (w.kind === "delay") {
       await step.sleepUntil("delay", new Date(w.expiresAt));
       outcome = { fired: true, detail: "The time is up." };
+      // A follow-up (open loop) is held through the owner's quiet hours, like a routine delivery.
+      if (w.origin === "loop") {
+        const until = await step.run("quiet-hours", async () => {
+          const s = await getSettings();
+          const now = new Date();
+          return inQuietHours(now, s.timezone, s.quietHours) ? quietEndsAt(now, s.timezone, s.quietHours).toISOString() : null;
+        });
+        if (until) await step.sleepUntil("after-quiet-hours", new Date(until));
+      }
     } else if (w.kind === "url" && w.spec.url) {
       // No model calls while waiting: poll the address every 5 minutes.
       for (let i = 0; i < 300; i++) {
@@ -271,18 +308,20 @@ export const waitRunner = inngest.createFunction(
         .returning();
       if (!row) return { skipped: "cancelled" };
       bus.publish({ type: "wait.updated", wait: toWait(row) });
-      // One run in the same conversation; a busy one reads it at its next step.
+      const loop = row.origin === "loop";
+      // One run in the same conversation; a busy one reads it at its next step. A follow-up from a
+      // tainted run wakes a tainted run: the loop's text came from it.
       return startAgentWork({
         agentId: row.agentId,
         channelId: row.channelId,
         conversationId: row.conversationId,
-        text: `Wait ${outcome.fired ? "finished" : "timed out"}: ${row.description}\n${outcome.detail}`,
+        text: loop ? loopWakeText(row.description, row.createdAt) : `Wait ${outcome.fired ? "finished" : "timed out"}: ${row.description}\n${outcome.detail}`,
         postId: null,
         from: "wait",
         fromAgentId: null,
-        tainted: false,
+        tainted: row.tainted,
         hops: 0,
-        origin: "wait",
+        origin: loop ? "loop" : "wait",
         eventId: `wait-${row.id}`,
       });
     });
@@ -527,6 +566,6 @@ export const docReviewRun = inngest.createFunction(
   },
 );
 
-export const functions = [memoryTidyScheduler, memoryTidyRun, docReviewScheduler, docReviewRun, connectorTestRun, routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog, topicShiftCheck, awayBriefRun];
+export const functions = [memoryTidyScheduler, memoryTidyRun, docReviewScheduler, docReviewRun, connectorTestRun, routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog, topicShiftCheck, awayBriefRun, heartbeatScheduler, heartbeatRun];
 
 

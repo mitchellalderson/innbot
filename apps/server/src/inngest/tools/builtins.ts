@@ -553,7 +553,7 @@ export const waitUntil: ToolSpec<z.infer<typeof WaitInput>> = {
     const [{ n } = { n: 0 }] = await db()
       .select({ n: sql<number>`count(*)::int` })
       .from(schema.waits)
-      .where(inWs(schema.waits, eq(schema.waits.agentId, c.run.agent.id), eq(schema.waits.status, "waiting")));
+      .where(inWs(schema.waits, eq(schema.waits.agentId, c.run.agent.id), eq(schema.waits.status, "waiting"), eq(schema.waits.origin, "agent")));
     if (n >= MAX_WAITS_PER_AGENT) return toolError(`You already have ${MAX_WAITS_PER_AGENT} waits. Cancel one first.`);
     if (input.kind === "delay" && !input.minutes) return toolError("Give minutes for a delay.");
     if (input.kind === "url" && !input.url) return toolError("Give url to check.");

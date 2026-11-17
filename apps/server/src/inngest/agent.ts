@@ -18,6 +18,7 @@ import { deliverRoutineResult } from "../services/routineDelivery";
 import { getSettings } from "../services/settings";
 import { carryOverFor } from "../services/sessions";
 import { saveFacts, sweepMemories } from "../services/memorySweep";
+import { extractOpenLoops, mayHaveLoops } from "../services/openLoops";
 import { memoryThenSummary } from "./compaction";
 import { mentionableAgents, updateAgentConfig } from "../services/agents";
 import { namesOf } from "../services/people";
@@ -273,14 +274,14 @@ const addSpend = async (ctx: RunCtx, input: number, output: number, cacheRead: n
 };
 
 /** Posts the answer where it belongs, wakes mentioned agents, and writes the agent's role early on. */
-const deliverAnswer = async (ctx: RunCtx, runId: string, text: string, thought: { text: string; ms: number } | null = null): Promise<string | null> => {
+const deliverAnswer = async (ctx: RunCtx, runId: string, text: string, thought: { text: string; ms: number } | null = null, nothingToReport = false): Promise<string | null> => {
   const d = db();
   const run = await getRunRow(runId);
   await d.update(schema.workCards).set({ endedAt: new Date() }).where(inWs(schema.workCards, eq(schema.workCards.runId, runId)));
   // Children report to their caller through result(); nothing is posted.
   if (ctx.conv.kind === "delegate" || ctx.conv.kind === "subagent") return null;
   if (ctx.data.routineId && ctx.conv.kind === "routine") {
-    await deliverRoutineResult({ routineId: ctx.data.routineId, runId, text, tainted: !!run?.tainted, failed: null });
+    await deliverRoutineResult({ routineId: ctx.data.routineId, runId, text, tainted: !!run?.tainted, failed: null, nothingToReport });
     return null;
   }
   const body = text.trim();
@@ -516,9 +517,11 @@ export const worker = agents.agent(
         break;
       }
       last = result.end === "stop" && !result.text ? "Stopped at the token budget before writing a report." : result.text;
-      if (ctx.isRoutine && last.trim() === "NOTHING_TO_REPORT") last = "";
+      // The routine said so on purpose: a quiet run, not an empty one (self-healing counts only the latter).
+      const nothingToReport = ctx.isRoutine && last.trim() === "NOTHING_TO_REPORT";
+      if (nothingToReport) last = "";
       const thought = thoughts.length ? { text: thoughts.join("\n\n").slice(0, 20_000), ms: thoughtMs } : null;
-      await step.run(`deliver-${batchNo}`, () => deliverAnswer(bctx, runId, last, thought));
+      await step.run(`deliver-${batchNo}`, () => deliverAnswer(bctx, runId, last, thought, nothingToReport));
       // Proactive memory (§5.2): save lasting facts the agent didn't save itself. Not for routines
       // or children, whose input is not the user's.
       if (userSaid.length && !ctx.isRoutine && !ctx.isChild) {
@@ -529,6 +532,23 @@ export const worker = agents.agent(
             memoryMode: ctx.config.memoryMode,
             channelId: ctx.channel.id,
             runId: runId,
+            userText: userSaid.join("\n\n"),
+            answer: last,
+            tainted: !!run?.tainted,
+          }).catch(() => 0);
+        });
+      }
+      // Open loops: follow-ups the agent promised in its reply become tracked waits. Never for
+      // routines or children; off per agent. The host skips the model call unless the reply reads
+      // like a commitment.
+      if (!ctx.isRoutine && !ctx.isChild && ctx.config.openLoops !== false && mayHaveLoops(last)) {
+        await step.run(`loops-${batchNo}`, async () => {
+          const run = await getRunRow(runId);
+          return extractOpenLoops({
+            agent: { id: ctx.agent.id, name: ctx.agent.name },
+            conversationId: ctx.conv.id,
+            channelId: ctx.channel.id,
+            runId,
             userText: userSaid.join("\n\n"),
             answer: last,
             tainted: !!run?.tainted,

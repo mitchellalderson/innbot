@@ -243,6 +243,10 @@ type Form = {
   codeMode: boolean;
   /** Replies in channels when a message fits its role, without an @mention. */
   replyWhenRelevant: boolean;
+  /** A daily check of its routines, docs, keys and follow-ups. */
+  heartbeat: boolean;
+  /** Tracks follow-ups it promises in replies. */
+  openLoops: boolean;
   /** MCP server ids the agent may use (the user grants them here, §3.5). */
   mcpServers: string[];
   /** Skill ids it may read; null = all published skills. */
@@ -263,6 +267,8 @@ const BLANK: Form = {
   workingFolder: "",
   codeMode: false,
   replyWhenRelevant: true,
+  heartbeat: true,
+  openLoops: true,
   mcpServers: [],
   skills: null,
 };
@@ -282,6 +288,8 @@ function formFromAgent(a: Agent): Form {
     workingFolder: a.config.workingFolder ?? "",
     codeMode: a.config.codeMode,
     replyWhenRelevant: a.config.replyWhenRelevant !== false,
+    heartbeat: a.config.heartbeat !== false,
+    openLoops: a.config.openLoops !== false,
     mcpServers: a.config.toolScope.mcpServers,
     skills: a.config.toolScope.skills,
   };
@@ -430,6 +438,8 @@ function AgentForm({ agentId }: { agentId: string | null }) {
         if (form.workingFolder.trim()) config.workingFolder = form.workingFolder.trim();
         if (form.codeMode) config.codeMode = true;
         if (!form.replyWhenRelevant) config.replyWhenRelevant = false;
+        if (!form.heartbeat) config.heartbeat = false;
+        if (!form.openLoops) config.openLoops = false;
         const created = await api.createAgent({
           body: {
             name: form.name.trim(),
@@ -460,6 +470,8 @@ function AgentForm({ agentId }: { agentId: string | null }) {
       if (form.workingFolder !== baseline.workingFolder) config.workingFolder = form.workingFolder.trim() || null;
       if (form.codeMode !== baseline.codeMode) config.codeMode = form.codeMode;
       if (form.replyWhenRelevant !== baseline.replyWhenRelevant) config.replyWhenRelevant = form.replyWhenRelevant;
+      if (form.heartbeat !== baseline.heartbeat) config.heartbeat = form.heartbeat;
+      if (form.openLoops !== baseline.openLoops) config.openLoops = form.openLoops;
       if (!same(form.mcpServers, baseline.mcpServers) || !same(form.skills, baseline.skills)) {
         config.toolScope = { ...agent.config.toolScope, mcpServers: form.mcpServers, skills: form.skills };
       }
@@ -614,6 +626,20 @@ function AgentForm({ agentId }: { agentId: string | null }) {
               note={form.replyWhenRelevant ? "Replies in channels when a message fits its role." : "Replies in channels only when @mentioned."}
               checked={form.replyWhenRelevant}
               onChange={(v) => patch({ replyWhenRelevant: v })}
+            />
+
+            <Toggle
+              label="Track follow-ups"
+              note={form.openLoops ? "When it says it'll check back, it does, and you can see it in Tasks." : "Follows up only when it sets a wait itself."}
+              checked={form.openLoops}
+              onChange={(v) => patch({ openLoops: v })}
+            />
+
+            <Toggle
+              label="Daily check"
+              note={form.heartbeat ? "Each morning it checks its routines, docs, keys and follow-ups, and tells you only if something needs attention." : "No daily check."}
+              checked={form.heartbeat}
+              onChange={(v) => patch({ heartbeat: v })}
             />
 
             <div>

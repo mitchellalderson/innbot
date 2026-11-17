@@ -458,8 +458,40 @@ export const routines = pgTable("routines", {
   gateState: text("gate_state"),
   /** Schedule text worked out when the trigger was saved (events triggers need the connector's words). */
   triggerText: text("trigger_text"),
+  /** Self-healing: failed runs in a row, and empty or near-empty reports in a row. */
+  failStreak: integer("fail_streak").notNull().default(0),
+  emptyStreak: integer("empty_streak").notNull().default(0),
   deleted: boolean("deleted").notNull().default(false),
   createdAt: createdAt(),
+});
+
+/**
+ * Self-healing (one per routine per 7 days): the host opens a row when a routine keeps failing or
+ * comes back empty and wakes its agent to diagnose; the agent fills in a proposed fix; the user
+ * applies or dismisses it. Nothing about the routine changes until they apply it.
+ */
+export const routineFixes = pgTable("routine_fixes", {
+  orgId: orgCol(),
+  id: text("id").primaryKey(),
+  ownerUserId: text("owner_user_id").notNull(),
+  routineId: text("routine_id").notNull(),
+  agentId: text("agent_id").notNull(),
+  reason: text("reason").$type<"failing" | "empty">().notNull(),
+  diagnosis: text("diagnosis").notNull().default(""),
+  changes: jsonb("changes").$type<{ prompt?: string; trigger?: Trigger; addConnectors?: string[] }>().notNull().default({}),
+  status: text("status").$type<"diagnosing" | "proposed" | "applied" | "dismissed">().notNull().default("diagnosing"),
+  postId: text("post_id"),
+  createdAt: createdAt(),
+  decidedAt: ts("decided_at"),
+}, (t) => [index("routine_fixes_routine").on(t.routineId)]);
+
+/** The last daily heartbeat that woke an agent, so the same digest doesn't wake it again for a week. */
+export const agentHeartbeats = pgTable("agent_heartbeats", {
+  orgId: orgCol(),
+  agentId: text("agent_id").primaryKey(),
+  day: text("day").notNull(),
+  digestHash: text("digest_hash").notNull(),
+  wokeAt: ts("woke_at").notNull().defaultNow(),
 });
 
 /**
@@ -504,6 +536,11 @@ export const waits = pgTable("waits", {
   spec: jsonb("spec").notNull(),
   expiresAt: ts("expires_at").notNull(),
   status: text("status").$type<"waiting" | "fired" | "expired" | "cancelled">().notNull().default("waiting"),
+  /** "loop": a follow-up the host found in the agent's reply (open loops); "agent": wait_until. */
+  origin: text("origin").$type<"agent" | "loop">().notNull().default("agent"),
+  /** From a tainted run: the follow-up run starts tainted. */
+  tainted: boolean("tainted").notNull().default(false),
+  runId: text("run_id"),
   createdAt: createdAt(),
 });
 
