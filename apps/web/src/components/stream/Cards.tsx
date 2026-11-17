@@ -165,6 +165,38 @@ export function PointerCard({ channelId, label }: { channelId: string; label: st
 }
 
 /**
+ * One quiet line when an agent briefed several agents: "Messaged [avatars] 4 agents". Each briefing
+ * landed in that agent's own chat; an avatar opens it.
+ */
+export function AgentsMessagedLine({ agentIds, wantReply, woken }: { agentIds: string[]; wantReply: boolean; woken?: boolean }) {
+  const agents = useApp((s) => s.agents);
+  const list = agentIds.map((id) => agents[id]).filter((a): a is NonNullable<typeof a> => !!a);
+  const names = list.map((a) => a.name).join(", ");
+  return (
+    <div className="flex items-center justify-end gap-2 text-sm text-subtle" aria-label={`Messaged ${names}`}>
+      <span>Messaged</span>
+      <span className="flex -space-x-1">
+        {list.map((a) => (
+          <button
+            key={a.id}
+            type="button"
+            onClick={() => openChannel(a.dmChannelId)}
+            title={`${a.name}: open their chat`}
+            className="rounded-full ring-2 ring-[var(--bg)] hover:z-10"
+          >
+            <Avatar name={a.name} avatar={a.avatar} size={18} />
+          </button>
+        ))}
+      </span>
+      <span title={names}>
+        {list.length === 1 ? list[0]!.name : `${list.length} agents`}
+        {wantReply ? " · replies will show here" : woken === false ? " · they'll see it next time they run" : ""}
+      </span>
+    </div>
+  );
+}
+
+/**
  * An agent's answer that lives in its own DM, shown where it was asked: "Message from Analyst",
  * a short preview, and Open to read it in full in that agent's chat.
  */
