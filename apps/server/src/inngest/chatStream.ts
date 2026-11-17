@@ -114,6 +114,9 @@ export const readChatStream = async (res: Response, model: string, sink?: Stream
   if (!res.body) throw new Error(`${model} returned no body`);
   let text = "";
   let reasoning = "";
+  // How long the model thought: from its first reasoning token to its first answer or tool token.
+  let thinkStart = 0;
+  let thinkEnd = 0;
   const details: Record<string, unknown>[] = [];
   const calls: { id: string; name: string; args: string }[] = [];
   let finish = "stop";
@@ -137,9 +140,11 @@ export const readChatStream = async (res: Response, model: string, sink?: Stream
       const d = choice.delta;
       if (!d) continue;
       if (d.reasoning) {
+        if (!thinkStart) thinkStart = Date.now();
         reasoning += d.reasoning;
         sink?.reasoning(reasoning);
       }
+      if (thinkStart && !thinkEnd && (d.content || d.tool_calls?.length)) thinkEnd = Date.now();
       for (const r of d.reasoning_details ?? []) {
         // Pieces of one reasoning block share an index: join their text, keep the latest of the rest.
         const prev = details.find((x) => x.index === r.index && r.index !== undefined);
@@ -176,6 +181,13 @@ export const readChatStream = async (res: Response, model: string, sink?: Stream
     toolCalls: done.map((c) => ({ id: c.id, name: c.name, input: parseArgs(c.args) })),
     usage: toUsage(usage),
     model: answeredBy,
-    details: { finishReason: finish, model: answeredBy },
+    details: {
+      finishReason: finish,
+      model: answeredBy,
+      // Kept on the reply so "Thought for Ns" can be expanded later, on any device.
+      ...(reasoning ? { reasoning: reasoning.slice(0, MAX_KEPT_REASONING), reasoningMs: (thinkEnd || Date.now()) - thinkStart } : {}),
+    },
   };
 };
+
+const MAX_KEPT_REASONING = 20_000;

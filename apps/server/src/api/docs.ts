@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { and, eq } from "drizzle-orm";
 import { RevertDocBody, UpdateDocBody } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { docHistory, getDocRow, listDocRows, saveDoc, toDoc } from "../services/docs";
+import { deleteDoc, docDeleteImpact, docHistory, getDocRow, listDocRows, saveDoc, toDoc } from "../services/docs";
 import { bad, body, notFound } from "./http";
 
 const docOr404 = async (ref: string) => {
@@ -16,6 +16,11 @@ export const docsApi = new Hono()
   .get("/docs", async (c) => c.json((await listDocRows()).map(toDoc)))
   .get("/docs/:id", async (c) => c.json(toDoc(await docOr404(c.req.param("id")))))
   .get("/docs/:id/history", async (c) => c.json(await docHistory((await docOr404(c.req.param("id"))).id)))
+  .get("/docs/:id/delete-impact", async (c) => c.json(await docDeleteImpact(await docOr404(c.req.param("id")))))
+  .delete("/docs/:id", async (c) => {
+    await deleteDoc(await docOr404(c.req.param("id")));
+    return c.json({ ok: true });
+  })
   .put("/docs/:id", async (c) => {
     const doc = await docOr404(c.req.param("id"));
     const b = await body(c, UpdateDocBody);

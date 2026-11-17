@@ -300,6 +300,29 @@ function SettingsBody() {
       ),
     },
     {
+      id: "thinking", section: "general", label: "Thinking", keywords: "reasoning effort think model extended",
+      node: (
+        <Row
+          label="Thinking"
+          changed={changed("thinking")}
+          onReset={reset("thinking")}
+          note="How hard models think before answering. More thinking is slower and costs more."
+        >
+          <select
+            aria-label="Thinking"
+            className="input w-40"
+            value={settings.thinking}
+            onChange={(e) => void save({ thinking: e.target.value as typeof settings.thinking })}
+          >
+            <option value="off">Off</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </Row>
+      ),
+    },
+    {
       id: "autonomy", section: "safety", label: "Global autonomy", keywords: "ceiling approvals ask permission read only full",
       node: (
         <Row
@@ -422,6 +445,14 @@ function SettingsBody() {
       node: (
         <Row label="Default model" changed={changed("defaultModel")} onReset={reset("defaultModel")} note="New agents start with this.">
           <ModelPicker ariaLabel="Default model" value={settings.defaultModel} providers={providers ?? []} onChange={(id) => void save({ defaultModel: id })} />
+        </Row>
+      ),
+    },
+    {
+      id: "fastModel", section: "models", label: "Fast model", keywords: "model haiku fast background router summary memory",
+      node: (
+        <Row label="Fast model" changed={changed("fastModel")} onReset={reset("fastModel")} note="For quick background work: routing, reading pages, summaries and saving memories.">
+          <ModelPicker ariaLabel="Fast model" value={settings.fastModel} providers={providers ?? []} onChange={(id) => void save({ fastModel: id })} />
         </Row>
       ),
     },

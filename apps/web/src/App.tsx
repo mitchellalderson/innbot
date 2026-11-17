@@ -36,6 +36,7 @@ function useWidth() {
 
 export function App() {
   const boot = useApp((s) => s.boot);
+  const bootFailing = useApp((s) => s.bootFailing);
   const mismatch = useApp((s) => s.versionMismatch);
   const route = useUI((s) => s.route);
   const panelOpen = useUI((s) => s.panelOpen);
@@ -69,7 +70,24 @@ export function App() {
   }, []);
 
   if (!boot) {
-    return (
+    return bootFailing ? (
+      <div className="flex h-full flex-col items-center justify-center gap-3 text-muted">
+        <div className="flex items-center gap-2">
+          <Spinner /> Can't reach the innbot server. Retrying…
+        </div>
+        <button
+          type="button"
+          className="text-sm text-subtle underline-offset-2 hover:text-text hover:underline"
+          onClick={() => {
+            const u = new URL(location.href);
+            u.searchParams.set("mock", "1");
+            location.href = u.toString();
+          }}
+        >
+          Use demo data instead
+        </button>
+      </div>
+    ) : (
       <div className="flex h-full items-center justify-center gap-2 text-muted">
         <Spinner /> Starting innbot…
       </div>

@@ -14,14 +14,14 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { env } from "../env";
 import { readSecret } from "../services/secrets";
+import { getSettings } from "../services/settings";
+import type { Settings } from "@innbot/shared";
 import { parseArgs, readChatStream, toUsage, type OaUsage, type SinkFactory, type StreamSink } from "./chatStream";
 
-export const CHEAP_ANTHROPIC = "claude-haiku-5-5";
 
 // ---------- OpenRouter ----------
 export const OPENROUTER_BASE = "https://openrouter.ai/api/v1";
 export const OPENROUTER_DEFAULT = "openrouter:anthropic/claude-sonnet-5.5";
-export const OPENROUTER_CHEAP = "anthropic/claude-haiku-5.5";
 const OPENROUTER_HEADERS = { "X-Title": "innbot" };
 
 /**
@@ -201,13 +201,15 @@ export class ModelError extends Error {
 
 // ---------- Resolution and fallback ----------
 
-const openRouterModel = (model: string, apiKey: string, stream?: SinkFactory) =>
+const openRouterModel = (model: string, apiKey: string, stream?: SinkFactory, thinking: Settings["thinking"] = "off") =>
   openaiCompatible({
     model,
     apiKey,
     baseUrl: OPENROUTER_BASE,
     headers: OPENROUTER_HEADERS,
-    extra: { usage: { include: true } },
+    // OpenRouter maps effort to each provider's own thinking setting and ignores it for models
+    // that can't think.
+    extra: { usage: { include: true }, ...(thinking !== "off" ? { reasoning: { effort: thinking } } : {}) },
     contextWindow: 200_000,
     stream,
     anthropicCache: true,
@@ -251,13 +253,14 @@ const streamingAnthropic = (model: string, apiKey: string, baseURL: string | nul
 export const buildModel = async (spec: string, stream?: SinkFactory): Promise<AgentModel | null> => {
   const { prefix, model } = splitModel(spec);
   const p = await resolveProvider(prefix);
+  const { thinking } = await getSettings();
   if (!p) {
     // No direct key: route a known model through OpenRouter when it is set up.
     const or = prefix === "openrouter" ? null : await resolveProvider("openrouter");
     const orId = toOpenRouterId(prefix, model);
-    return or && orId ? openRouterModel(orId, or.apiKey, stream) : null;
+    return or && orId ? openRouterModel(orId, or.apiKey, stream, thinking) : null;
   }
-  if (p.kind === "openrouter") return openRouterModel(model, p.apiKey, stream);
+  if (p.kind === "openrouter") return openRouterModel(model, p.apiKey, stream, thinking);
   if (p.kind === "anthropic") {
     if (stream) return streamingAnthropic(model, p.apiKey, p.baseUrl, stream);
     return anthropic({ model, apiKey: p.apiKey, ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) });
@@ -320,58 +323,74 @@ export const modelForConfig = async (primary: string, fallbacks: string[], strea
 // ---------- One-shot calls (router, web reader, summaries) ----------
 
 /** A single, tool-less model call with a typed answer. Wrap it in step.run() inside a function. */
-export const oneShot = async <T>(opts: { system: string; prompt: string; output: z.ZodType<T>; cheap?: boolean }): Promise<T> => {
-  if (env.anthropicKey || (await resolveProvider("anthropic"))) {
-    const p = (await resolveProvider("anthropic"))!;
-    const claude = anthropic({ model: opts.cheap === false ? "claude-sonnet-5-5" : CHEAP_ANTHROPIC, apiKey: p.apiKey, maxTokens: 4000 });
-    const res = await claude({ system: opts.system, prompt: opts.prompt, output: opts.output });
-    return res.output as T;
+export const oneShot = async <T>(opts: OneShotOpts<T>): Promise<T> => {
+  const settings = await getSettings();
+  // Quick calls (routing, web reading, summaries, memory) use the fast model from Settings; the
+  // few that need care use the default model. Each falls back to the other if its provider is gone.
+  const specs = opts.fast === false ? [settings.defaultModel, settings.fastModel] : [settings.fastModel, settings.defaultModel];
+  for (const spec of specs) {
+    const target = await oneShotTarget(spec);
+    if (target) return target.call(opts);
   }
-  const or = await resolveProvider("openrouter");
-  if (or) return openRouterOneShot(or.apiKey, opts);
-  const p = await resolveProvider("openai");
-  const compat = p ?? (await firstCompat());
-  if (!compat) throw new Error("No model is set up");
-  const res = await fetch(`${(compat.baseUrl ?? "https://api.openai.com/v1").replace(/\/$/, "")}/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...(compat.apiKey ? { authorization: `Bearer ${compat.apiKey}` } : {}) },
-    body: JSON.stringify({
-      model: p ? "gpt-5.1-mini" : "default",
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: `${opts.system}\nAnswer with one JSON object only.` },
-        { role: "user", content: opts.prompt },
-      ],
-    }),
-  });
-  if (!res.ok) throw new Error(`Model answered ${res.status}`);
-  const body = (await res.json()) as { choices: { message: { content: string } }[] };
-  return opts.output.parse(JSON.parse(body.choices[0]?.message.content ?? "{}"));
+  throw new Error("No model is set up");
+};
+
+type OneShotOpts<T> = { system: string; prompt: string; output: z.ZodType<T>; fast?: boolean };
+
+/** How to make a one-shot call to "provider:model", or null if that provider isn't set up. */
+const oneShotTarget = async (spec: string): Promise<{ call: <T>(opts: OneShotOpts<T>) => Promise<T> } | null> => {
+  const { prefix, model } = splitModel(spec);
+  const p = await resolveProvider(prefix);
+  if (p?.kind === "anthropic") {
+    return {
+      call: async (opts) => {
+        const claude = anthropic({ model, apiKey: p.apiKey, maxTokens: 4000, ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) });
+        const res = await claude({ system: opts.system, prompt: opts.prompt, output: opts.output });
+        return res.output as never;
+      },
+    };
+  }
+  if (p?.kind === "openrouter") return { call: (opts) => jsonOneShot({ baseUrl: OPENROUTER_BASE, apiKey: p.apiKey, model, headers: OPENROUTER_HEADERS }, opts) };
+  if (p) return { call: (opts) => jsonOneShot({ baseUrl: p.baseUrl ?? "https://api.openai.com/v1", apiKey: p.apiKey, model }, opts) };
+  // No direct key for this provider: a known model can still go through OpenRouter.
+  const or = prefix === "openrouter" ? null : await resolveProvider("openrouter");
+  const orId = toOpenRouterId(prefix, model);
+  if (or && orId) return { call: (opts) => jsonOneShot({ baseUrl: OPENROUTER_BASE, apiKey: or.apiKey, model: orId, headers: OPENROUTER_HEADERS }, opts) };
+  return null;
 };
 
 /**
- * A typed one-shot call through OpenRouter. Sends the output's JSON Schema as a structured-output
- * request and in the prompt (for models that ignore response_format), then checks the reply. One
- * corrective retry with the validation error, then a plain error the caller turns into a tool error.
+ * A typed one-shot call to any chat.completions endpoint. Sends the output's JSON Schema as a
+ * structured-output request and in the prompt (for models that ignore response_format), then checks
+ * the reply. One corrective retry with the validation error, then a plain error the caller turns
+ * into a tool error. An endpoint that rejects json_schema is asked again without it.
  */
-const openRouterOneShot = async <T>(apiKey: string, opts: { system: string; prompt: string; output: z.ZodType<T>; cheap?: boolean }): Promise<T> => {
+const jsonOneShot = async <T>(
+  ep: { baseUrl: string; apiKey: string; model: string; headers?: Record<string, string> },
+  opts: OneShotOpts<T>,
+): Promise<T> => {
   const schema = zodToJsonSchema(opts.output);
   const messages: { role: string; content: string }[] = [
     { role: "system", content: `${opts.system}\nAnswer with one JSON object that matches this JSON Schema, and nothing else:\n${JSON.stringify(schema)}` },
     { role: "user", content: opts.prompt },
   ];
+  let structured = true;
   let lastError = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(`${ep.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", ...OPENROUTER_HEADERS, authorization: `Bearer ${apiKey}` },
+      headers: { "content-type": "application/json", ...(ep.headers ?? {}), ...(ep.apiKey ? { authorization: `Bearer ${ep.apiKey}` } : {}) },
       body: JSON.stringify({
-        model: opts.cheap === false ? "anthropic/claude-sonnet-5.5" : OPENROUTER_CHEAP,
+        model: ep.model,
         messages,
-        response_format: { type: "json_schema", json_schema: { name: "answer", strict: false, schema } },
+        ...(structured ? { response_format: { type: "json_schema", json_schema: { name: "answer", strict: false, schema } } } : {}),
       }),
     });
-    if (!res.ok) throw new ModelError(`OpenRouter answered ${res.status}`, res.status);
+    if (res.status === 400 && structured) {
+      structured = false; // this endpoint doesn't take json_schema; the prompt still carries it
+      continue;
+    }
+    if (!res.ok) throw new ModelError(providerErrorSentence(ep.baseUrl, ep.model, res.status, await res.text().catch(() => "")), res.status);
     const body = (await res.json()) as { choices: { message: { content: string } }[] };
     const raw = (body.choices[0]?.message.content ?? "").trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
     try {
@@ -394,10 +413,6 @@ const zodToJsonSchema = (schema: z.ZodType): Record<string, unknown> => {
   }
 };
 
-const firstCompat = async () => {
-  const [row] = await db().select().from(schema.providers).where(eq(schema.providers.kind, "openai_compatible"));
-  return row ? resolveProvider(row.id) : null;
-};
 
 /**
  * One plain sentence naming the provider (spec §13), from a provider's error body. Only the

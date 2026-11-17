@@ -246,6 +246,8 @@ export const routes = {
   docHistory: { method: "GET", path: "/docs/:id/history", res: z.array(DocVersion) },
   updateDoc: { method: "PUT", path: "/docs/:id", body: UpdateDocBody, res: Doc },
   revertDoc: { method: "POST", path: "/docs/:id/revert", body: RevertDocBody, res: Doc },
+  docDeleteImpact: { method: "GET", path: "/docs/:id/delete-impact", res: z.object({ versions: z.number().int(), routines: z.array(z.object({ id: z.string(), name: z.string() })) }) },
+  deleteDoc: { method: "DELETE", path: "/docs/:id", res: z.object({ ok: z.boolean() }) },
 
   tasks: { method: "GET", path: "/tasks", res: z.array(TaskItem) },
   usage: { method: "GET", path: "/usage", res: UsageResponse },

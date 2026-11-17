@@ -36,6 +36,7 @@ export const toPost = (r: Row<typeof schema.posts>): Post => ({
   urgent: r.urgent,
   attachments: r.attachments,
   reasoningMs: r.reasoningMs,
+  reasoning: r.reasoning ?? null,
   createdAt: r.createdAt.toISOString(),
 });
 

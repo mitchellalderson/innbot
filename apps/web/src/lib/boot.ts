@@ -19,12 +19,17 @@ export async function boot() {
     await useMock();
   } else {
     setTransport(serverTransport());
-    try {
-      await loadBootstrap();
-    } catch (e) {
-      console.info("Server not reachable, using demo data", e);
-      await useMock();
+    // The server may be starting or restarting. Keep trying; demo data is only ever a choice the
+    // user makes (?mock=1, or the button on the waiting screen), never a silent fallback.
+    for (let attempt = 0; !useApp.getState().boot; attempt++) {
+      try {
+        await loadBootstrap();
+      } catch {
+        if (attempt >= 2) useApp.setState({ bootFailing: true });
+        await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 5000)));
+      }
     }
+    useApp.setState({ bootFailing: false });
   }
   if (!useApp.getState().boot) await loadBootstrap();
   connect();

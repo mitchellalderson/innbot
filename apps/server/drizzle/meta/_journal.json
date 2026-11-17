@@ -15,6 +15,20 @@
       "when": 1794883804082,
       "tag": "0001_docs",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794885056279,
+      "tag": "0002_post_reasoning",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1794885343789,
+      "tag": "0003_doc_delete",
+      "breakpoints": true
     }
   ]
 }

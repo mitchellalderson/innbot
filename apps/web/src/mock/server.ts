@@ -529,6 +529,21 @@ export class MockServer {
       if (!v) throw new ApiError(400, "bad_request", "That version is not part of this doc.");
       return this.saveDoc(d, v.body, `Reverted to version ${v.version}`, v.unverified);
     },
+    docDeleteImpact: (p) => {
+      const d = this.doc(p.id!);
+      const mentions = (t: string) => t.toLowerCase().includes(d.slug) || t.toLowerCase().includes(d.title.toLowerCase());
+      return {
+        versions: this.db.docVersions.filter((v) => v.docId === d.id).length,
+        routines: this.db.routines.filter((r) => mentions(r.prompt)).map((r) => ({ id: r.id, name: r.name })),
+      };
+    },
+    deleteDoc: (p) => {
+      const d = this.doc(p.id!);
+      this.db.docs = this.db.docs.filter((x) => x.id !== d.id);
+      this.db.docVersions = this.db.docVersions.filter((v) => v.docId !== d.id);
+      this.ledger("doc", `Deleted doc ${d.title}`, "user");
+      return { ok: true };
+    },
 
     tasks: () => this.tasks(),
     usage: () => ({

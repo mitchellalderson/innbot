@@ -149,6 +149,7 @@ export const posts = pgTable(
     urgent: boolean("urgent").notNull().default(false),
     attachments: jsonb("attachments").$type<PostAttachment[]>().notNull().default([]),
     reasoningMs: integer("reasoning_ms"),
+    reasoning: text("reasoning"),
     clientId: text("client_id"),
     /** Agent-to-agent hop count of the post (user = 0). */
     hops: integer("hops").notNull().default(0),
@@ -482,6 +483,8 @@ export const docs = pgTable("docs", {
   updatedBy: text("updated_by").notNull(),
   /** The latest version came from a tainted run. */
   tainted: boolean("tainted").notNull().default(false),
+  /** Deleted by the user. Kept as a tombstone so the seed doesn't bring a seeded doc back. */
+  deletedAt: ts("deleted_at"),
   createdAt: createdAt(),
 });
 

@@ -1,7 +1,7 @@
 // Library › Docs: the living docs the agents maintain. List, read (section by section), edit as
 // markdown, and a history panel with each version's author, note, unverified mark and Revert.
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, FileText, History, Pencil } from "lucide-react";
+import { ChevronLeft, FileText, History, Pencil, Trash2 } from "lucide-react";
 import type { Doc, DocVersion } from "@innbot/shared";
 import { api } from "../lib/api";
 import { relTime } from "../lib/format";
@@ -207,6 +207,7 @@ function DocView({ docRef }: { docRef: string }) {
   const name = useAuthorName();
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   if (!doc) {
     return loaded ? (
@@ -244,6 +245,9 @@ function DocView({ docRef }: { docRef: string }) {
                   <Button variant="secondary" icon={<Pencil size={16} strokeWidth={1.5} />} onClick={() => setEditing(true)}>
                     Edit
                   </Button>
+                  <Tooltip text="Delete doc">
+                    <Button variant="ghost" aria-label="Delete doc" icon={<Trash2 size={16} strokeWidth={1.5} />} onClick={() => setDeleting(true)} />
+                  </Tooltip>
                 </>
               )
             }
@@ -252,7 +256,55 @@ function DocView({ docRef }: { docRef: string }) {
         </div>
       </div>
       {history && <HistoryPanel doc={doc} onClose={() => setHistory(false)} />}
+      {deleting && <DeleteDocDialog doc={doc} onClose={() => setDeleting(false)} />}
     </div>
+  );
+}
+
+/** States the impact first (§6.8): its history goes, and routines that mention it won't find it. */
+function DeleteDocDialog({ doc, onClose }: { doc: Doc; onClose: () => void }) {
+  const [impact, setImpact] = useState<{ versions: number; routines: { id: string; name: string }[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.docDeleteImpact({ params: { id: doc.id } }).then(setImpact, () => setImpact({ versions: 0, routines: [] }));
+  }, [doc.id]);
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await api.deleteDoc({ params: { id: doc.id } });
+      await loadDocs();
+      toast({ kind: "done", text: `Deleted ${doc.title}` });
+      go({ page: "docs", id: null });
+    } catch (e) {
+      toast({ kind: "error", text: e instanceof Error ? e.message : "Couldn't delete the doc. Try again." });
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title={`Delete ${doc.title}?`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="danger" loading={busy} disabled={!impact} onClick={() => void remove()}>Delete</Button>
+        </>
+      }
+    >
+      {!impact ? (
+        <Spinner />
+      ) : (
+        <div className="flex flex-col gap-2">
+          <p>This can't be undone. {impact.versions === 1 ? "Its one version goes" : `All ${impact.versions} versions go`} with it, and agents will no longer see it.</p>
+          {impact.routines.length > 0 && (
+            <p>
+              {impact.routines.length === 1 ? "This routine mentions it" : "These routines mention it"} and won't find it any more:{" "}
+              {impact.routines.map((r) => r.name).join(", ")}.
+            </p>
+          )}
+        </div>
+      )}
+    </Dialog>
   );
 }
 

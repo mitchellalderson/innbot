@@ -1,4 +1,4 @@
-// "Let agents decide" (§2.3): one cheap routing call picks up to 3 members whose jobs fit.
+// "Let agents decide" (§2.3): one fast routing call picks up to 3 members whose jobs fit.
 import { inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../db/client";

@@ -65,12 +65,22 @@ export function Clamp({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function ThoughtFor({ ms, runId, live }: { ms: number | null; runId: string | null; live?: string }) {
+/**
+ * The model's thinking, folded behind a chevron (§8.2). While the model thinks, "Thinking" pulses
+ * and, when opened, the text grows live and stays scrolled to its newest line. Afterwards it is
+ * "Thought for Ns" and opens the reasoning saved with the reply.
+ */
+export function ThoughtFor({ ms, runId, live, saved }: { ms: number | null; runId: string | null; live?: string; saved?: string | null }) {
   const kept = useApp((s) => (runId ? s.reasoning[runId] : undefined));
   const show = useApp((s) => s.boot?.settings.showReasoning ?? true);
   const [open, setOpen] = useState(false);
   const { keep } = useStream();
-  const text = live ?? kept;
+  const box = useRef<HTMLDivElement>(null);
+  const text = live ?? saved ?? kept;
+  const thinking = live != null && !ms;
+  useLayoutEffect(() => {
+    if (thinking && open && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [text, thinking, open]);
   if (!show || (!ms && !live)) return null;
   return (
     <div className="mb-1">
@@ -84,11 +94,11 @@ export function ThoughtFor({ ms, runId, live }: { ms: number | null; runId: stri
         className="inline-flex items-center gap-1 rounded-sm text-sm text-subtle hover:text-text"
       >
         <ChevronRight size={14} strokeWidth={1.75} className={cx("transition-transform duration-base", open && "rotate-90")} />
-        {live != null && !ms ? "Thinking" : `Thought for ${dur(ms ?? 0)}`}
+        {thinking ? <span className="thinking-pulse">Thinking</span> : `Thought for ${dur(ms ?? 0)}`}
       </button>
       {open && (
-        <div className="mt-1 border-l-2 border-subtle pl-3 text-sm text-muted fade-in">
-          {text ? <p className="whitespace-pre-wrap">{text}</p> : <p className="text-subtle">Reasoning is only kept on the device that watched the run.</p>}
+        <div ref={box} className="mt-1 max-h-72 overflow-y-auto border-l-2 border-subtle pl-3 text-sm text-muted fade-in">
+          {text ? <p className="whitespace-pre-wrap">{text}</p> : <p className="text-subtle">No reasoning was kept for this reply.</p>}
         </div>
       )}
     </div>
@@ -138,7 +148,7 @@ export function AgentMessage({ post, topic, children }: { post: Post; topic?: bo
           ) : null
         }
       />
-      {!topic && <ThoughtFor ms={post.reasoningMs} runId={post.runId} />}
+      {!topic && <ThoughtFor ms={post.reasoningMs} runId={post.runId} saved={post.reasoning} />}
       {post.text && (
         <Clamp>
           <Markdown text={post.text} className="text-md text-text" />

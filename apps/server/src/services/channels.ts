@@ -107,6 +107,7 @@ export interface NewPost {
   urgent?: boolean;
   attachments?: PostAttachment[];
   reasoningMs?: number | null;
+  reasoning?: string | null;
   clientId?: string | null;
   hops?: number;
 }
@@ -131,6 +132,7 @@ export const createPost = async (p: NewPost): Promise<Post> => {
       urgent: p.urgent ?? false,
       attachments: p.attachments ?? [],
       reasoningMs: p.reasoningMs ?? null,
+      reasoning: p.reasoning ?? null,
       clientId: p.clientId ?? null,
       hops: p.hops ?? 0,
     })

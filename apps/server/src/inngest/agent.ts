@@ -15,6 +15,7 @@ import { createRun, finishRun, getConversation, getRunRow, setPhase, taintRun, u
 import { deliverRoutineResult } from "../services/routineDelivery";
 import { getSettings } from "../services/settings";
 import { carryOverFor } from "../services/sessions";
+import { sweepMemories } from "../services/memorySweep";
 import { updateAgentConfig } from "../services/agents";
 import { agents, messageSent } from "./client";
 import { buildSystem, loadRunCtx, msgData, type RunCtx } from "./context";
@@ -202,7 +203,7 @@ const addSpend = async (ctx: RunCtx, input: number, output: number, cacheRead: n
 };
 
 /** Posts the answer where it belongs, wakes mentioned agents, and writes the agent's role early on. */
-const deliverAnswer = async (ctx: RunCtx, runId: string, text: string): Promise<string | null> => {
+const deliverAnswer = async (ctx: RunCtx, runId: string, text: string, thought: { text: string; ms: number } | null = null): Promise<string | null> => {
   const d = db();
   const run = await getRunRow(runId);
   await d.update(schema.workCards).set({ endedAt: new Date() }).where(and(eq(schema.workCards.runId, runId)));
@@ -227,6 +228,7 @@ const deliverAnswer = async (ctx: RunCtx, runId: string, text: string): Promise<
     runId,
     tainted: !!run?.tainted,
     hops: ctx.data.hops,
+    ...(thought ? { reasoning: thought.text, reasoningMs: Math.max(1000, thought.ms) } : {}),
   });
   bus.publish({ type: "notify", kind: "run_finished", title: ctx.agent.name, body: truncate(body, 140), channelId: ctx.channel.id, refId: post.id });
   if (mentions.length) await deliverPost(post, { hops: ctx.data.hops });
@@ -339,9 +341,17 @@ export const worker = agents.agent(
       // Messages the loop folds in mid-run (send while working) opened their own run rows; note them
       // so they can be closed into this run.
       const foldedRunIds = new Set<string>();
+      // What the user said in this batch, including messages folded in mid-run (for the memory sweep).
+      const userSaid: string[] = [];
+      const noteUser = (m: unknown) => {
+        const parsed = MessageEventData.safeParse((m as { data?: unknown }).data);
+        if (parsed.success && parsed.data.from === "user" && parsed.data.text) userSaid.push(parsed.data.text);
+        return parsed;
+      };
+      for (const m of batch) noteUser(m);
       const steer = (drained: AgentEvent[]) => {
         for (const m of drained) {
-          const parsed = MessageEventData.safeParse((m as { data?: unknown }).data);
+          const parsed = noteUser(m);
           if (parsed.success && parsed.data.runId !== prep.runId) foldedRunIds.add(parsed.data.runId);
         }
         return drained;
@@ -351,9 +361,15 @@ export const worker = agents.agent(
         ...(prep.catchUp ? [{ name: CATCH_UP, data: { text: prep.catchUp } }] : []),
         ...(batch as unknown as AgentEvent[]),
       ];
+      // What the model thought across this batch's turns, kept with the reply (§8.2).
+      const thoughts: string[] = [];
+      let thoughtMs = 0;
       const result = await run(input, {
         steer: steer as never,
         onTurn: async (turn) => {
+          const det = (turn.model ?? {}) as { reasoning?: string; reasoningMs?: number };
+          if (det.reasoning) thoughts.push(det.reasoning);
+          if (det.reasoningMs) thoughtMs += det.reasoningMs;
           tokens += turn.usage.input + turn.usage.output;
           await step.run(`turn-${batchNo}-${turn.turn}`, () => recordTurn(ctx, prep.runId, turn));
         },
@@ -368,7 +384,24 @@ export const worker = agents.agent(
       }
       last = result.end === "stop" && !result.text ? "Stopped at the token budget before writing a report." : result.text;
       if (ctx.isRoutine && last.trim() === "NOTHING_TO_REPORT") last = "";
-      await step.run(`deliver-${batchNo}`, () => deliverAnswer(ctx, prep.runId, last));
+      const thought = thoughts.length ? { text: thoughts.join("\n\n").slice(0, 20_000), ms: thoughtMs } : null;
+      await step.run(`deliver-${batchNo}`, () => deliverAnswer(ctx, prep.runId, last, thought));
+      // Proactive memory (§5.2): save lasting facts the agent didn't save itself. Not for routines
+      // or children, whose input is not the user's.
+      if (userSaid.length && !ctx.isRoutine && !ctx.isChild) {
+        await step.run(`memory-${batchNo}`, async () => {
+          const run = await getRunRow(prep.runId);
+          return sweepMemories({
+            agent: { id: ctx.agent.id, name: ctx.agent.name, slug: ctx.agent.slug },
+            memoryMode: ctx.config.memoryMode,
+            channelId: ctx.channel.id,
+            runId: prep.runId,
+            userText: userSaid.join("\n\n"),
+            answer: last,
+            tainted: !!run?.tainted,
+          }).catch(() => 0);
+        });
+      }
       await step.run(`finish-${batchNo}`, () => finishRun(prep.runId, "completed"));
     }
     return last;

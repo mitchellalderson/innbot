@@ -175,6 +175,8 @@ export const Post = z.object({
   urgent: z.boolean(),
   attachments: z.array(PostAttachment),
   reasoningMs: z.number().int().nullable(), // "Thought for 12s"
+  /** What the model thought before this reply, when it thought. Never shown in topic channels. */
+  reasoning: z.string().nullable().optional(),
   createdAt: IsoDate,
 });
 export type Post = z.infer<typeof Post>;
@@ -578,8 +580,12 @@ export const Settings = z.object({
   quietHours: z.object({ start: z.string(), end: z.string() }),
   timezone: z.string(),
   showReasoning: z.boolean(),
+  /** How hard models think before answering (sent as reasoning effort where supported). */
+  thinking: z.enum(["off", "low", "medium", "high"]),
   dailySpendCapUsd: z.number().nullable(),
   defaultModel: z.string(),
+  /** For quick background calls: routing, web reading, summaries, memory. "provider:model". */
+  fastModel: z.string(),
 });
 export type Settings = z.infer<typeof Settings>;
 

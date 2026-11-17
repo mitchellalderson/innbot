@@ -1,6 +1,6 @@
 // Living docs: workspace markdown documents the agents maintain section by section.
 // Every save writes a version row (body after the save, author, note) and a ledger entry.
-import { desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, isNull, or } from "drizzle-orm";
 import type { Doc, DocVersion } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { bus } from "../lib/bus";
@@ -104,11 +104,28 @@ export const getDocRow = async (ref: string) => {
   const [row] = await db()
     .select()
     .from(schema.docs)
-    .where(or(eq(schema.docs.id, ref), eq(schema.docs.slug, ref.replace(/^\//, "").toLowerCase())));
+    .where(and(or(eq(schema.docs.id, ref), eq(schema.docs.slug, ref.replace(/^\//, "").toLowerCase())), isNull(schema.docs.deletedAt)));
   return row ?? null;
 };
 
-export const listDocRows = () => db().select().from(schema.docs).orderBy(schema.docs.title);
+export const listDocRows = () => db().select().from(schema.docs).where(isNull(schema.docs.deletedAt)).orderBy(schema.docs.title);
+
+/** What deleting a doc affects (shown before the user confirms). */
+export const docDeleteImpact = async (doc: typeof schema.docs.$inferSelect) => {
+  const versions = await db().select({ id: schema.docVersions.id }).from(schema.docVersions).where(eq(schema.docVersions.docId, doc.id));
+  const routines = await db().select({ id: schema.routines.id, name: schema.routines.name, prompt: schema.routines.prompt }).from(schema.routines);
+  const mentions = (t: string) => t.toLowerCase().includes(doc.slug) || t.toLowerCase().includes(doc.title.toLowerCase());
+  return { versions: versions.length, routines: routines.filter((r) => mentions(r.prompt)).map(({ id, name }) => ({ id, name })) };
+};
+
+/** Deletes a doc for good from the user's view. The row stays as a tombstone; versions are removed. */
+export const deleteDoc = async (doc: typeof schema.docs.$inferSelect) => {
+  await db().transaction(async (tx) => {
+    await tx.delete(schema.docVersions).where(eq(schema.docVersions.docId, doc.id));
+    await tx.update(schema.docs).set({ deletedAt: new Date(), body: "" }).where(eq(schema.docs.id, doc.id));
+  });
+  await appendLedger({ kind: "doc", summary: `Deleted doc ${doc.title}`, actor: "user", ref: { type: "doc", id: doc.id } });
+};
 
 export const docHistory = async (docId: string) =>
   (await db().select().from(schema.docVersions).where(eq(schema.docVersions.docId, docId)).orderBy(desc(schema.docVersions.version))).map(toDocVersion);

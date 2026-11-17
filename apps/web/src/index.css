@@ -183,6 +183,20 @@
     opacity: 0;
   }
 }
+/* "Thinking": a slow functional pulse while the model reasons (reduced motion: steady). */
+.thinking-pulse {
+  animation: innbot-thinking var(--duration-pulse) ease-in-out infinite;
+}
+@keyframes innbot-thinking {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-pulse {
+    animation: none;
+  }
+}
 .sheet-in {
   animation: innbot-sheet var(--duration-slow) var(--ease-out);
 }

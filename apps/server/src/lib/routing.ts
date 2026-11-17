@@ -35,7 +35,7 @@ export interface RoutingDecision {
 
 /**
  * @param wakesLastHour agent-started runs in this channel in the past hour.
- * @param routerPick result of the cheap routing call, or null if it failed / was not run.
+ * @param routerPick result of the fast routing call, or null if it failed / was not run.
  */
 export const decideRecipients = (
   ch: RoutingChannel,

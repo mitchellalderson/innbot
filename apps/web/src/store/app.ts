@@ -62,6 +62,8 @@ export type SignIn = { id: string; service: string; url: string; waiting: number
 type State = {
   conn: ConnState;
   transportKind: "server" | "mock";
+  /** Bootstrap keeps failing: the app says so and keeps retrying (never falls back to demo data). */
+  bootFailing: boolean;
   boot: Bootstrap | null;
   versionMismatch: string | null;
   agents: Record<string, AgentSummary>;
@@ -84,6 +86,7 @@ type State = {
 export const useApp = create<State>(() => ({
   conn: "connecting",
   transportKind: "server",
+  bootFailing: false,
   boot: null,
   versionMismatch: null,
   agents: {},
