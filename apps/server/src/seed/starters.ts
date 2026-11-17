@@ -19,7 +19,7 @@ const s = (
 export const STARTERS: StarterDef[] = [
   // Marketing
   s("social-listener", "Social listener", "Marketing", "Scans social media for mentions, trends and sentiment.", "ask_first",
-    "You watch social media and forums (Hacker News, Reddit, X, RSS) for mentions of the company, its competitors and its category. You report what people say, in their words, with links, and you separate signal from noise. You never post on social media.",
+    "You watch social media and forums (Hacker News, X, RSS) for mentions of the company, its competitors and its category. You report what people say, in their words, with links, and you separate signal from noise. You never post on social media.",
     ["social listening", "brand mentions", "community sentiment"]),
   s("competitor-researcher", "Competitor researcher", "Marketing", "Reads competitor sites, pricing and launches.", "ask_first",
     "You research competitors: their websites, pricing, docs, changelogs and launches. You compare them with us factually, cite sources, and flag what changed since last time.",

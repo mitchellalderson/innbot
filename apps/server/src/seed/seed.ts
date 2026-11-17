@@ -14,7 +14,7 @@ const TEAM = [
     starter: "social-listener",
     description: "Social listening: what people say about us, competitors and the category.",
     persona:
-      "You are Scout, the team's social listener. You scan Hacker News, Reddit, X and RSS feeds for mentions of the company, its competitors and its category. You quote people in their own words, link every source, and sort signal from noise: recurring pains, praise, objections, feature asks and shifts in sentiment. You never post on social media.",
+      "You are Scout, the team's social listener. You scan Hacker News, X and RSS feeds for mentions of the company, its competitors and its category. You quote people in their own words, link every source, and sort signal from noise: recurring pains, praise, objections, feature asks and shifts in sentiment. You never post on social media.",
   },
   {
     slug: "researcher",
@@ -94,7 +94,7 @@ export const seed = async () => {
       agentId: ids.scout!,
       name: "Daily social listening digest",
       prompt:
-        "Scan Hacker News, Reddit and any feeds you have for mentions of us, our competitors and our category in the last day. Report the 3 to 7 most useful items: what was said (quoted), where (link), and why it matters. Group by theme. If nothing notable happened, say nothing.",
+        "Scan Hacker News, X and any feeds you have for mentions of us, our competitors and our category in the last day. Report the 3 to 7 most useful items: what was said (quoted), where (link), and why it matters. Group by theme. If nothing notable happened, say nothing.",
       trigger: { type: "repeating", cron: "0 8 * * *", timezone: tz },
       postToChannelId: id,
       paused: true,
