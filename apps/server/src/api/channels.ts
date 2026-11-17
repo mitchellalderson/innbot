@@ -25,6 +25,7 @@ import { send, TOPIC_SUMMARIZE } from "../inngest/client";
 import { bad, body, conflict, HttpError, notFound } from "./http";
 import { FileError, filesForMessage, recordUses } from "../services/files";
 import { currentUserId } from "../lib/currentUser";
+import { markRead } from "../services/channelReads";
 
 const ensureUniqueSlug = async (slug: string, except?: string) => {
   const [row] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.slug, slug)));
@@ -162,10 +163,11 @@ export const channelsApi = new Hono()
   })
   .post("/channels/:id/read", async (c) => {
     const id = c.req.param("id");
-    const [last] = await db().select().from(schema.posts).where(inWs(schema.posts, eq(schema.posts.channelId, id))).orderBy(desc(schema.posts.id)).limit(1);
-    await db().update(schema.channels).set({ lastReadPostId: last?.id ?? null }).where(mine(schema.channels, eq(schema.channels.id, id)));
-    await publishChannel(id);
     const ch = await getChannelRow(id);
+    if (!ch) throw notFound("Channel");
+    // Per user: only this user's marker moves, and only their live channel hears about it.
+    await markRead(id);
+    await publishChannel(id);
     if (ch?.agentId) {
       const { publishAgent } = await import("../services/agents");
       await publishAgent(ch.agentId);

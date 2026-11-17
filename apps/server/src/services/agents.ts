@@ -1,6 +1,7 @@
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { Agent, AgentConfig, AgentSummary, FleetStatus } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { readMarkers } from "./channelReads";
 import { inWs, mine, owned, tenant } from "../db/scope";
 import { bus } from "../lib/bus";
 import { newId, slugify } from "../lib/ids";
@@ -151,7 +152,7 @@ export const publishAgent = async (id: string) => {
 export const unreadChannels = async (channelIds: string[]) => {
   if (channelIds.length === 0) return new Set<string>();
   const d = db();
-  const chans = await d.select().from(schema.channels).where(mine(schema.channels, inArray(schema.channels.id, channelIds)));
+  const marks = await readMarkers(channelIds);
   const latest = await d
     .select({ channelId: schema.posts.channelId, max: sql<string>`max(${schema.posts.id})` })
     .from(schema.posts)
@@ -159,8 +160,8 @@ export const unreadChannels = async (channelIds: string[]) => {
     .groupBy(schema.posts.channelId);
   const out = new Set<string>();
   for (const l of latest) {
-    const ch = chans.find((c) => c.id === l.channelId);
-    if (ch && l.max && (!ch.lastReadPostId || l.max > ch.lastReadPostId)) out.add(ch.id);
+    const seen = marks.get(l.channelId) ?? null;
+    if (l.max && (!seen || l.max > seen)) out.add(l.channelId);
   }
   return out;
 };

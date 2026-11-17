@@ -82,9 +82,21 @@ export const channels = pgTable("channels", {
   letAgentsDecide: boolean("let_agents_decide").notNull().default(false),
   workingFolder: text("working_folder"),
   archived: boolean("archived").notNull().default(false),
-  lastReadPostId: text("last_read_post_id"),
   createdAt: createdAt(),
 });
+
+/** Unread is per user (accounts): the newest post each user has seen in a channel. */
+export const channelReads = pgTable(
+  "channel_reads",
+  {
+    orgId: orgCol(),
+    userId: text("user_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    lastReadPostId: text("last_read_post_id"),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "channel_reads_pk", columns: [t.orgId, t.userId, t.channelId] })],
+);
 
 export const channelMembers = pgTable(
   "channel_members",

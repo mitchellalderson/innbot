@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { Channel, Post, PostAttachment, Run } from "@innbot/shared";
 import { db, schema } from "../db/client";
+import { readMarkers } from "./channelReads";
 import { inWs, mine, tenant } from "../db/scope";
 import { bus } from "../lib/bus";
 import { newId } from "../lib/ids";
@@ -24,7 +25,7 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
   const d = db();
   const ids = rows.map((r) => r.id);
   const members = await d.select().from(schema.channelMembers).where(inWs(schema.channelMembers, inArray(schema.channelMembers.channelId, ids)));
-  const unread = await unreadChannels(ids);
+  const [unread, marks] = await Promise.all([unreadChannels(ids), readMarkers(ids)]);
   const working = await d
     .selectDistinct({ channelId: schema.runs.channelId })
     .from(schema.runs)
@@ -79,7 +80,7 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
       workingFolder: r.workingFolder,
       archived: r.archived,
       unread: unread.has(r.id),
-      lastReadPostId: r.lastReadPostId ?? null,
+      lastReadPostId: marks.get(r.id) ?? null,
       working: working.some((w) => w.channelId === r.id),
       waitingCount:
         (waiting.find((w) => w.channelId === r.id)?.n ?? 0) + (secretsWaiting.find((w) => w.channelId === r.id)?.n ?? 0),

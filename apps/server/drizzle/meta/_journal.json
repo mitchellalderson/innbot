@@ -71,6 +71,13 @@
       "when": 1794888740207,
       "tag": "0009_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794889765481,
+      "tag": "0010_channel_reads",
+      "breakpoints": true
     }
   ]
 }

@@ -90,6 +90,23 @@ describe("tenant scoping", () => {
   });
 });
 
+describe("unread", () => {
+  it("is per user: A reading a channel doesn't clear it for B", async () => {
+    const { createPost } = await import("../src/services/channels");
+    const { unreadChannels } = await import("../src/services/agents");
+    const { markRead } = await import("../src/services/channelReads");
+    const agent = await withActor(A, () => createAgent({ name: "Unread check" }));
+    await withActor(A, () => createPost({ channelId: agent.dmChannelId!, kind: "agent", authorAgentId: agent.id, text: "Hello" }));
+    const A2: Actor = { ...A, userId: "usr_a2" }; // same workspace, another member (a shared channel in phase 2)
+    const dm = agent.dmChannelId!;
+    expect((await withActor(A, () => unreadChannels([dm]))).has(dm)).toBe(true);
+    expect((await withActor(A2, () => unreadChannels([dm]))).has(dm)).toBe(true);
+    await withActor(A, () => markRead(dm));
+    expect((await withActor(A, () => unreadChannels([dm]))).has(dm)).toBe(false);
+    expect((await withActor(A2, () => unreadChannels([dm]))).has(dm)).toBe(true);
+  });
+});
+
 describe("secrets bound to their row", () => {
   it("refuses a ciphertext swapped into another user's or name's row", async () => {
     await withActor(A, () => setSecret("API_KEY", "sk-alice-1234"));
