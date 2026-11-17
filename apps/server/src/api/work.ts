@@ -67,6 +67,8 @@ export const workApi = new Hono()
     if (!run) throw notFound("Run");
     const conv = await getConversation(run.conversationId);
     if (!conv) throw notFound("Conversation");
+    // A finished sub-agent has no one to report to: its answer would go nowhere.
+    if (run.parentRunId && !ACTIVE_RUN.includes(run.status)) throw conflict("This sub-agent has finished.");
     // The user can message a running sub-agent; it reads it at its next step. Its reach stays narrowed.
     await startAgentWork({
       agentId: run.agentId,
@@ -91,6 +93,7 @@ export const workApi = new Hono()
       await send({ name: CHILD_ANSWERED, data: { actor: eventActor(), runId: run.id, text: b.text } });
       return c.json({ ok: true });
     }
+    if (run.parentRunId && !ACTIVE_RUN.includes(run.status)) throw conflict("This sub-agent has finished.");
     await startAgentWork({ agentId: run.agentId, channelId: run.channelId, conversationId: run.conversationId, text: b.text, postId: null, from: "user", fromAgentId: null, tainted: false, hops: 0, eventId: `answer-${newId("m")}` });
     return c.json({ ok: true });
   })
@@ -151,13 +154,14 @@ export const workApi = new Hono()
     const [row] = await db()
       .update(schema.outbox)
       .set({ status, note: b.note ?? (b.decision === "discard" ? "Discarded" : null), ...(b.editedInput !== undefined ? { input: b.editedInput as object } : {}) })
-      .where(inWs(schema.outbox, eq(schema.outbox.id, o.id)))
+      .where(inWs(schema.outbox, eq(schema.outbox.id, o.id), eq(schema.outbox.status, o.status)))
       .returning();
+    if (!row) throw conflict("Already answered.");
     await appendLedger({ kind: "approval", summary: `Outbox ${b.decision}: ${o.summary}`, actor: "user", ref: { type: "outbox", id: o.id }, data: { edited: b.editedInput !== undefined, note: b.note ?? null } });
     // Approving later runs it exactly once (idempotent on the outbox id).
     if (b.decision === "approve") await send({ name: EV.outboxApproved, data: { outboxId: o.id, input: b.editedInput ?? o.input }, id: `outbox-${o.id}` });
-    bus.publish({ type: "outbox.updated", item: toOutbox(row!) });
-    return c.json(toOutbox(row!));
+    bus.publish({ type: "outbox.updated", item: toOutbox(row) });
+    return c.json(toOutbox(row));
   })
   .post("/secret-requests/:id", async (c) => {
     const b = await body(c, AnswerSecretBody);

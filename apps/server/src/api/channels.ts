@@ -6,7 +6,7 @@ import { db, schema } from "../db/client";
 import { inWs, mine, owned, tenant } from "../db/scope";
 import { newId } from "../lib/ids";
 import { parseMentions } from "../lib/routing";
-import { defaultAgentRow } from "../services/agents";
+import { defaultAgentRow, getAgentRow } from "../services/agents";
 import {
   ACTIVE_RUN,
   activeRunsIn,
@@ -26,6 +26,11 @@ import { currentUserId } from "../lib/currentUser";
 import { markRead } from "../services/channelReads";
 import { cutSession, maybeAutoCut } from "../services/sessions";
 
+/** Only agents this user can use may lead or join a channel. */
+const checkAgents = async (ids: (string | null | undefined)[]) => {
+  for (const id of ids) if (id && !(await getAgentRow(id))) throw bad("Pick one of your agents.");
+};
+
 const ensureUniqueSlug = async (slug: string, except?: string) => {
   const [row] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.slug, slug)));
   if (row && row.id !== except) throw conflict(`#${slug} already exists.`);
@@ -35,6 +40,7 @@ export const channelsApi = new Hono()
   .get("/channels", async (c) => c.json(await listChannels()))
   .post("/channels", async (c) => {
     const b = await body(c, CreateChannelBody);
+    await checkAgents([b.leadAgentId, ...(b.memberAgentIds ?? [])]);
     await ensureUniqueSlug(b.slug);
     const home = await defaultAgentRow();
     const id = newId("chn");
@@ -50,6 +56,7 @@ export const channelsApi = new Hono()
     const b = await body(c, UpdateChannelBody);
     const ch = await getChannelRow(id);
     if (!ch) throw notFound("Channel");
+    await checkAgents([b.leadAgentId, ...(b.memberAgentIds ?? [])]);
     if (b.slug && ch.kind === "topic") await ensureUniqueSlug(b.slug, id);
     await db()
       .update(schema.channels)
@@ -74,6 +81,7 @@ export const channelsApi = new Hono()
     const id = c.req.param("id");
     const b = await body(c, z.object({ agentIds: z.array(z.string()) }));
     if (!(await getChannelRow(id))) throw notFound("Channel");
+    await checkAgents(b.agentIds);
     for (const a of b.agentIds) await joinChannel(id, a);
     return c.json(await getChannel(id));
   })

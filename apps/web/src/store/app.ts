@@ -261,6 +261,8 @@ function applyPost(post: Post) {
   }
 }
 
+const STREAM_GRACE_MS = 10_000;
+
 function setRun(run: Run, channelId: string) {
   const terminal = TERMINAL.includes(run.status);
   patchTimeline(channelId, (t) => ({
@@ -274,8 +276,18 @@ function setRun(run: Run, channelId: string) {
     const phases = { ...get().phases };
     delete phases[run.id];
     const streams = { ...get().streams };
-    // A stream with no stored post yet stays until post.created replaces it, unless the run failed.
-    if (run.status !== "completed") delete streams[run.id];
+    // A stream with reply text stays until post.created replaces it (the post can arrive just after
+    // the run ends). One with no text (reasoning only, or a reply that posted nothing) has nothing
+    // to wait for, and a stream whose post never comes is dropped after a grace period.
+    const s = streams[run.id];
+    if (run.status !== "completed" || !s?.text) delete streams[run.id];
+    else
+      setTimeout(() => {
+        const now = { ...get().streams };
+        if (!now[run.id]) return;
+        delete now[run.id];
+        set({ streams: now });
+      }, STREAM_GRACE_MS);
     set({ phases, streams });
   }
 }

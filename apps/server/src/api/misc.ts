@@ -118,11 +118,13 @@ export const buildTasks = async (): Promise<TaskItem[]> => {
   const d = db();
   const out: TaskItem[] = [];
   const dayAgo = new Date(Date.now() - 24 * 3600_000);
+  // Waits and channel suggestions have no initiator column: they're this user's when their agent is.
+  const myAgents = (await d.select({ id: schema.agents.id }).from(schema.agents).where(mine(schema.agents))).map((a) => a.id);
   for (const a of await d.select().from(schema.approvals).where(inWs(schema.approvals, eq(schema.approvals.initiatorUserId, me()), eq(schema.approvals.status, "pending"))))
     out.push({ id: `apr:${a.id}`, group: "needs_you", title: `${a.askingLabel} wants to run ${a.tool}`, agentId: a.askingAgentId, channelId: a.channelId, ref: { type: "approval", id: a.id }, at: a.createdAt.toISOString() });
   for (const s of await d.select().from(schema.secretRequests).where(inWs(schema.secretRequests, eq(schema.secretRequests.initiatorUserId, me()), eq(schema.secretRequests.status, "pending"))))
     out.push({ id: `sec:${s.id}`, group: "needs_you", title: `Secret requested: ${s.name}`, agentId: s.agentId, channelId: s.channelId, ref: { type: "secret_request", id: s.id }, at: s.createdAt.toISOString() });
-  for (const s of await d.select().from(schema.channelSuggestions).where(inWs(schema.channelSuggestions, eq(schema.channelSuggestions.status, "pending"))))
+  for (const s of await d.select().from(schema.channelSuggestions).where(inWs(schema.channelSuggestions, eq(schema.channelSuggestions.status, "pending"), inArray(schema.channelSuggestions.agentId, myAgents))))
     out.push({ id: `sug:${s.id}`, group: "needs_you", title: `Channel suggested: #${s.slug}`, agentId: s.agentId, channelId: s.fromChannelId, ref: { type: "channel_suggestion", id: s.id }, at: s.createdAt.toISOString() });
   for (const r of await d.select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.initiatorUserId, me()), inArray(schema.runs.status, ACTIVE_RUN))))
     out.push({ id: `run:${r.id}`, group: r.status === "queued" ? "queued" : "running", title: r.phaseDetail ?? (r.status === "queued" ? "Queued" : "Working"), agentId: r.agentId, channelId: r.channelId, ref: { type: "run", id: r.id }, at: r.startedAt.toISOString() });
@@ -130,7 +132,7 @@ export const buildTasks = async (): Promise<TaskItem[]> => {
     out.push({ id: `obx:${o.id}`, group: "held", title: `Waiting in outbox: ${o.summary}`, agentId: o.agentId, channelId: o.channelId, ref: { type: "outbox", id: o.id }, at: o.createdAt.toISOString() });
   for (const r of await d.select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.deleted, false), eq(schema.routines.paused, false), isNotNull(schema.routines.nextRunAt))))
     out.push({ id: `rtn:${r.id}`, group: "scheduled", title: r.name, agentId: r.agentId, channelId: r.postToChannelId, ref: { type: "routine", id: r.id }, at: r.nextRunAt!.toISOString() });
-  for (const w of await d.select().from(schema.waits).where(inWs(schema.waits, eq(schema.waits.status, "waiting"))))
+  for (const w of await d.select().from(schema.waits).where(inWs(schema.waits, eq(schema.waits.status, "waiting"), inArray(schema.waits.agentId, myAgents))))
     out.push({ id: `wait:${w.id}`, group: "waiting", title: `Waiting: ${w.description}`, agentId: w.agentId, channelId: w.channelId, ref: { type: "wait", id: w.id }, at: w.expiresAt.toISOString() });
   for (const r of await d.select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.initiatorUserId, me()), eq(schema.runs.status, "failed"), gt(schema.runs.endedAt, dayAgo))))
     out.push({ id: `fail:${r.id}`, group: "failed", title: r.error ? `Failed: ${r.error.slice(0, 80)}` : "Failed", agentId: r.agentId, channelId: r.channelId, ref: { type: "run", id: r.id }, at: (r.endedAt ?? r.startedAt).toISOString() });

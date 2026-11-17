@@ -389,6 +389,11 @@ function EditorSheet({ routineId, agentId, channelId }: { routineId: string | nu
           <div className="flex flex-col gap-4">
             <CopyField label="Address" value={secret.url} />
             <CopyField label="Secret" value={secret.secret} />
+            <p className="text-sm text-muted">
+              POST to the address. Sign the body: <span className="font-mono">x-innbot-timestamp</span> (unix seconds) and{" "}
+              <span className="font-mono">x-innbot-signature: v1=</span>HMAC-SHA256 of "timestamp.body" with the secret. Or send the secret in{" "}
+              <span className="font-mono">x-innbot-secret</span>. Repeats of a delivery are ignored.
+            </p>
             <p className="text-sm text-waiting-text">Shown once. Copy it now.</p>
           </div>
         </Dialog>

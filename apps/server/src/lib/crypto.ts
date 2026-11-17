@@ -115,7 +115,11 @@ export const canonical = (v: unknown): string => {
 export const redact = (text: string, values: { name: string; value: string }[]) => {
   let out = text;
   for (const { name, value } of values) {
-    if (value.length >= 4) out = out.split(value).join(`[secret ${name}]`);
+    if (value.length < 4) continue;
+    out = out.split(value).join(`[secret ${name}]`);
+    // The same value inside serialized JSON (quotes, backslashes, newlines escaped), e.g. a PEM key.
+    const escaped = JSON.stringify(value).slice(1, -1);
+    if (escaped !== value) out = out.split(escaped).join(`[secret ${name}]`);
   }
   return out;
 };

@@ -1,5 +1,6 @@
 // Built-in tools: channels, history, memory, secrets, web, channel suggestions, routines, waits.
 import { step } from "inngest";
+import { safeFetch } from "../../lib/egress";
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../../db/client";
@@ -307,7 +308,10 @@ export const requestSecret: ToolSpec<{ name: string; reason: string }> = {
       if (ans) return { status: (ans.data as { status: string }).status };
       const [row] = await db().update(schema.secretRequests).set({ status: "timed_out" }).where(inWs(schema.secretRequests, eq(schema.secretRequests.id, req.id!), eq(schema.secretRequests.status, "pending"))).returning();
       if (row) bus.publish({ type: "secret_request.updated", request: toSecretRequest(row) });
-      return { status: row ? "timed_out" : "set" };
+      if (row) return { status: "timed_out" };
+      // Answered just as the wait ended: report what the user chose.
+      const [now] = await db().select({ status: schema.secretRequests.status }).from(schema.secretRequests).where(inWs(schema.secretRequests, eq(schema.secretRequests.id, req.id!)));
+      return { status: now?.status ?? "timed_out" };
     });
   },
 };
@@ -331,9 +335,8 @@ const htmlToText = (html: string) =>
 
 const fetchPage = async (url: string) => {
   const u = new URL(url);
-  if (!["http:", "https:"].includes(u.protocol)) throw new Error("Only http and https addresses can be read.");
-  if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|\[::1\])/.test(u.hostname)) throw new Error("Private addresses can't be read.");
-  const res = await fetch(u, { headers: { "user-agent": "innbot-reader/0.1", accept: "text/html,application/xhtml+xml,text/plain,*/*" }, signal: AbortSignal.timeout(20_000), redirect: "follow" });
+  // Private addresses, DNS names that resolve to them, and redirects there are all refused.
+  const res = await safeFetch(u, { headers: { "user-agent": "innbot-reader/0.1", accept: "text/html,application/xhtml+xml,text/plain,*/*" }, signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`The page answered ${res.status}.`);
   const html = (await res.text()).slice(0, 2_000_000);
   return { html, text: htmlToText(html).slice(0, 60_000), links: [...html.matchAll(/<a[^>]+href="([^"#]+)"[^>]*>([\s\S]*?)<\/a>/gi)].slice(0, 80).map((m) => ({ href: new URL(m[1]!, u).toString(), text: htmlToText(m[2]!).slice(0, 80) })) };

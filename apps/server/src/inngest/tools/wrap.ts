@@ -3,7 +3,7 @@
 import { step } from "inngest";
 import { tool } from "inngest/experimental";
 import { agent } from "inngest/experimental/agents";
-import { desc, eq, isNull } from "drizzle-orm";
+import { desc, eq, inArray, isNull } from "drizzle-orm";
 import type { Effect } from "@innbot/shared";
 import type { z } from "zod";
 import { db, schema } from "../../db/client";
@@ -252,7 +252,17 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
     const [appr] = await db().select().from(schema.approvals).where(inWs(schema.approvals, eq(schema.approvals.id, approvalId)));
     if (appr?.status === "approved") return { ok: true }; // answered just as the wait timed out
     if (appr?.status === "denied") return { ok: false, status: "denied", message: "The user denied this. Don't retry it." };
-    await db().update(schema.approvals).set({ status: "queued" }).where(inWs(schema.approvals, eq(schema.approvals.id, approvalId)));
+    // Only a still-pending approval goes to the outbox: an answer that lands right now wins.
+    const [moved] = await db()
+      .update(schema.approvals)
+      .set({ status: "queued" })
+      .where(inWs(schema.approvals, eq(schema.approvals.id, approvalId), inArray(schema.approvals.status, ["pending", "queued"])))
+      .returning();
+    if (!moved) {
+      const [now] = await db().select().from(schema.approvals).where(inWs(schema.approvals, eq(schema.approvals.id, approvalId)));
+      if (now?.status === "approved") return { ok: true };
+      return { ok: false, status: "denied", message: now?.status === "denied" ? "The user denied this. Don't retry it." : "This request expired. Don't retry it." };
+    }
     const [item] = await db()
       .insert(schema.outbox)
       .values({

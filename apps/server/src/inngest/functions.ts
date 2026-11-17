@@ -1,6 +1,7 @@
 // Plain Inngest functions beside the worker agent: routine scheduler and firing, waits, outbox,
 // stop, and housekeeping.
-import { and, eq, inArray, lt } from "drizzle-orm";
+import { and, eq, inArray, lt, or } from "drizzle-orm";
+import { safeFetch } from "../lib/egress";
 import { EV, type MessageEventData } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { inWs, mine } from "../db/scope";
@@ -17,6 +18,7 @@ import { publishRoutine, startRoutineRun } from "../services/routines";
 import { finishRun, getConversation, getRunRow } from "../services/runs";
 
 const STALE_RUN_MS = 3 * 3600_000;
+const STALE_WAITING_MS = 12 * 3600_000;
 import { fileUploaded, inngest, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
 import { driverKind, runConnectorWatch } from "../services/connectors";
 import { dueWatchPolls, planWatchPoll, recordWatchPoll } from "../services/watches";
@@ -84,7 +86,13 @@ export const routineScheduler = inngest.createFunction(
         db()
           .select()
           .from(schema.runs)
-          .where(and(inArray(schema.runs.status, ["queued", "running"]), lt(schema.runs.startedAt, new Date(Date.now() - STALE_RUN_MS)))),
+          .where(
+            or(
+              and(inArray(schema.runs.status, ["queued", "running"]), lt(schema.runs.startedAt, new Date(Date.now() - STALE_RUN_MS))),
+              // Waiting on children or an approval can legitimately take longer (children get 2h per wave).
+              and(inArray(schema.runs.status, ["waiting_approval", "waiting_children"]), lt(schema.runs.startedAt, new Date(Date.now() - STALE_WAITING_MS))),
+            ),
+          ),
       );
       for (const r of stale) await withActor({ orgId: r.orgId, userId: r.initiatorUserId, role: "member" }, () => finishRun(r.id, "interrupted", "Lost track of this run."));
       const expired = await asSystem(() =>
@@ -128,7 +136,7 @@ export const routineRun = inngest.createFunction(
       // Gate (§4.2): a no-cost check. Here, a URL whose content must have changed. A broken gate lets the run go.
       if (r.gate && /^https?:\/\//.test(r.gate) && !manual) {
         try {
-          const res = await fetch(r.gate, { signal: AbortSignal.timeout(15_000) });
+          const res = await safeFetch(r.gate, { signal: AbortSignal.timeout(15_000) });
           const h = sha256(await res.text());
           await db().update(schema.routines).set({ gateState: h }).where(mine(schema.routines, eq(schema.routines.id, routineId)));
           if (res.ok && r.gateState === h) {
@@ -227,7 +235,7 @@ export const waitRunner = inngest.createFunction(
       for (let i = 0; i < 300; i++) {
         const hit = await step.run(`check-${i}`, async () => {
           try {
-            const res = await fetch(w.spec.url!, { signal: AbortSignal.timeout(15_000) });
+            const res = await safeFetch(w.spec.url!, { signal: AbortSignal.timeout(15_000) });
             const text = await res.text();
             const ok = w.spec.contains ? text.includes(w.spec.contains) : res.ok;
             return { ok, status: res.status };

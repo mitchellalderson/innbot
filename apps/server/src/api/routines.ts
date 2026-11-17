@@ -161,6 +161,9 @@ export const routinesApi = new Hono()
     return c.json({ ok: true });
   })
   .post("/waits/:id/cancel", async (c) => {
+    // Only a wait one of this user's agents set.
+    const [mineW] = await db().select({ agentId: schema.waits.agentId }).from(schema.waits).where(inWs(schema.waits, eq(schema.waits.id, c.req.param("id"))));
+    if (!mineW || !(await getAgentRow(mineW.agentId))) throw notFound("Wait");
     const [row] = await db()
       .update(schema.waits)
       .set({ status: "cancelled" })
