@@ -23,6 +23,8 @@ export const outboxApproved = eventType(EV.outboxApproved, {
   schema: z.object({ outboxId: z.string(), input: z.unknown() }),
 });
 
+export const fileUploaded = eventType(EV.fileUploaded, { schema: z.object({ fileId: z.string() }) });
+
 /** New topic: write the carry-over for the new sessions (§5.1). Server-internal. */
 export const TOPIC_SUMMARIZE = "innbot/topic.summarize";
 export const topicSummarize = eventType(TOPIC_SUMMARIZE, {

@@ -3,6 +3,7 @@ import { ALWAYS_TOOLS } from "../../services/agents";
 import type { RunCtx } from "../context";
 import { builtinSpecs } from "./builtins";
 import { connectorCall, connectorDraft, connectorTest } from "./connectors";
+import { FILE_TOOLS, fileSpecs } from "./files";
 import { delegate, readReport, spawnSubagents } from "./team";
 import { MANAGE_TOOL_NAMES, manageToolsFor } from "./manage";
 import { makeTool, type ToolSpec } from "./wrap";
@@ -12,11 +13,13 @@ const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draf
 
 export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
   const scope = ctx.config.toolScope;
-  const enabled = new Set([...scope.builtins, ...ALWAYS_TOOLS]);
+  // File tools are always on: an agent can always read what the user sends it.
+  const enabled = new Set([...scope.builtins, ...ALWAYS_TOOLS, ...FILE_TOOLS]);
   if (enabled.has("web_read")) enabled.add("web_read_text");
 
   const all: Record<string, ToolSpec<never>> = {
     ...(builtinSpecs as unknown as Record<string, ToolSpec<never>>),
+    ...(fileSpecs as unknown as Record<string, ToolSpec<never>>),
     delegate: delegate as unknown as ToolSpec<never>,
     spawn_subagents: spawnSubagents as unknown as ToolSpec<never>,
     read_report: readReport as unknown as ToolSpec<never>,
@@ -40,7 +43,7 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
   const parent = ctx.data.parent;
   if (parent) {
     names = names.filter((n) => !CHILD_FORBIDDEN.has(n));
-    if (parent.toolAllowlist) names = names.filter((n) => parent.toolAllowlist!.includes(n) || ["memory_search", "search_history"].includes(n));
+    if (parent.toolAllowlist) names = names.filter((n) => parent.toolAllowlist!.includes(n) || ["memory_search", "search_history", ...FILE_TOOLS].includes(n));
     if (!parent.mayPost) names = names.filter((n) => n !== "post_to_channel");
     // Read-only children keep connector_call, limited to read tools (enforced in the tool).
     if (parent.readOnly) names = names.filter((n) => n !== "create_routine" && n !== "doc_update");
