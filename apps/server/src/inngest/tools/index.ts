@@ -8,6 +8,7 @@ import { delegate, readReport, spawnSubagents } from "./team";
 import { MANAGE_TOOL_NAMES, manageToolsFor } from "./manage";
 import { inspectWork } from "./inspect";
 import { briefTeam } from "./brief";
+import { askParent } from "./ask";
 import { makeTool, type ToolSpec } from "./wrap";
 
 /** Children can never manage routines, set waits, build or activate tools, or hand work on. */
@@ -27,6 +28,7 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
     read_report: readReport as unknown as ToolSpec<never>,
     inspect_work: inspectWork as unknown as ToolSpec<never>,
     brief_team: briefTeam as unknown as ToolSpec<never>,
+    ask_parent: askParent as unknown as ToolSpec<never>,
     ...Object.fromEntries(manageToolsFor(ctx).map((t) => [t.name, t])),
     connector_draft: connectorDraft as unknown as ToolSpec<never>,
     connector_test: connectorTest as unknown as ToolSpec<never>,
@@ -45,13 +47,15 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
       MANAGE_TOOL_NAMES.includes(n) ||
       // Every agent can look at its own work.
       n === "inspect_work" ||
+      // Children can ask the agent that started them (§2.5).
+      (n === "ask_parent" && !!ctx.data.parent) ||
       // Whoever can hand work out can also brief those colleagues.
       (n === "brief_team" && (enabled.has("delegate") || ctx.agent.isDefault)),
   );
   const parent = ctx.data.parent;
   if (parent) {
     names = names.filter((n) => !CHILD_FORBIDDEN.has(n));
-    if (parent.toolAllowlist) names = names.filter((n) => parent.toolAllowlist!.includes(n) || ["memory_search", "search_history", ...FILE_TOOLS].includes(n));
+    if (parent.toolAllowlist) names = names.filter((n) => parent.toolAllowlist!.includes(n) || ["memory_search", "search_history", "ask_parent", ...FILE_TOOLS].includes(n));
     if (!parent.mayPost) names = names.filter((n) => n !== "post_to_channel");
     // Read-only children keep connector_call, limited to read tools (enforced in the tool).
     if (parent.readOnly) names = names.filter((n) => n !== "create_routine" && n !== "doc_update");

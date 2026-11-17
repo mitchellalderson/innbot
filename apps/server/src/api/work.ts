@@ -9,7 +9,8 @@ import { newId } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
 import { eventActor, me } from "../lib/tenant";
 import { inputHash } from "../lib/approvals";
-import { send } from "../inngest/client";
+import { CHILD_ANSWERED, send } from "../inngest/client";
+import { childIsAsking } from "../inngest/tools/ask";
 import { ACTIVE_RUN, publishChannel, updatePost } from "../services/channels";
 import { startAgentWork } from "../services/dispatch";
 import { toApproval, toOutbox, toRun, toSecretRequest, toToolCall } from "../services/map";
@@ -82,11 +83,15 @@ export const workApi = new Hono()
     return c.json({ ok: true });
   })
   .post("/runs/:id/answer", async (c) => {
-    // Child questions arrive as messages to the child (stubbed: answered like a message).
-    const b = await body(c, z.object({ text: z.string().min(1) }));
+    // A child with an open question (ask_parent) gets the answer; otherwise it's a message to it.
+    const b = await body(c, z.object({ text: z.string().min(1).max(8000) }));
     const run = await getMyRun(c.req.param("id"));
     if (!run) throw notFound("Run");
-    await startAgentWork({ agentId: run.agentId, channelId: run.channelId, conversationId: run.conversationId, text: `Answer from the user: ${b.text}`, postId: null, from: "user", fromAgentId: null, tainted: false, hops: 0, eventId: `answer-${newId("m")}` });
+    if (ACTIVE_RUN.includes(run.status) && (await childIsAsking(run.id, run.parentRunId))) {
+      await send({ name: CHILD_ANSWERED, data: { actor: eventActor(), runId: run.id, text: b.text } });
+      return c.json({ ok: true });
+    }
+    await startAgentWork({ agentId: run.agentId, channelId: run.channelId, conversationId: run.conversationId, text: b.text, postId: null, from: "user", fromAgentId: null, tainted: false, hops: 0, eventId: `answer-${newId("m")}` });
     return c.json({ ok: true });
   })
   .post("/approvals/:id", async (c) => {

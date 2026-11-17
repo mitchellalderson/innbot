@@ -20,12 +20,11 @@ import {
 } from "../services/channels";
 import { deliverPost } from "../services/dispatch";
 import { toApproval, toBatch, toOutbox, toPost, toSecretRequest, toWait, toWorkCard } from "../services/map";
-import { createConversation } from "../services/runs";
-import { send, TOPIC_SUMMARIZE } from "../inngest/client";
 import { bad, body, conflict, HttpError, notFound } from "./http";
 import { FileError, filesForMessage, recordUses } from "../services/files";
 import { currentUserId } from "../lib/currentUser";
 import { markRead } from "../services/channelReads";
+import { cutSession, maybeAutoCut } from "../services/sessions";
 
 const ensureUniqueSlug = async (slug: string, except?: string) => {
   const [row] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.slug, slug)));
@@ -121,6 +120,8 @@ export const channelsApi = new Hono()
     const [existing] = await db().select().from(schema.posts).where(inWs(schema.posts, eq(schema.posts.channelId, id), eq(schema.posts.clientId, b.clientId)));
     if (existing) return c.json({ post: toPost(existing), queuedFor: [], startedRuns: [] });
     if (!b.text.trim() && !b.fileIds?.length) throw bad("Write a message or attach a file.");
+    // Home and DMs: a new session after a long break or at a new day, never mid-run (§5.1).
+    await maybeAutoCut(ch);
     const files = await filesForMessage(b.fileIds ?? [], currentUserId()).catch((e) => {
       throw e instanceof FileError ? new HttpError(e.status, e.status === 404 ? "not_found" : e.status === 413 ? "too_large" : "bad_request", e.message) : e;
     });
@@ -142,23 +143,7 @@ export const channelsApi = new Hono()
     const id = c.req.param("id");
     const ch = await getChannelRow(id);
     if (!ch) throw notFound("Channel");
-    const convs = await db().select().from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.channelId, id), eq(schema.conversations.kind, "channel")));
-    if (convs.some((x) => x.busy)) throw conflict("Work is running here. Stop it or wait for it to finish.");
-    // A fresh conversation (and Inngest thread) per agent; the old ones keep their history. Each new
-    // session starts with a carry-over of the last (§5.1), written in the background.
-    const divider = await createPost({ channelId: id, kind: "session_divider", text: "New topic\n\nSummarising the last topic…" });
-    const seen = new Set<string>();
-    const sessionIds: string[] = [];
-    for (const conv of convs.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())) {
-      if (seen.has(conv.agentId)) continue;
-      seen.add(conv.agentId);
-      const fresh = await createConversation({ channelId: id, agentId: conv.agentId, kind: "channel" });
-      await db().update(schema.sessions).set({ reason: "new_topic" }).where(inWs(schema.sessions, eq(schema.sessions.id, fresh.currentSessionId!)));
-      // The catch-up digest starts after the divider, so the old topic isn't replayed as new posts.
-      await db().update(schema.conversations).set({ lastSeenPostId: divider.id }).where(inWs(schema.conversations, eq(schema.conversations.id, fresh.id)));
-      sessionIds.push(fresh.currentSessionId!);
-    }
-    await send({ name: TOPIC_SUMMARIZE, data: { channelId: id, sessionIds }, id: `topic-${divider.id}` });
+    if (!(await cutSession(id, "new_topic"))) throw conflict("Work is running here. Stop it or wait for it to finish.");
     return c.json({ ok: true });
   })
   .post("/channels/:id/read", async (c) => {

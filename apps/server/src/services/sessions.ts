@@ -6,8 +6,12 @@ import { z } from "zod";
 import { db, schema } from "../db/client";
 import { inWs, mine } from "../db/scope";
 import { truncate } from "../lib/ids";
+import { localDay } from "../lib/schedule";
 import { oneShot } from "../inngest/models";
-import { updatePost } from "./channels";
+import { send, TOPIC_SUMMARIZE } from "../inngest/client";
+import { createPost, updatePost } from "./channels";
+import { createConversation } from "./runs";
+import { getSettings } from "./settings";
 
 const TALK_KINDS = ["user", "agent", "routine", "subagent"] as const;
 const MAX_POSTS = 60;
@@ -113,7 +117,7 @@ export const carryOverFor = async (conv: { id: string; channelId: string; curren
   if (!conv.currentSessionId) return null;
   const d = db();
   const [session] = await d.select().from(schema.sessions).where(inWs(schema.sessions, eq(schema.sessions.id, conv.currentSessionId)));
-  if (!session || session.reason !== "new_topic") return null;
+  if (!session || session.reason === "start") return null;
   const [earlier] = await d
     .select({ id: schema.runs.id })
     .from(schema.runs)
@@ -122,4 +126,68 @@ export const carryOverFor = async (conv: { id: string; channelId: string; curren
     .limit(1);
   if (earlier) return null; // only the session's first run gets it; later runs have the thread's history
   return session.summary ?? (await summarizeTopic(conv.channelId, [session.id]));
+};
+
+// ---------- Cutting a session (New topic, and the automatic cuts of §5.1) ----------
+
+export type CutReason = "new_topic" | "idle" | "new_day";
+/** The divider's first line: why this session started. */
+export const CUT_LABEL: Record<CutReason, string> = { new_topic: "New topic", idle: "After a break", new_day: "New day" };
+/** A new day only cuts after at least this much quiet, so a chat across midnight isn't split. */
+export const NEW_DAY_MIN_QUIET_MS = 60 * 60 * 1000;
+
+/**
+ * Whether a continuous stream (Home, a DM) should start a new session before a message sent `now`,
+ * given when the last exchange happened. Pure, so it can be tested without a clock.
+ */
+export const autoCutReason = (last: Date | null, now: Date, timezone: string, idleHours: number): "idle" | "new_day" | null => {
+  if (!last) return null;
+  const quiet = now.getTime() - last.getTime();
+  if (quiet >= idleHours * 3600_000) return localDay(last, timezone) !== localDay(now, timezone) ? "new_day" : "idle";
+  if (quiet >= NEW_DAY_MIN_QUIET_MS && localDay(last, timezone) !== localDay(now, timezone)) return "new_day";
+  return null;
+};
+
+/**
+ * Starts a new session in a channel: a fresh conversation (and Inngest thread) per agent, a divider
+ * whose first line is the reason, and a carry-over written in the background. Never mid-run: returns
+ * false (and changes nothing) when work is running here.
+ */
+export const cutSession = async (channelId: string, reason: CutReason): Promise<boolean> => {
+  const convs = await db().select().from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.channelId, channelId), eq(schema.conversations.kind, "channel")));
+  if (convs.some((x) => x.busy)) return false;
+  const divider = await createPost({ channelId, kind: "session_divider", text: `${CUT_LABEL[reason]}\n\nSummarising the last topic…` });
+  const seen = new Set<string>();
+  const sessionIds: string[] = [];
+  for (const conv of convs.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())) {
+    if (seen.has(conv.agentId)) continue;
+    seen.add(conv.agentId);
+    const fresh = await createConversation({ channelId, agentId: conv.agentId, kind: "channel" });
+    await db().update(schema.sessions).set({ reason }).where(inWs(schema.sessions, eq(schema.sessions.id, fresh.currentSessionId!)));
+    // The catch-up digest starts after the divider, so the old topic isn't replayed as new posts.
+    await db().update(schema.conversations).set({ lastSeenPostId: divider.id }).where(inWs(schema.conversations, eq(schema.conversations.id, fresh.id)));
+    sessionIds.push(fresh.currentSessionId!);
+  }
+  await send({ name: TOPIC_SUMMARIZE, data: { channelId, sessionIds }, id: `topic-${divider.id}` });
+  return true;
+};
+
+/**
+ * Before a user's message in Home or a DM: cut a new session after a long idle spell or at a new day
+ * in the user's timezone (§5.1). Topic channels are never cut automatically.
+ */
+export const maybeAutoCut = async (channel: { id: string; kind: string }, now = new Date()): Promise<CutReason | null> => {
+  if (channel.kind !== "home" && channel.kind !== "dm") return null;
+  const [last] = await db()
+    .select({ id: schema.posts.id, kind: schema.posts.kind, createdAt: schema.posts.createdAt })
+    .from(schema.posts)
+    .where(inWs(schema.posts, eq(schema.posts.channelId, channel.id), inArray(schema.posts.kind, [...TALK_KINDS, "session_divider"])))
+    .orderBy(desc(schema.posts.id))
+    .limit(1);
+  // Nothing said yet, or a new session already started and nothing has been said in it.
+  if (!last || last.kind === "session_divider") return null;
+  const settings = await getSettings();
+  const reason = autoCutReason(last.createdAt, now, settings.timezone, settings.sessionIdleHours ?? 6);
+  if (!reason) return null;
+  return (await cutSession(channel.id, reason)) ? reason : null;
 };

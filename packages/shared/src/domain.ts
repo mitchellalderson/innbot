@@ -656,6 +656,8 @@ export const Settings = z.object({
   defaultModel: z.string(),
   /** For quick background calls: routing, web reading, summaries, memory. "provider:model". */
   fastModel: z.string(),
+  /** Added: Home and DMs start a new session after this many idle hours (§5.1). Server default 6. */
+  sessionIdleHours: z.number().min(1).max(168).optional(),
 });
 export type Settings = z.infer<typeof Settings>;
 

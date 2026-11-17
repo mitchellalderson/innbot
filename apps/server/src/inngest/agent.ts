@@ -102,10 +102,10 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
   const settings = await getSettings();
   const lines: string[] = [`Now: ${fmtTime(new Date().toISOString())} (user's timezone ${settings.timezone}).`];
 
-  // First run after New topic: what was carried over from the last topic (§5.1).
+  // First run of a new session (New topic, new day, after a break): what was carried over from the last topic (§5.1).
   if (batchNo === 1) {
     const carry = await carryOverFor(ctx.conv).catch(() => null);
-    if (carry) lines.push(`The user started a new topic. Carried over from the last one (for context; the old thread is closed):\n${carry}`);
+    if (carry) lines.push(`A new session started here (New topic, a new day, or after a break). Carried over from the last one (for context; the old thread is closed):\n${carry}`);
   }
 
   // Catch-up digest: the newest posts by others since this agent last looked (§2.2).
