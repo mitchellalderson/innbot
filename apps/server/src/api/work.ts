@@ -15,7 +15,7 @@ import { ACTIVE_RUN, publishChannel, updatePost } from "../services/channels";
 import { startAgentWork } from "../services/dispatch";
 import { toApproval, toOutbox, toRun, toSecretRequest, toToolCall } from "../services/map";
 import { cancelInngestRun, finishRun, getConversation, getRunRow } from "../services/runs";
-import { deleteSecret, listSecrets, setSecret } from "../services/secrets";
+import { deleteSecret, isReservedSecretName, listSecrets, setSecret } from "../services/secrets";
 import { publishAgent } from "../services/agents";
 import { bad, body, conflict, notFound } from "./http";
 
@@ -185,6 +185,7 @@ export const workApi = new Hono()
   .get("/secrets", async (c) => c.json(await listSecrets()))
   .post("/secrets", async (c) => {
     const b = await body(c, SetSecretBody);
+    if (isReservedSecretName(b.name)) throw bad("That name is kept for OAuth sign-ins. Sign in from the connector instead.");
     return c.json(await setSecret(b.name, b.value));
   })
   .delete("/secrets/:name", async (c) => c.json({ ok: await deleteSecret(c.req.param("name")) }));

@@ -81,5 +81,5 @@ export const authMiddleware = (opts: {
 export const roleFrom = (orgRole: string | null): Actor["role"] => (orgRole === "org:admin" ? "admin" : "member");
 
 /** Paths that never need a session. */
-export const PUBLIC_PATHS = [/^\/api\/health$/, /^\/api\/inngest$/, /^\/api\/hooks\//, /^\/api\/webhooks\/clerk$/, /^\/api\/auth\/config$/, /^\/api\/mcp\/callback$/];
+export const PUBLIC_PATHS = [/^\/api\/health$/, /^\/api\/inngest$/, /^\/api\/hooks\//, /^\/api\/webhooks\/clerk$/, /^\/api\/auth\/config$/, /^\/api\/mcp\/callback$/, /^\/api\/connectors\/oauth\/callback$/];
 export const isPublicPath = (p: string) => PUBLIC_PATHS.some((r) => r.test(p));

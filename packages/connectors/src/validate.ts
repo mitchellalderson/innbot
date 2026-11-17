@@ -263,6 +263,20 @@ export function validatePackage(manifest: unknown, files: Record<string, string>
         } catch {
           errors.push({ code: "credential_host", message: `Credential "${c.name}" tokenUrl must be on one of the package's hosts.`, path: `${p}.attach.tokenUrl` });
         }
+      } else if (c.attach.clientIdSecret !== undefined || c.attach.clientSecretSecret !== undefined) {
+        // User sign-in: the host exchanges and refreshes tokens at tokenUrl, so it must be a declared host.
+        for (const key of ["clientIdSecret", "clientSecretSecret"] as const) {
+          const v = c.attach[key];
+          if (v !== undefined && !CREDENTIAL_NAME.test(v)) {
+            errors.push({ code: "credential_invalid", message: `Credential "${c.name}" ${key} must be a secret name like GOOGLE_CLIENT_ID.`, path: `${p}.attach.${key}` });
+          }
+        }
+        if (!c.attach.clientIdSecret) errors.push({ code: "credential_invalid", message: `Credential "${c.name}" needs clientIdSecret for user sign-in.`, path: `${p}.attach.clientIdSecret` });
+        try {
+          if (!matchHost(new URL(c.attach.tokenUrl), m.hosts)) throw new Error();
+        } catch {
+          errors.push({ code: "credential_host", message: `Credential "${c.name}" tokenUrl must be on one of the package's hosts.`, path: `${p}.attach.tokenUrl` });
+        }
       }
     }
   });

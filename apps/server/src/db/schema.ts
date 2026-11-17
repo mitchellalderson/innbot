@@ -527,6 +527,24 @@ export const connectorVersions = pgTable(
   (t) => [uniqueIndex("cv_pkg_hash").on(t.packageId, t.hash)],
 );
 
+/**
+ * A connector OAuth sign-in in flight (authorization_code + PKCE). `id` is the random state the
+ * provider sends back to the callback; it's single-use and expires after 15 minutes. The callback has
+ * no session, so the row carries who started it.
+ */
+export const connectorOauthStates = pgTable("connector_oauth_states", {
+  id: text("id").primaryKey(),
+  orgId: orgCol(),
+  userId: text("user_id").notNull(),
+  role: text("role").$type<"owner" | "admin" | "member">().notNull(),
+  packageId: text("package_id").notNull(),
+  credential: text("credential").notNull(),
+  account: text("account"),
+  codeVerifier: text("code_verifier").notNull(),
+  createdAt: createdAt(),
+  usedAt: ts("used_at"),
+});
+
 /** Tests of a connector version, shown on the activation card so the user decides on evidence. */
 export const connectorTestRuns = pgTable(
   "connector_test_runs",

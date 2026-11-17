@@ -143,8 +143,8 @@ can give it to other agents. Each person uses their own Composio key, so connect
 **The manifest declares everything up front:**
 
 - the exact hosts it may call (no wildcards; every request and redirect is checked);
-- the credentials it uses, by name, and how each is attached (header, bearer, query, basic, or an
-  OAuth client-credentials flow);
+- the credentials it uses, by name, and how each is attached (header, bearer, query, basic, app-only
+  OAuth, or OAuth sign-in);
 - a rate limit for the whole package;
 - for each tool: its effect, whether it returns third-party text, whether it's safe to repeat, and
   whether it moves money.
@@ -153,6 +153,20 @@ can give it to other agents. Each person uses their own Composio key, so connect
 The request goes to a host-side bridge, which checks the host against the manifest, attaches the
 credential, enforces the rate limit, follows redirects only to allowed hosts, and removes secret
 values from the response and errors before the Lua code sees it.
+
+**OAuth sign-in, not pasted tokens.** For APIs that act as the user (Google, GitHub …), a connector
+declares OAuth sign-in. The user registers their own OAuth app once (its client ID and secret are
+their secrets), then signs in from a card that an agent posts with `connector_sign_in`, or from the
+connector's page. The flow:
+
+- the server runs the code exchange with PKCE, using a single-use state that expires after 15 minutes;
+- it stores the tokens encrypted and per person, and refreshes them before they expire;
+- the bridge attaches them like any other credential, so the Lua, the model and the logs never see
+  them.
+
+Agents are told to prefer, in order: Composio, an official MCP server with OAuth, a connector with
+OAuth sign-in, app-only OAuth, then an API key. They never ask anyone to paste a short-lived access
+token.
 
 **Lifecycle of an agent-built connector:**
 

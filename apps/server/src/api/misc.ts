@@ -14,6 +14,7 @@ import { envKeys, modelReady } from "../inngest/models";
 import { workspaceInfo } from "../services/accounts";
 import { agentSummaries, defaultAgentRow } from "../services/agents";
 import { ACTIVE_RUN, listChannels } from "../services/channels";
+import { finishSignIn, signInStatus, signOut, SignInError, startSignIn } from "../services/connectorOAuth";
 import { activate, activationPlan, driverKind, getPackageRow, runConnectorTool, saveDraft, testInSandbox, toConnector } from "../services/connectors";
 import { toMemory } from "../services/map";
 import { setSecret } from "../services/secrets";
@@ -46,6 +47,25 @@ export const bootstrapApi = new Hono().get("/bootstrap", async (c) => {
 });
 
 export const connectorsApi = new Hono()
+  // The provider's redirect after a connector sign-in. Public (no session): the state names the user.
+  .get("/connectors/oauth/callback", async (c) => {
+    const r = await finishSignIn({ state: c.req.query("state"), code: c.req.query("code"), error: c.req.query("error") });
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    return c.html(r.html, r.ok ? 200 : 400);
+  })
+  .get("/connectors/:id/oauth", async (c) => c.json(await signInStatus(c.req.param("id"))))
+  .post("/connectors/:id/oauth/start", async (c) => {
+    const b = await body(c, z.object({ credential: z.string().optional() }));
+    try {
+      const s = await startSignIn({ packageId: c.req.param("id"), credential: b.credential });
+      return c.json({ url: s.url, expiresAt: s.expiresAt });
+    } catch (err) {
+      if (err instanceof SignInError) throw bad(err.message);
+      throw err;
+    }
+  })
+  .delete("/connectors/:id/oauth/:credential", async (c) => c.json({ ok: await signOut(c.req.param("credential")) }))
   .get("/connectors", async (c) => {
     const rows = await db().select().from(schema.connectorPackages).where(inWs(schema.connectorPackages)).orderBy(schema.connectorPackages.name);
     return c.json(await Promise.all(rows.filter((r) => r.status !== "removed").map(toConnector)));

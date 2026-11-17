@@ -411,6 +411,11 @@ export function createHttpBridge(options: BridgeOptions & CreateBridgeExtras): H
       secret = t.token;
       tokenKey = t.key;
       knownSecrets.add(secret);
+    } else if (cred && cred.attach.type === "oauth") {
+      // User sign-in: the host's token (refreshed there), else a token stored by hand (older connectors).
+      secret = (await options.getUserToken?.(cred.name, req.account)) ?? (await options.getSecret(cred.name, req.account));
+      if (!secret) fail("credential_missing", `Not signed in for ${cred.name}${req.account ? ` (account ${req.account})` : ""}. Use connector_sign_in to have the user sign in.`);
+      knownSecrets.add(secret!);
     } else if (cred) {
       secret = await options.getSecret(cred.name, req.account);
       if (!secret) fail("credential_missing", `Credential ${cred.name} is not set${req.account ? ` for account ${req.account}` : ""}.`);

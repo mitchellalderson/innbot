@@ -1,9 +1,11 @@
-// connector_call, connector_draft, connector_test (spec §3).
+// connector_call, connector_draft, connector_test, connector_sign_in (spec §3).
 import { step } from "inngest";
 import { z } from "zod";
 import { truncate } from "../../lib/ids";
 import { createPost } from "../../services/channels";
 import { driverKind, getPackageRow, getVersion, runConnectorTool, saveDraft } from "../../services/connectors";
+import { SignInError, startSignIn, stateRow, tokenSecretName } from "../../services/connectorOAuth";
+import { readSecret } from "../../services/secrets";
 import type { ConnectorCatalogEntry } from "../context";
 import { taint, toolError, type ToolRunCtx, type ToolSpec } from "./wrap";
 
@@ -79,6 +81,9 @@ export const connectorCall = (allowedPackages: string[], catalog: ConnectorCatal
       if (/is not set|Set [A-Z0-9_]+ and/.test(msg)) {
         return toolError(`${msg} Ask the user for it with request_secret (they paste it into a private card; you never see it), then try again.`);
       }
+      if (/Not signed in for /.test(msg)) {
+        return toolError(`${msg} Call connector_sign_in for ${r.pkg.name}; the user signs in from a card.`);
+      }
       // A stored key the service rejects: the user replaces it in a card, not in settings.
       const creds = r.v.manifest.credentials.map((x) => x.name);
       if (creds.length && /invalid (api )?key|invalid token|unauthori[sz]ed|\b401\b|expired (key|token)|revoked/i.test(msg)) {
@@ -138,7 +143,10 @@ const postSignInCard = async (out: Record<string, unknown>, manifest: { title: s
 export const connectorDraft: ToolSpec<{ manifest: Record<string, unknown>; files: Record<string, string> }> = {
   name: "connector_draft",
   description:
-    "Save a draft connector: a manifest (name, hosts, credentials and how they attach, rate limit, limits, tools with effect/untrusted/idempotent/movesMoney/input schema) and Lua files at tools/<tool>.lua. A draft does nothing until the user activates it. Never put credentials in source. A tool that gives the user a link to sign in or authorise should return sign_in = { url, label, expires_at }: the user gets a card with a button (only for links on the connector's own domain).",
+    "Save a draft connector: a manifest (name, hosts, credentials and how they attach, rate limit, limits, tools with effect/untrusted/idempotent/movesMoney/input schema) and Lua files at tools/<tool>.lua. A draft does nothing until the user activates it. Never put credentials in source. A tool that gives the user a link to sign in or authorise should return sign_in = { url, label, expires_at }: the user gets a card with a button (only for links on the connector's own domain). " +
+    "Auth, best first: an API the user signs in to should use OAuth sign-in: credential attach { type: 'oauth', grant: 'authorization_code', authorizeUrl, tokenUrl (on a declared host), scopes, clientIdSecret, clientSecretSecret }, " +
+    "then connector_sign_in (the user registers their own OAuth app with the redirect URL the tool gives you; add authorizeParams like { access_type: 'offline', prompt: 'consent' } where the provider needs them for refresh tokens). " +
+    "App-only APIs: grant 'client_credentials'. Plain API keys only when the service has no OAuth. Never ask the user to paste a short-lived access token.",
   input: z.object({ manifest: z.record(z.string(), z.unknown()), files: z.record(z.string(), z.string()) }),
   effect: "read",
   summary: (i) => `Draft connector ${String(i.manifest.name ?? "")}`,
@@ -191,3 +199,64 @@ export const connectorTest: ToolSpec<z.infer<typeof TestInput>> = {
     return { ok: res.ok, output: res.output, error: res.error, replayed: res.replayed, driver: res.driver, logs: res.logs.slice(-20) };
   },
 };
+
+// ---------- connector_sign_in ----------
+
+const SignInInput = z.object({
+  package: z.string().describe("Connector name"),
+  credential: z.string().optional().describe("Which credential, when the connector has more than one that signs in"),
+});
+
+/**
+ * Has the user sign in to a connector's service with OAuth (their own OAuth app, PKCE). Posts a
+ * sign-in card, waits up to 10 minutes for the provider's redirect, and returns how it went. The
+ * tokens stay on the server; you never see them.
+ */
+export const connectorSignIn = (allowedPackages: string[]): ToolSpec<z.infer<typeof SignInInput>> => ({
+  name: "connector_sign_in",
+  description:
+    "Have the user sign in to a connector's service (OAuth), for credentials that need their sign-in. Posts a sign-in card and waits for them; returns signed_in, timed_out or failed. The host keeps and refreshes the tokens; you never see them. If the connector's OAuth app isn't set up yet, the error says what to ask the user for.",
+  input: SignInInput,
+  effect: "read", // the user's own sign-in is the consent
+  summary: (i) => `Sign in to ${i.package}${i.credential ? ` (${i.credential})` : ""}`,
+  group: true,
+  run: async (input, c) => {
+    if (c.run.data.parent) return toolError("Sub-agents can't start a sign-in.");
+    const pkg = await getPackageRow(input.package);
+    if (!pkg || pkg.status === "removed") return toolError(`No connector named ${input.package}.`);
+    if (!allowedPackages.includes(pkg.id) && !allowedPackages.includes(pkg.name) && pkg.createdByAgentId !== c.run.agent.id) {
+      return toolError(`You don't have ${pkg.name} in your tools.`);
+    }
+    const started = await step.run("oauth-start", async () => {
+      try {
+        const s = await startSignIn({ packageId: pkg.id, credential: input.credential });
+        await createPost({
+          channelId: c.run.channel.id,
+          kind: "system",
+          text: `Sign in to ${s.title}`,
+          runId: c.runId,
+          attachments: [{ type: "sign_in_link", url: s.url, label: s.title, connector: s.title, expiresAt: s.expiresAt }],
+        });
+        return { ok: true as const, state: s.state, title: s.title };
+      } catch (err) {
+        if (err instanceof SignInError) return { ok: false as const, error: err.message };
+        throw err;
+      }
+    });
+    if (!started.ok) return toolError(started.error);
+    const done = await step.waitForEvent("oauth-wait", { event: "innbot/connector.oauth.done", timeout: "10m", if: `async.data.state == '${started.state}'` });
+    if (!done) {
+      // A sign-in that finished before the wait began sent its event too early to be seen: check the record.
+      const finished = await step.run("oauth-check", async () => {
+        const [row] = await stateRow(started.state);
+        return !!row?.usedAt && !!(await readSecret(tokenSecretName(row.credential, row.account)));
+      });
+      if (finished) return { status: "signed_in", note: `Signed in to ${started.title}. Its tools will use this sign-in.` };
+    }
+    if (!done) return { status: "timed_out", note: `The user didn't finish signing in to ${started.title} within 10 minutes. Offer to start again.` };
+    const d = done.data as { status: string; error?: string };
+    return d.status === "signed_in"
+      ? { status: "signed_in", note: `Signed in to ${started.title}. Its tools will use this sign-in.` }
+      : { status: "failed", error: d.error ?? "The sign-in didn't finish." };
+  },
+});

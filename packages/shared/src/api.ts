@@ -285,6 +285,19 @@ export const routes = {
   activationPlan: { method: "GET", path: "/connectors/:id/activation", res: ActivationPlan },
   activateConnector: { method: "POST", path: "/connectors/:id/activate", body: z.object({ hash: z.string() }), res: ConnectorPackage },
   removeConnector: { method: "DELETE", path: "/connectors/:id", res: z.object({ ok: z.boolean() }) },
+  // OAuth sign-in for a connector's credentials (additive). Tokens stay on the server, per person.
+  connectorOAuthStatus: {
+    method: "GET",
+    path: "/connectors/:id/oauth",
+    res: z.array(z.object({ credential: z.string(), at: z.string(), ready: z.boolean(), signedIn: z.boolean(), expiresAt: z.string().nullable(), needs: z.array(z.string()) })),
+  },
+  connectorOAuthStart: {
+    method: "POST",
+    path: "/connectors/:id/oauth/start",
+    body: z.object({ credential: z.string().optional() }),
+    res: z.object({ url: z.string(), expiresAt: z.string() }),
+  },
+  connectorOAuthSignOut: { method: "DELETE", path: "/connectors/:id/oauth/:credential", res: z.object({ ok: z.boolean() }) },
 
   // MCP servers (additive). Every add and edit is tested first; nothing is saved if the test fails.
   listMcpServers: { method: "GET", path: "/mcp-servers", res: z.array(McpServer) },

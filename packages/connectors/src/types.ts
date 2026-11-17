@@ -33,6 +33,11 @@ export type HttpBridge = (req: BridgeRequest) => Promise<BridgeResponse>;
 export interface BridgeOptions {
   manifest: ConnectorManifest;
   getSecret: (name: string, account?: string) => Promise<string | null>;
+  /**
+   * Added: the signed-in user's access token for an OAuth credential that isn't app-only (the host
+   * keeps and refreshes it). Null when they haven't signed in.
+   */
+  getUserToken?: (name: string, account?: string) => Promise<string | null>;
   /** Shared limiter keyed by package name. */
   rateLimiter?: {
     take: (key: string, requests: number, perSeconds: number) => Promise<void>;

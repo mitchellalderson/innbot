@@ -279,6 +279,7 @@ export const requestSecret: ToolSpec<{ name: string; reason: string; replace?: b
   summary: (i) => `Ask for secret ${i.name}`,
   group: true,
   run: async (input, c) => {
+    if (input.name.endsWith("__OAUTH")) return toolError("That name is kept by the host for OAuth sign-ins. Use connector_sign_in to have the user sign in.");
     const req = await step.run("secret-request", async () => {
       const [existing] = await db().select().from(schema.secrets).where(mineOf(schema.secrets, eq(schema.secrets.name, input.name)));
       if (existing && !input.replace) return { already: true as const, id: null };

@@ -140,6 +140,7 @@ function ConnectorDetail({ id }: { id: string }) {
 
       <div className="flex flex-col gap-10">
         {pending && <ActivationCard pkg={pkg} onChanged={load} testsSeen={testsSeen} />}
+        {pkg.activeHash && <SignInSection pkg={pkg} />}
         <ManifestSection manifest={pkg.manifest} />
         <FilesSection pkg={pkg} />
         <TestSection pkg={pkg} onTested={() => setTestsSeen((n) => n + 1)} />
@@ -497,6 +498,11 @@ function ActivationCard({ pkg, onChanged, testsSeen }: { pkg: ConnectorPackage; 
       <div className="mt-4">
         <Row label="Can reach"><ul className="font-mono text-sm">{plan.hosts.map((h) => <li key={h}>{h}</li>)}</ul></Row>
         <Row label="Credentials">{plan.credentials.length ? <span className="font-mono text-sm">{plan.credentials.join(", ")}</span> : <span className="text-muted">None</span>}</Row>
+        {(plan.signIns ?? []).length > 0 && (
+          <Row label="Signs in at">
+            <ul className="font-mono text-sm">{plan.signIns!.map((s) => <li key={s.credential}>{s.at}</li>)}</ul>
+          </Row>
+        )}
         <Row label="Rate limit">{plan.rateLimit}</Row>
         <Row label="Tools">
           <ul className="flex flex-col gap-1">
@@ -624,5 +630,81 @@ function Pre({ children, danger }: { children: ReactNode; danger?: boolean }) {
     <pre className={cx("max-h-[240px] overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-1 p-3 font-mono text-[13px] leading-5", danger ? "text-danger-text" : "text-text")}>
       {children}
     </pre>
+  );
+}
+
+// ---- OAuth sign-in -------------------------------------------------------------------------------
+
+type SignInState = { credential: string; at: string; ready: boolean; signedIn: boolean; expiresAt: string | null; needs: string[] };
+
+/** Credentials you sign in for (OAuth with your own app). Tokens stay on the server. */
+function SignInSection({ pkg }: { pkg: ConnectorPackage }) {
+  const [rows, setRows] = useState<SignInState[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api.connectorOAuthStatus({ params: { id: pkg.id } }).then(setRows, () => setRows([]));
+  }, [pkg.id]);
+  useEffect(() => {
+    load();
+    // Signing in happens in another tab: look again when this one gets focus back.
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, [load]);
+  if (!rows?.length) return null;
+
+  const signIn = async (credential: string) => {
+    setError(null);
+    setBusy(credential);
+    // Open the tab now, in the click, so it isn't blocked as a popup; point it at the provider after.
+    const tab = window.open("about:blank", "_blank");
+    try {
+      const r = await api.connectorOAuthStart({ params: { id: pkg.id }, body: { credential } });
+      if (tab) tab.location.href = r.url;
+      else window.location.assign(r.url);
+    } catch (e) {
+      tab?.close();
+      setError(String((e as Error)?.message ?? e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const signOut = async (credential: string) => {
+    setBusy(credential);
+    try {
+      await api.connectorOAuthSignOut({ params: { id: pkg.id, credential } });
+      load();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Section title="Sign-in">
+      <ul className="flex flex-col gap-3">
+        {rows.map((r) => (
+          <li key={r.credential} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Dot status={r.signedIn ? "done" : "needs_you"} />
+            <span className="font-mono text-sm text-text">{r.credential}</span>
+            <span className="text-sm text-muted">
+              {r.signedIn ? "Signed in" : r.ready ? "Not signed in" : `Needs ${r.needs.join(" and ")} first`} · at <span className="font-mono">{r.at}</span>
+            </span>
+            <span className="ml-auto flex gap-2">
+              {r.signedIn && (
+                <Button variant="ghost" size="sm" loading={busy === r.credential} onClick={() => signOut(r.credential)}>
+                  Sign out
+                </Button>
+              )}
+              {r.ready && (
+                <Button variant={r.signedIn ? "ghost" : "primary"} size="sm" loading={busy === r.credential} onClick={() => signIn(r.credential)}>
+                  {r.signedIn ? "Sign in again" : "Sign in"}
+                </Button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="mt-2 text-sm text-danger-text">{error}</p>}
+    </Section>
   );
 }

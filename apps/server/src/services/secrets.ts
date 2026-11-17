@@ -35,7 +35,8 @@ export const setSecret = async (name: string, value: string, actor = "user"): Pr
     .values({ ...key, ciphertext })
     .onConflictDoUpdate({ target: [t.orgId, t.ownerUserId, t.name], set: { ciphertext, updatedAt: new Date() } })
     .returning();
-  await appendLedger({ kind: "secret", summary: `Secret ${name} set`, actor, ref: { type: "secret", id: name } });
+  // A token refresh isn't a change worth a ledger line; signing in is.
+  if (actor !== "oauth-refresh") await appendLedger({ kind: "secret", summary: name.endsWith("__OAUTH") ? `Signed in: ${name.slice(0, -7)}` : `Secret ${name} set`, actor, ref: { type: "secret", id: name } });
   return { name: row!.name, createdAt: row!.createdAt.toISOString(), updatedAt: row!.updatedAt.toISOString() };
 };
 
@@ -57,10 +58,23 @@ export const allSecretValues = async () => {
   const out: { name: string; value: string }[] = [];
   for (const r of rows) {
     const value = open(r);
-    if (value !== null) out.push({ name: r.name, value });
+    if (value === null) continue;
+    out.push({ name: r.name, value });
+    // OAuth sign-ins are stored as a JSON token set: redact the tokens inside it too.
+    if (r.name.endsWith("__OAUTH")) {
+      try {
+        const t = JSON.parse(value) as { access_token?: unknown; refresh_token?: unknown };
+        for (const k of ["access_token", "refresh_token"] as const) if (typeof t[k] === "string") out.push({ name: r.name, value: t[k] as string });
+      } catch {
+        /* not JSON: the whole value is already covered */
+      }
+    }
   }
   return out;
 };
+
+/** Names the host keeps for OAuth sign-ins; nobody sets them by hand. */
+export const isReservedSecretName = (name: string) => name.endsWith("__OAUTH");
 
 /**
  * One-time upgrade at boot: rows written before accounts (v1, no AAD) are re-encrypted as v2, bound to

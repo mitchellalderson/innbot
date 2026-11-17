@@ -528,9 +528,17 @@ export const CredentialAttach = z.discriminatedUnion("type", [
      * "authorization_code": the secret named by the credential is the access token.
      */
     grant: z.enum(["authorization_code", "client_credentials"]).optional(),
-    /** Added. Secret names holding the client id and client secret (client_credentials only). */
+    /**
+     * Added. Secret names holding the client id and client secret. client_credentials: both required.
+     * authorization_code: the user's own OAuth app; the user signs in and the host keeps and refreshes
+     * their tokens (PKCE; the secret is optional for public clients).
+     */
     clientIdSecret: z.string().optional(),
     clientSecretSecret: z.string().optional(),
+    /** Added. How the token request sends the client: in the form body (default) or as basic auth. */
+    tokenAuth: z.enum(["body", "basic"]).optional(),
+    /** Added. Extra authorize-URL parameters, e.g. { access_type: "offline", prompt: "consent" } for Google refresh tokens. */
+    authorizeParams: z.record(z.string(), z.string()).optional(),
   }),
 ]);
 export type CredentialAttach = z.infer<typeof CredentialAttach>;
@@ -647,6 +655,8 @@ export const ActivationPlan = z.object({
   rateLimit: z.string(),
   tools: z.array(z.object({ name: z.string(), effect: Effect, untrusted: z.boolean(), movesMoney: z.boolean() })),
   reachChanges: z.array(z.string()), // vs the active version
+  /** Additive: where the user signs in, for credentials that use OAuth sign-in. */
+  signIns: z.array(z.object({ credential: z.string(), at: z.string() })).optional(),
   /** Additive: tests of exactly this version, newest first, and the tools no test has run. */
   tests: z.array(ConnectorTestRun).optional(),
   untestedTools: z.array(z.string()).optional(),

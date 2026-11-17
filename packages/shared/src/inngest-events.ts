@@ -18,6 +18,8 @@ export const EV = {
   watchPoll: "innbot/watch.poll",
   /** Added: run a connector test in an Inngest Sandbox (the Test button on Cloud; server-internal). */
   connectorTest: "innbot/connector.test",
+  /** Added: a connector OAuth sign-in finished (the callback ran). `state` names the sign-in. */
+  connectorOAuthDone: "innbot/connector.oauth.done",
 } as const;
 
 /**

@@ -13,6 +13,7 @@ import { newId } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
 import { env } from "../env";
 import { allSecretValues, readSecret } from "./secrets";
+import { getUserToken } from "./connectorOAuth";
 
 type Runtime = {
   validatePackage?: (...args: unknown[]) => unknown;
@@ -216,6 +217,14 @@ export const activationPlan = async (packageId: string): Promise<ActivationPlan 
     rateLimit: `${v.manifest.rateLimit.requests} requests per ${v.manifest.rateLimit.perSeconds}s`,
     tools: v.manifest.tools.map((t) => ({ name: t.name, effect: t.effect, untrusted: t.untrusted, movesMoney: t.movesMoney })),
     reachChanges: reach,
+    signIns: v.manifest.credentials.flatMap((c) => {
+      if (c.attach.type !== "oauth" || c.attach.grant === "client_credentials") return [];
+      try {
+        return [{ credential: c.name, at: new URL(c.attach.authorizeUrl).host }];
+      } catch {
+        return [{ credential: c.name, at: c.attach.authorizeUrl }];
+      }
+    }),
     tests: tests.map(toTestRun),
     untestedTools: v.manifest.tools.filter((t) => !tests.some((r) => r.tool === t.name)).map((t) => t.name),
   };
@@ -324,6 +333,7 @@ export const runConnectorTool = async (opts: {
     ? rt.createHttpBridge({
         manifest: v.manifest,
         getSecret: (name, account) => readSecret(account && account !== "default" ? `${name}__${account.toUpperCase()}` : name),
+        getUserToken: (name, account) => getUserToken(v.manifest, name, account),
         rateLimiter,
         recorder: {
           ...rec,
@@ -472,6 +482,7 @@ export const runConnectorWatch = async (opts: {
   const bridge = rt.createHttpBridge({
     manifest: v.manifest,
     getSecret: (name) => readSecret(name),
+    getUserToken: (name) => getUserToken(v.manifest, name),
     rateLimiter,
   });
   const result = await driver.runWatch({ manifest: v.manifest, files: v.files, watch: opts.watch, state: opts.state, params: opts.params }, bridge, opts.sandbox);
