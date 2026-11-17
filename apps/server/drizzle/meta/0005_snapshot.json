@@ -1,5 +1,5 @@
 {
-  "id": "fcdda261-6532-46bf-aea9-ac298b3e4890",
+  "id": "7a1461ab-b2a0-4c10-9117-78e8bd9a9330",
   "prevId": "c8366c3c-50d8-4774-b42d-4e4a54bec457",
   "version": "7",
   "dialect": "postgresql",
@@ -1302,8 +1302,26 @@
           "primaryKey": false,
           "notNull": false
         },
+        "owner_user_id": {
+          "name": "owner_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "sha256": {
           "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "blob_key": {
+          "name": "blob_key",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -1362,9 +1380,15 @@
         }
       },
       "indexes": {
-        "files_sha": {
-          "name": "files_sha",
+        "files_owner_sha": {
+          "name": "files_owner_sha",
           "columns": [
+            {
+              "expression": "owner_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
             {
               "expression": "sha256",
               "isExpression": false,

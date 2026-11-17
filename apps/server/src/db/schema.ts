@@ -539,8 +539,13 @@ export const files = pgTable(
     error: text("error"),
     pages: integer("pages"),
     textChars: integer("text_chars"),
-    /** Store key of the bytes (content-addressed: their sha256). */
+    /** Who uploaded it. Until accounts exist, the implicit local user (lib/currentUser.ts). */
+    ownerUserId: text("owner_user_id").notNull(),
+    /** The owner's org, when there are orgs. */
+    orgId: text("org_id"),
     sha256: text("sha256").notNull(),
+    /** Store key of the bytes: `users/<ownerUserId>/<sha256>`. Deduped per user, never across users. */
+    blobKey: text("blob_key").notNull(),
     /** Store key of the extracted text, when there is text. */
     textKey: text("text_key"),
     meta: jsonb("meta").$type<FileMeta>().notNull().default({}),
@@ -552,7 +557,7 @@ export const files = pgTable(
     deletedAt: ts("deleted_at"),
     createdAt: createdAt(),
   },
-  (t) => [index("files_sha").on(t.sha256)],
+  (t) => [index("files_owner_sha").on(t.ownerUserId, t.sha256)],
 );
 
 /** Where a file was sent: agents reach a file only from a channel or conversation it was sent in. */

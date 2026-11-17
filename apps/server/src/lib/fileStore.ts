@@ -1,9 +1,9 @@
 // Blob storage for uploaded files (docs/research/file-uploads.md). Bytes live here, never in
-// Postgres, events or thread history. Keys are content-addressed (sha256 hex), plus derived keys
-// such as `<sha>.txt` for extracted text.
+// Postgres, events or thread history. Keys are per user and content-addressed within a user:
+// `users/<userId>/<sha256>`, plus derived keys such as `<that>.txt` for extracted text.
 import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { AwsClient } from "aws4fetch";
 
 export interface FileStore {
@@ -17,19 +17,24 @@ export interface FileStore {
 
 export const sha256Hex = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-const SAFE_KEY = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
+const SAFE_SEGMENT = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
+/** Keys are `/`-separated segments; no empty, `.` or `..` segments, so a key can't leave its folder. */
 const checkKey = (key: string) => {
-  if (!SAFE_KEY.test(key)) throw new Error(`Bad file store key: ${key}`);
+  const parts = key.split("/");
+  if (parts.length > 4 || !parts.every((p) => SAFE_SEGMENT.test(p) && !/^\.+$/.test(p))) throw new Error(`Bad file store key: ${key}`);
   return key;
 };
+
+/** The store key of a user's file bytes. Same bytes from two users are two objects. */
+export const userBlobKey = (userId: string, sha: string) => `users/${userId}/${sha}`;
 
 /** Local disk: `<dir>/<key>`. Writes are atomic enough for content-addressed keys (same bytes). */
 export const localFileStore = (dir: string): FileStore => {
   const path = (key: string) => join(dir, checkKey(key));
   return {
     async put(key, bytes) {
-      await mkdir(dir, { recursive: true });
       const p = path(key);
+      await mkdir(dirname(p), { recursive: true });
       const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
       await writeFile(tmp, bytes);
       await rename(tmp, p);

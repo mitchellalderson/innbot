@@ -53,9 +53,9 @@ export const loadNativeFile = async (id: string): Promise<LoadedFile | null> => 
     cache.set(id, hit);
     return hit;
   }
-  const row = await getFileRow(id);
+  const row = await getFileRow(id, null); // markers are only added by formatFiles, from validated sends
   if (!row || (row.kind !== "image" && row.kind !== "pdf")) return null;
-  const key = row.kind === "image" ? row.meta.nativeKey : row.sha256;
+  const key = row.kind === "image" ? row.meta.nativeKey : row.blobKey;
   if (!key) return null;
   const bytes = await fileStore().get(key);
   if (!bytes) return null;

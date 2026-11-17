@@ -23,6 +23,7 @@ import { createConversation } from "../services/runs";
 import { send, TOPIC_SUMMARIZE } from "../inngest/client";
 import { bad, body, conflict, HttpError, notFound } from "./http";
 import { FileError, filesForMessage, recordUses } from "../services/files";
+import { currentUserId } from "../lib/currentUser";
 
 const ensureUniqueSlug = async (slug: string, except?: string) => {
   const [row] = await db().select().from(schema.channels).where(eq(schema.channels.slug, slug));
@@ -118,7 +119,7 @@ export const channelsApi = new Hono()
     const [existing] = await db().select().from(schema.posts).where(and(eq(schema.posts.channelId, id), eq(schema.posts.clientId, b.clientId)));
     if (existing) return c.json({ post: toPost(existing), queuedFor: [], startedRuns: [] });
     if (!b.text.trim() && !b.fileIds?.length) throw bad("Write a message or attach a file.");
-    const files = await filesForMessage(b.fileIds ?? []).catch((e) => {
+    const files = await filesForMessage(b.fileIds ?? [], currentUserId(c)).catch((e) => {
       throw e instanceof FileError ? new HttpError(e.status, e.status === 404 ? "not_found" : e.status === 413 ? "too_large" : "bad_request", e.message) : e;
     });
     const agents = await db().select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents).where(eq(schema.agents.deleted, false));

@@ -2,7 +2,7 @@
 import { and, eq, ilike, inArray, isNull } from "drizzle-orm";
 import { FILE_LIMITS, type FileRef } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { fileStore, sha256Hex } from "../lib/fileStore";
+import { fileStore, sha256Hex, userBlobKey } from "../lib/fileStore";
 import { chunkText, extractText, humanSize, pdfPageCount, sniff, typeLabel } from "../lib/extract";
 import { newId } from "../lib/ids";
 
@@ -36,8 +36,15 @@ export const toFileRef = (r: FileRow): FileRef => ({
   createdAt: r.createdAt.toISOString(),
 });
 
-export const getFileRow = async (id: string) => {
-  const [row] = await db().select().from(schema.files).where(and(eq(schema.files.id, id), isNull(schema.files.deletedAt)));
+/**
+ * A file, if `ownerUserId` owns it. Someone else's file reads as missing (no hint that it exists).
+ * `null` is a system read (extraction, the model adapter) and skips the owner check.
+ */
+export const getFileRow = async (id: string, ownerUserId: string | null) => {
+  const [row] = await db()
+    .select()
+    .from(schema.files)
+    .where(and(eq(schema.files.id, id), isNull(schema.files.deletedAt), ownerUserId === null ? undefined : eq(schema.files.ownerUserId, ownerUserId)));
   return row ?? null;
 };
 
@@ -70,7 +77,7 @@ const downscale = async (bytes: Uint8Array, mime: string) => {
  * Stores an upload. Sniffs the type from the bytes, enforces limits, and returns the ref: `ready`
  * for images and plain text (handled here), `processing` for the rest (an extraction function runs).
  */
-export const createUpload = async (p: { bytes: Uint8Array; name: string; channelId?: string | null; conversationId?: string | null }) => {
+export const createUpload = async (p: { bytes: Uint8Array; name: string; ownerUserId: string; orgId?: string | null; channelId?: string | null; conversationId?: string | null }) => {
   if (p.bytes.length === 0) throw new FileError(400, "This file is empty.");
   if (p.bytes.length > FILE_LIMITS.maxFileBytes) throw new FileError(413, `Too large. ${FILE_LIMITS.maxFileBytes / 1024 / 1024} MB max.`);
   const name = p.name.replace(/[\u0000-\u001f/\\]/g, "_").trim().slice(0, 200) || "file";
@@ -78,8 +85,9 @@ export const createUpload = async (p: { bytes: Uint8Array; name: string; channel
   if (!s.ok) throw new FileError(415, s.message);
 
   const sha = sha256Hex(p.bytes);
+  const blobKey = userBlobKey(p.ownerUserId, sha);
   const store = fileStore();
-  await store.put(sha, p.bytes, s.mime);
+  await store.put(blobKey, p.bytes, s.mime);
 
   const id = newId("f");
   let status: FileRow["status"] = "processing";
@@ -91,7 +99,7 @@ export const createUpload = async (p: { bytes: Uint8Array; name: string; channel
   if (s.kind === "image") {
     const img = await downscale(p.bytes, s.mime).catch(() => null);
     if (!img) throw new FileError(415, "This image couldn't be read.");
-    const nativeKey = `${sha}.native`;
+    const nativeKey = `${blobKey}.native`;
     await store.put(nativeKey, img.out, img.outMime);
     meta = { width: img.width, height: img.height, nativeKey, nativeMime: img.outMime };
     status = "ready";
@@ -101,7 +109,7 @@ export const createUpload = async (p: { bytes: Uint8Array; name: string; channel
     if (pages === null) throw new FileError(415, "This PDF couldn't be opened. It may be damaged or password-protected.");
   } else if (s.kind === "text") {
     const ex = await extractText(p.bytes, s.mime, s.kind);
-    textKey = await saveText(id, sha, ex.text);
+    textKey = await saveText(id, blobKey, ex.text);
     textChars = ex.text.length;
     meta = ex.meta;
     status = "ready";
@@ -111,14 +119,14 @@ export const createUpload = async (p: { bytes: Uint8Array; name: string; channel
 
   const [row] = await db()
     .insert(schema.files)
-    .values({ id, name, mime: s.mime, size: p.bytes.length, kind: s.kind, status, pages, textKey, textChars, sha256: sha, meta, origin: "user", trusted: false, channelId: p.channelId ?? null, conversationId: p.conversationId ?? null })
+    .values({ id, name, mime: s.mime, size: p.bytes.length, kind: s.kind, status, pages, textKey, textChars, sha256: sha, blobKey, ownerUserId: p.ownerUserId, orgId: p.orgId ?? null, meta, origin: "user", trusted: false, channelId: p.channelId ?? null, conversationId: p.conversationId ?? null })
     .returning();
   return { row: row!, needsExtraction: status === "processing" };
 };
 
 /** Writes extracted text to the store and its chunks to Postgres (for search). */
-const saveText = async (fileId: string, sha: string, text: string) => {
-  const key = `${sha}.txt`;
+const saveText = async (fileId: string, blobKey: string, text: string) => {
+  const key = `${blobKey}.txt`;
   await fileStore().put(key, new TextEncoder().encode(text), "text/plain; charset=utf-8");
   await db().delete(schema.fileChunks).where(eq(schema.fileChunks.fileId, fileId));
   const chunks = chunkText(text);
@@ -130,12 +138,12 @@ const saveText = async (fileId: string, sha: string, text: string) => {
 
 /** The extraction function's work: text, pages and outline, then `ready`; or `failed` with a plain error. */
 export const extractAndStore = async (fileId: string) => {
-  const row = await getFileRow(fileId);
+  const row = await getFileRow(fileId, null);
   if (!row || row.status !== "processing") return { status: row?.status ?? "missing" };
-  const bytes = await fileStore().get(row.sha256);
+  const bytes = await fileStore().get(row.blobKey);
   if (!bytes) return markFailed(fileId, "The file's bytes are missing.");
   const ex = await extractText(bytes, row.mime, row.kind);
-  const textKey = await saveText(row.id, row.sha256, ex.text);
+  const textKey = await saveText(row.id, row.blobKey, ex.text);
   await db()
     .update(schema.files)
     .set({ status: "ready", error: null, textKey, textChars: ex.text.length, pages: ex.pages ?? row.pages, meta: { ...row.meta, ...ex.meta } })
@@ -158,7 +166,7 @@ export const readText = async (row: FileRow, from = 0, to = from + READ_SPAN) =>
 };
 
 /** Validates files for a message: they exist, are the user's, haven't failed, and fit the limits. */
-export const filesForMessage = async (ids: string[]) => {
+export const filesForMessage = async (ids: string[], ownerUserId: string) => {
   const unique = [...new Set(ids)];
   if (unique.length > FILE_LIMITS.maxFilesPerMessage) throw new FileError(400, `At most ${FILE_LIMITS.maxFilesPerMessage} files per message.`);
   if (unique.length === 0) return [];
@@ -167,7 +175,7 @@ export const filesForMessage = async (ids: string[]) => {
   const out: FileRow[] = [];
   for (const id of unique) {
     const r = byId.get(id);
-    if (!r || r.origin !== "user") throw new FileError(404, "File not found.");
+    if (!r || r.origin !== "user" || r.ownerUserId !== ownerUserId) throw new FileError(404, "File not found.");
     if (r.status === "failed") throw new FileError(400, `${r.name} couldn't be read, so it can't be sent.`);
     out.push(r);
   }
@@ -180,9 +188,9 @@ export const recordUses = async (fileIds: string[], channelId: string, postId: s
   for (const fileId of fileIds) await db().insert(schema.fileUses).values({ fileId, channelId, postId }).onConflictDoNothing();
 };
 
-/** The file, if a run in this channel (or one carrying it on its message) may read it. */
-export const reachableFile = async (fileId: string, channelId: string, carried: string[] = []) => {
-  const row = await getFileRow(fileId);
+/** The file, if it is the user's and a run in this channel (or one carrying it on its message) may read it. */
+export const reachableFile = async (fileId: string, channelId: string, ownerUserId: string, carried: string[] = []) => {
+  const row = await getFileRow(fileId, ownerUserId);
   if (!row) return null;
   if (carried.includes(fileId)) return row;
   const [use] = await db().select().from(schema.fileUses).where(and(eq(schema.fileUses.fileId, fileId), eq(schema.fileUses.channelId, channelId))).limit(1);
@@ -190,7 +198,7 @@ export const reachableFile = async (fileId: string, channelId: string, carried: 
 };
 
 /** Snippets that match the query in reachable files. Every word must appear in a chunk. */
-export const searchFiles = async (query: string, channelId: string, opts: { fileId?: string; carried?: string[]; limit?: number } = {}) => {
+export const searchFiles = async (query: string, channelId: string, ownerUserId: string, opts: { fileId?: string; carried?: string[]; limit?: number } = {}) => {
   const words = query.trim().split(/\s+/).filter((w) => w.length > 1).slice(0, 8);
   if (!words.length) return [];
   const reach = await db()
@@ -199,6 +207,9 @@ export const searchFiles = async (query: string, channelId: string, opts: { file
     .where(eq(schema.fileUses.channelId, channelId));
   let ids = [...new Set([...reach.map((r) => r.fileId), ...(opts.carried ?? [])])];
   if (opts.fileId) ids = ids.filter((i) => i === opts.fileId);
+  if (!ids.length) return [];
+  // Only the user's own files.
+  ids = (await db().select({ id: schema.files.id }).from(schema.files).where(and(inArray(schema.files.id, ids), eq(schema.files.ownerUserId, ownerUserId), isNull(schema.files.deletedAt)))).map((r) => r.id);
   if (!ids.length) return [];
   const esc = (w: string) => `%${w.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
   const rows = await db()

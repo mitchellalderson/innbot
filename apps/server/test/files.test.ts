@@ -6,7 +6,7 @@ import type { AgentModelRequest } from "inngest/experimental/agents";
 import { MessageEventData } from "@innbot/shared";
 import { initDb } from "../src/db/client";
 import { localFileStore, setFileStore } from "../src/lib/fileStore";
-import { createUpload, extractAndStore, FileError, getFileRow, isNative, recordUses } from "../src/services/files";
+import { createUpload, extractAndStore, FileError, filesForMessage, getFileRow, isNative, recordUses } from "../src/services/files";
 import { expandFiles, formatFiles } from "../src/inngest/fileParts";
 import { chatRequestBody } from "../src/inngest/models";
 
@@ -43,38 +43,51 @@ describe("file store", () => {
 
 describe("uploads", () => {
   it("rejects files that are too large or aren't what their name says", async () => {
-    await expect(createUpload({ bytes: new Uint8Array(25 * 1024 * 1024 + 1), name: "big.txt" })).rejects.toMatchObject({ status: 413, message: "Too large. 25 MB max." });
-    await expect(createUpload({ bytes: PNG, name: "report.pdf" })).rejects.toBeInstanceOf(FileError);
-    await expect(createUpload({ bytes: enc("just text"), name: "photo.png" })).rejects.toMatchObject({ status: 415 });
+    await expect(createUpload({ bytes: new Uint8Array(25 * 1024 * 1024 + 1), name: "big.txt", ownerUserId: "local" })).rejects.toMatchObject({ status: 413, message: "Too large. 25 MB max." });
+    await expect(createUpload({ bytes: PNG, name: "report.pdf", ownerUserId: "local" })).rejects.toBeInstanceOf(FileError);
+    await expect(createUpload({ bytes: enc("just text"), name: "photo.png", ownerUserId: "local" })).rejects.toMatchObject({ status: 415 });
   });
 
   it("extracts text, CSV and PDF; images are ready and native", async () => {
-    const txt = await createUpload({ bytes: enc("# Notes\nhello"), name: "notes.md" });
+    const txt = await createUpload({ bytes: enc("# Notes\nhello"), name: "notes.md", ownerUserId: "local" });
     expect(txt.row).toMatchObject({ status: "ready", kind: "text", mime: "text/markdown", textChars: 13, meta: { headings: ["Notes"] } });
 
-    const csv = await createUpload({ bytes: enc("name,amount\nacme,10\nglobex,20\n"), name: "q3.csv" });
+    const csv = await createUpload({ bytes: enc("name,amount\nacme,10\nglobex,20\n"), name: "q3.csv", ownerUserId: "local" });
     expect(csv).toMatchObject({ needsExtraction: true, row: { status: "processing", kind: "sheet" } });
     await extractAndStore(csv.row.id);
-    expect(await getFileRow(csv.row.id)).toMatchObject({ status: "ready", meta: { columns: ["name", "amount"], rows: 2 } });
+    expect(await getFileRow(csv.row.id, "local")).toMatchObject({ status: "ready", meta: { columns: ["name", "amount"], rows: 2 } });
 
-    const pdf = await createUpload({ bytes: PDF, name: "q3.pdf" });
+    const pdf = await createUpload({ bytes: PDF, name: "q3.pdf", ownerUserId: "local" });
     expect(pdf.row).toMatchObject({ status: "processing", kind: "pdf", pages: 1 });
     await extractAndStore(pdf.row.id);
-    const pdfRow = (await getFileRow(pdf.row.id))!;
+    const pdfRow = (await getFileRow(pdf.row.id, "local"))!;
     expect(pdfRow).toMatchObject({ status: "ready", pages: 1 });
     expect(pdfRow.textChars).toBeGreaterThan(10);
     expect(isNative(pdfRow)).toBe(true);
 
-    const img = await createUpload({ bytes: PNG, name: "dot.png" });
+    const img = await createUpload({ bytes: PNG, name: "dot.png", ownerUserId: "local" });
     expect(img.row).toMatchObject({ status: "ready", kind: "image", meta: { width: 1, height: 1, nativeMime: "image/png" } });
     expect(isNative(img.row)).toBe(true);
+  });
+});
+
+describe("ownership", () => {
+  it("stores bytes per user and hides one user's files from another", async () => {
+    const mine = await createUpload({ bytes: enc("same bytes"), name: "a.txt", ownerUserId: "local" });
+    const theirs = await createUpload({ bytes: enc("same bytes"), name: "a.txt", ownerUserId: "u_other" });
+    expect(mine.row.sha256).toBe(theirs.row.sha256);
+    expect(mine.row.blobKey).toBe(`users/local/${mine.row.sha256}`);
+    expect(theirs.row.blobKey).toBe(`users/u_other/${theirs.row.sha256}`);
+    expect(await getFileRow(theirs.row.id, "local")).toBeNull();
+    await expect(filesForMessage([theirs.row.id], "local")).rejects.toMatchObject({ status: 404 });
+    expect(await filesForMessage([mine.row.id], "local")).toHaveLength(1);
   });
 });
 
 describe("file_read", () => {
   it("reads a range, says where to continue, and taints the run", async () => {
     const { fileRead } = await import("../src/inngest/tools/files");
-    const { row } = await createUpload({ bytes: enc("0123456789abcdefghij"), name: "a.txt" });
+    const { row } = await createUpload({ bytes: enc("0123456789abcdefghij"), name: "a.txt", ownerUserId: "local" });
     await recordUses([row.id], "chn_1", "post_1");
     const c = { run: { channel: { id: "chn_1" }, data: { files: [] } }, runId: "run_1", callId: "tc_1" } as never;
     expect(await fileRead.run!({ fileId: row.id, from: 5, to: 10 }, c)).toMatchObject({ text: "56789", from: 5, to: 10, total: 20, next: expect.stringContaining("from=10") });
@@ -86,7 +99,7 @@ describe("file_read", () => {
 
 describe("what the model sees", () => {
   it("history and events carry a manifest and a marker; bytes appear only in the outgoing request", async () => {
-    const { row } = await createUpload({ bytes: PNG, name: "dot.png" });
+    const { row } = await createUpload({ bytes: PNG, name: "dot.png", ownerUserId: "local" });
     const files = [{ id: row.id, name: row.name, mime: row.mime, size: row.size, kind: row.kind, pages: null, native: true }];
     const event = MessageEventData.parse({
       conversationId: "c", agentId: "a", configVersion: 1, channelId: "ch", runId: "r", text: "What's this?", postId: null,

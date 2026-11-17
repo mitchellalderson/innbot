@@ -4,11 +4,13 @@
 import { z } from "zod";
 import { truncate } from "../../lib/ids";
 import { humanSize, typeLabel } from "../../lib/extract";
+import { currentUserId } from "../../lib/currentUser";
 import { READ_SPAN, reachableFile, readText, searchFiles } from "../../services/files";
 import { taint, toolError, type ToolRunCtx, type ToolSpec } from "./wrap";
 
 const carried = (c: ToolRunCtx) => (c.run.data.files ?? []).map((f) => f.id);
-const reach = (fileId: string, c: ToolRunCtx) => reachableFile(fileId, c.run.channel.id, carried(c));
+// Runs act for the workspace's user; with accounts this becomes the run's owner.
+const reach = (fileId: string, c: ToolRunCtx) => reachableFile(fileId, c.run.channel.id, currentUserId(), carried(c));
 const NOT_HERE = "No such file here. Only files sent in this conversation can be read.";
 
 export const fileInfo: ToolSpec<{ fileId: string }> = {
@@ -86,7 +88,7 @@ export const fileSearch: ToolSpec<{ query: string; fileId?: string }> = {
   run: async (input, c) => {
     if (input.fileId && !(await reach(input.fileId, c))) return toolError(NOT_HERE);
     await taint(c);
-    const hits = await searchFiles(input.query, c.run.channel.id, { fileId: input.fileId, carried: carried(c) });
+    const hits = await searchFiles(input.query, c.run.channel.id, currentUserId(), { fileId: input.fileId, carried: carried(c) });
     return hits.length ? hits : "No matches.";
   },
 };

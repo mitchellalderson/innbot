@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { EV, FILE_LIMITS } from "@innbot/shared";
 import { fileStore } from "../lib/fileStore";
+import { currentOrgId, currentUserId } from "../lib/currentUser";
 import { send } from "../inngest/client";
 import { createUpload, FileError, getFileRow, READ_SPAN, readText, toFileRef } from "../services/files";
 import { bad, HttpError, notFound } from "./http";
@@ -25,6 +26,8 @@ export const filesApi = new Hono()
         const { row, needsExtraction } = await createUpload({
           bytes: new Uint8Array(await file.arrayBuffer()),
           name: file.name,
+          ownerUserId: currentUserId(c),
+          orgId: currentOrgId(c),
           channelId: str(form.channelId),
           conversationId: str(form.conversationId),
         });
@@ -36,14 +39,14 @@ export const filesApi = new Hono()
     },
   )
   .get("/files/:id", async (c) => {
-    const row = await getFileRow(c.req.param("id"));
+    const row = await getFileRow(c.req.param("id"), currentUserId(c));
     if (!row) throw notFound("File");
     return c.json(toFileRef(row));
   })
   .get("/files/:id/content", async (c) => {
-    const row = await getFileRow(c.req.param("id"));
+    const row = await getFileRow(c.req.param("id"), currentUserId(c));
     if (!row) throw notFound("File");
-    const bytes = await fileStore().get(row.sha256);
+    const bytes = await fileStore().get(row.blobKey);
     if (!bytes) throw notFound("File");
     // Uploads are served back as data, never as a page: text as plain text, a sandbox CSP, no sniffing.
     const type = row.kind === "text" || row.kind === "sheet" ? (row.mime.startsWith("text/") ? `${row.mime}; charset=utf-8` : "text/plain; charset=utf-8") : row.mime;
@@ -60,7 +63,7 @@ export const filesApi = new Hono()
     });
   })
   .get("/files/:id/text", async (c) => {
-    const row = await getFileRow(c.req.param("id"));
+    const row = await getFileRow(c.req.param("id"), currentUserId(c));
     if (!row) throw notFound("File");
     const from = Number(c.req.query("from") ?? 0) || 0;
     const to = c.req.query("to") !== undefined ? Number(c.req.query("to")) || 0 : from + READ_SPAN;
