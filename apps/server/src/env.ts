@@ -6,6 +6,7 @@ export const env = {
   secretsKey: process.env.SECRETS_KEY || "dev-only-change-me-dev-only-change-me",
   anthropicKey: process.env.ANTHROPIC_API_KEY || "",
   openaiKey: process.env.OPENAI_API_KEY || "",
+  openrouterKey: process.env.OPENROUTER_API_KEY || "",
   inngestDev: process.env.INNGEST_DEV === "1" || !process.env.INNGEST_SIGNING_KEY,
   signingKey: process.env.INNGEST_SIGNING_KEY || "",
   connectorDriver: (process.env.CONNECTOR_DRIVER || "auto") as "auto" | "wasm" | "inngest-sandbox",

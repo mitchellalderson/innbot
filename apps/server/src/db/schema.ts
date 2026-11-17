@@ -434,7 +434,7 @@ export const settings = pgTable("settings", {
 
 export const providers = pgTable("providers", {
   id: text("id").primaryKey(),
-  kind: text("kind").$type<"anthropic" | "openai" | "openai_compatible">().notNull(),
+  kind: text("kind").$type<"anthropic" | "openai" | "openai_compatible" | "openrouter">().notNull(),
   label: text("label").notNull(),
   baseUrl: text("base_url"),
   /** Name of the secret that holds the key. */

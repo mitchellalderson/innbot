@@ -165,6 +165,10 @@ export const miscApi = new Hono()
     if (env.anthropicKey && !rows.some((r) => r.kind === "anthropic")) {
       out.unshift({ id: "anthropic", kind: "anthropic", label: "Anthropic (environment)", baseUrl: null, keySet: true, models: ANTHROPIC_MODELS });
     }
+    if (env.openrouterKey && !rows.some((r) => r.kind === "openrouter")) {
+      const check = await cachedEnvOpenRouter();
+      out.unshift({ id: "openrouter", kind: "openrouter", label: "OpenRouter (environment)", baseUrl: null, keySet: true, models: check.models });
+    }
     if (env.openaiKey && !rows.some((r) => r.kind === "openai")) {
       out.push({ id: "openai", kind: "openai", label: "OpenAI (environment)", baseUrl: null, keySet: true, models: [] });
     }
@@ -192,8 +196,44 @@ const ANTHROPIC_MODELS = [
   { id: "anthropic:claude-haiku-5-5", label: "Claude Haiku 5.5", contextWindow: 200_000 },
 ];
 
-const checkKey = async (kind: "anthropic" | "openai" | "openai_compatible", baseUrl: string | null, apiKey: string, id: string) => {
+// The environment key's model list, checked at most every 10 minutes.
+let envOpenRouterCache: { at: number; result: Awaited<ReturnType<typeof checkKey>> } | null = null;
+const cachedEnvOpenRouter = async () => {
+  if (envOpenRouterCache && Date.now() - envOpenRouterCache.at < 600_000) return envOpenRouterCache.result;
+  const result = await checkKey("openrouter", null, env.openrouterKey, "openrouter");
+  envOpenRouterCache = { at: Date.now(), result };
+  return result;
+};
+
+/** Models listed first in the OpenRouter picker, in this order. */
+const OPENROUTER_PINNED = [
+  "anthropic/claude-sonnet-5.5",
+  "anthropic/claude-opus-5.5",
+  "anthropic/claude-haiku-5.5",
+  "openai/gpt-5.6-sol",
+  "google/gemini-3.8-flash",
+];
+
+const checkKey = async (kind: "anthropic" | "openai" | "openai_compatible" | "openrouter", baseUrl: string | null, apiKey: string, id: string) => {
   try {
+    if (kind === "openrouter") {
+      const keyRes = await fetch("https://openrouter.ai/api/v1/key", { headers: { authorization: `Bearer ${apiKey}` } });
+      if (!keyRes.ok) return { ok: false, message: `OpenRouter didn't accept the key (${keyRes.status}).`, models: [] };
+      const res = await fetch("https://openrouter.ai/api/v1/models");
+      const body = (await res.json()) as { data?: { id: string; name?: string; context_length?: number; supported_parameters?: string[] }[] };
+      // Agents need tool calling; batch variants can't stream turns.
+      const usable = (body.data ?? []).filter((m) => (m.supported_parameters ?? []).includes("tools") && !m.id.endsWith(":batch"));
+      const rank = (mid: string) => {
+        const i = OPENROUTER_PINNED.indexOf(mid);
+        return i < 0 ? OPENROUTER_PINNED.length : i;
+      };
+      usable.sort((a, b) => rank(a.id) - rank(b.id));
+      return {
+        ok: true,
+        message: "",
+        models: usable.map((m) => ({ id: `openrouter:${m.id}`, label: m.name ?? m.id, contextWindow: m.context_length ?? null })),
+      };
+    }
     if (kind === "anthropic") {
       const res = await fetch(`${baseUrl ?? "https://api.anthropic.com"}/v1/models`, { headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" } });
       if (!res.ok) return { ok: false, message: `Anthropic didn't accept the key (${res.status}).`, models: [] };

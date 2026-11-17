@@ -9,6 +9,7 @@ import { Button, Disclosure, Field, Select } from "./ui";
 type Kind = ModelProvider["kind"];
 
 const PRESETS: { kind: Kind; label: string }[] = [
+  { kind: "openrouter", label: "OpenRouter" },
   { kind: "anthropic", label: "Anthropic" },
   { kind: "openai", label: "OpenAI" },
   { kind: "openai_compatible", label: "OpenAI-compatible" },
@@ -67,7 +68,7 @@ export function SecretInput({
 }
 
 export function ModelSetup({ onDone }: { onDone?: () => void }) {
-  const [kind, setKind] = useState<Kind>("anthropic");
+  const [kind, setKind] = useState<Kind>("openrouter");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [checking, setChecking] = useState(false);

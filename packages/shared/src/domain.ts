@@ -537,7 +537,7 @@ export type Settings = z.infer<typeof Settings>;
 
 export const ModelProvider = z.object({
   id: Id,
-  kind: z.enum(["anthropic", "openai", "openai_compatible"]),
+  kind: z.enum(["anthropic", "openai", "openai_compatible", "openrouter"]),
   label: z.string(),
   baseUrl: z.string().nullable(),
   keySet: z.boolean(),

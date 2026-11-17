@@ -16,8 +16,25 @@ import { readSecret } from "../services/secrets";
 
 export const CHEAP_ANTHROPIC = "claude-haiku-5-5";
 
+// ---------- OpenRouter ----------
+export const OPENROUTER_BASE = "https://openrouter.ai/api/v1";
+export const OPENROUTER_DEFAULT = "openrouter:anthropic/claude-sonnet-5.5";
+export const OPENROUTER_CHEAP = "anthropic/claude-haiku-5.5";
+const OPENROUTER_HEADERS = { "X-Title": "innbot" };
+
+/**
+ * Maps a direct-provider model to its OpenRouter id, so agents saved with "anthropic:claude-sonnet-5-5"
+ * keep working through OpenRouter when there is no direct key. Null when there is no known mapping.
+ */
+export const toOpenRouterId = (prefix: string, model: string): string | null => {
+  if (prefix === "anthropic") return `anthropic/${model.replace(/-(\d+)-(\d+)$/, "-$1.$2")}`;
+  if (prefix === "openai") return `openai/${model}`;
+  if (prefix === "google") return `google/${model}`;
+  return null;
+};
+
 export interface ResolvedProvider {
-  kind: "anthropic" | "openai" | "openai_compatible";
+  kind: "anthropic" | "openai" | "openai_compatible" | "openrouter";
   apiKey: string;
   baseUrl: string | null;
 }
@@ -26,6 +43,7 @@ export interface ResolvedProvider {
 export const resolveProvider = async (prefix: string): Promise<ResolvedProvider | null> => {
   if (prefix === "anthropic" && env.anthropicKey) return { kind: "anthropic", apiKey: env.anthropicKey, baseUrl: null };
   if (prefix === "openai" && env.openaiKey) return { kind: "openai", apiKey: env.openaiKey, baseUrl: "https://api.openai.com/v1" };
+  if (prefix === "openrouter" && env.openrouterKey) return { kind: "openrouter", apiKey: env.openrouterKey, baseUrl: OPENROUTER_BASE };
   const rows = await db().select().from(schema.providers);
   const row = rows.find((r) => r.id === prefix) ?? rows.find((r) => r.kind === prefix);
   if (!row) return null;
@@ -34,13 +52,13 @@ export const resolveProvider = async (prefix: string): Promise<ResolvedProvider 
   return {
     kind: row.kind,
     apiKey: key ?? "",
-    baseUrl: row.baseUrl ?? (row.kind === "openai" ? "https://api.openai.com/v1" : null),
+    baseUrl: row.baseUrl ?? (row.kind === "openai" ? "https://api.openai.com/v1" : row.kind === "openrouter" ? OPENROUTER_BASE : null),
   };
 };
 
 /** True when at least one provider has a key (bootstrap.modelReady). */
 export const modelReady = async () => {
-  if (env.anthropicKey || env.openaiKey) return true;
+  if (env.anthropicKey || env.openaiKey || env.openrouterKey) return true;
   const rows = await db().select().from(schema.providers);
   return rows.some((r) => !!r.secretName || r.kind === "openai_compatible");
 };
@@ -74,15 +92,24 @@ const toOaMessages = (request: AgentModelRequest): OaMessage[] =>
     return m.results.map((r) => ({ role: "tool", tool_call_id: r.toolCallId, content: r.content }));
   });
 
-export const openaiCompatible = (opts: { model: string; apiKey: string; baseUrl: string; contextWindow?: number }): AgentModel => {
+export const openaiCompatible = (opts: {
+  model: string;
+  apiKey: string;
+  baseUrl: string;
+  contextWindow?: number;
+  headers?: Record<string, string>;
+  /** Extra request fields, e.g. OpenRouter's `usage: { include: true }` for cost. */
+  extra?: Record<string, unknown>;
+}): AgentModel => {
   const m = agentModel(async (request: AgentModelRequest): Promise<AgentModelResponse> => {
     const system = request.system ?? "";
     const messages = [...(system ? [{ role: "system", content: system }] : []), ...toOaMessages(request)];
     const tc = request.toolChoice;
     const res = await fetch(`${opts.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) },
+      headers: { "content-type": "application/json", ...(opts.headers ?? {}), ...(opts.apiKey ? { authorization: `Bearer ${opts.apiKey}` } : {}) },
       body: JSON.stringify({
+        ...(opts.extra ?? {}),
         model: opts.model,
         messages,
         ...(request.tools.length
@@ -102,7 +129,7 @@ export const openaiCompatible = (opts: { model: string; apiKey: string; baseUrl:
     const body = (await res.json()) as {
       model?: string;
       choices: { message: { content: string | null; tool_calls?: { id: string; function: { name: string; arguments: string } }[] }; finish_reason: string }[];
-      usage?: { prompt_tokens: number; completion_tokens: number };
+      usage?: { prompt_tokens: number; completion_tokens: number; cost?: number; prompt_tokens_details?: { cached_tokens?: number } };
     };
     const choice = body.choices[0];
     if (!choice) throw new ModelError(`${opts.model} returned no choices`, 500);
@@ -119,7 +146,14 @@ export const openaiCompatible = (opts: { model: string; apiKey: string; baseUrl:
       message: { role: "assistant", content: { role: "assistant", ...choice.message } },
       text: choice.message.content ?? undefined,
       toolCalls,
-      usage: body.usage ? { input: body.usage.prompt_tokens, output: body.usage.completion_tokens } : undefined,
+      usage: body.usage
+        ? {
+            input: body.usage.prompt_tokens,
+            output: body.usage.completion_tokens,
+            ...(typeof body.usage.cost === "number" ? { usd: body.usage.cost } : {}),
+            ...(body.usage.prompt_tokens_details?.cached_tokens ? { cacheRead: body.usage.prompt_tokens_details.cached_tokens } : {}),
+          }
+        : undefined,
       model: body.model ?? opts.model,
       details: { finishReason: choice.finish_reason, model: body.model ?? opts.model },
     };
@@ -137,10 +171,26 @@ export class ModelError extends Error {
 // ---------- Resolution and fallback ----------
 
 /** Builds one model from "provider:model". Null when its provider has no key. */
+const openRouterModel = (model: string, apiKey: string) =>
+  openaiCompatible({
+    model,
+    apiKey,
+    baseUrl: OPENROUTER_BASE,
+    headers: OPENROUTER_HEADERS,
+    extra: { usage: { include: true } },
+    contextWindow: 200_000,
+  });
+
 export const buildModel = async (spec: string): Promise<AgentModel | null> => {
   const { prefix, model } = splitModel(spec);
   const p = await resolveProvider(prefix);
-  if (!p) return null;
+  if (!p) {
+    // No direct key: route a known model through OpenRouter when it is set up.
+    const or = prefix === "openrouter" ? null : await resolveProvider("openrouter");
+    const orId = toOpenRouterId(prefix, model);
+    return or && orId ? openRouterModel(orId, or.apiKey) : null;
+  }
+  if (p.kind === "openrouter") return openRouterModel(model, p.apiKey);
   if (p.kind === "anthropic") return anthropic({ model, apiKey: p.apiKey, ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) });
   return openaiCompatible({ model, apiKey: p.apiKey, baseUrl: p.baseUrl ?? "https://api.openai.com/v1" });
 };
@@ -188,7 +238,7 @@ export const modelForConfig = async (primary: string, fallbacks: string[]): Prom
   }
   if (chain.length === 0) {
     // Last resort: any configured provider.
-    for (const spec of [`anthropic:claude-sonnet-5-5`, `openai:gpt-5.1`]) {
+    for (const spec of [`anthropic:claude-sonnet-5-5`, OPENROUTER_DEFAULT, `openai:gpt-5.1`]) {
       const model = await buildModel(spec);
       if (model) chain.push({ spec, model });
     }
@@ -206,6 +256,24 @@ export const oneShot = async <T>(opts: { system: string; prompt: string; output:
     const claude = anthropic({ model: opts.cheap === false ? "claude-sonnet-5-5" : CHEAP_ANTHROPIC, apiKey: p.apiKey, maxTokens: 4000 });
     const res = await claude({ system: opts.system, prompt: opts.prompt, output: opts.output });
     return res.output as T;
+  }
+  const or = await resolveProvider("openrouter");
+  if (or) {
+    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...OPENROUTER_HEADERS, authorization: `Bearer ${or.apiKey}` },
+      body: JSON.stringify({
+        model: opts.cheap === false ? "anthropic/claude-sonnet-5.5" : OPENROUTER_CHEAP,
+        messages: [
+          { role: "system", content: `${opts.system}\nAnswer with one JSON object only, no code fences.` },
+          { role: "user", content: opts.prompt },
+        ],
+      }),
+    });
+    if (!res.ok) throw new ModelError(`OpenRouter answered ${res.status}`, res.status);
+    const body = (await res.json()) as { choices: { message: { content: string } }[] };
+    const raw = (body.choices[0]?.message.content ?? "{}").replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, "");
+    return opts.output.parse(JSON.parse(raw));
   }
   const p = await resolveProvider("openai");
   const compat = p ?? (await firstCompat());
