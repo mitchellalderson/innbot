@@ -24,6 +24,11 @@ export const env = {
   connectorDriver: (process.env.CONNECTOR_DRIVER || "auto") as "auto" | "wasm" | "inngest-sandbox",
   braveKey: process.env.BRAVE_SEARCH_API_KEY || "",
   exaKey: process.env.EXA_API_KEY || "",
+  /**
+   * The built web app (apps/web/dist). When it exists the server serves it, so one process is the whole
+   * app. WEB_DIST points elsewhere; WEB_DIST=off turns it off.
+   */
+  webDist: process.env.WEB_DIST === "off" ? "" : process.env.WEB_DIST || new URL("../../web/dist", import.meta.url).pathname,
   publicUrl: process.env.PUBLIC_URL || `http://localhost:${process.env.SERVER_PORT ?? 3001}`,
   /**
    * Accounts. "clerk" when Clerk keys are set (or AUTH_MODE=clerk); "none" otherwise: one implicit

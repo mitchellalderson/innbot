@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { serve as inngestServe } from "inngest/hono";
@@ -25,12 +28,14 @@ export interface AppOptions {
   /** Mounts the HTTP handler at /api/inngest (INNGEST_TRANSPORT=serve). */
   serveInngest?: boolean;
   authMode?: "none" | "clerk";
+  /** Folder of the built web app to serve at /. Default: env.webDist when it exists. */
+  webDist?: string;
   /** Tests pass a fake verifier and resolver; the server uses Clerk's. */
   verify?: Verifier;
   resolve?: ResolveActor;
 }
 
-export const createApp = ({ serveInngest = false, authMode = env.authMode, verify, resolve }: AppOptions = {}) => {
+export const createApp = ({ serveInngest = false, authMode = env.authMode, webDist = env.webDist, verify, resolve }: AppOptions = {}) => {
   const app = new Hono();
   app.use("/api/*", cors());
   app.use(
@@ -73,5 +78,28 @@ export const createApp = ({ serveInngest = false, authMode = env.authMode, verif
   app.route("/api", liveApi());
   app.route("/api", membersApi({ authMode }));
   app.route("/api/hooks", hooksApi);
+  if (webDist && existsSync(join(webDist, "index.html"))) mountWeb(app, webDist);
   return app;
+};
+
+/**
+ * Serves the built web app, so one process is the whole app in production. Hashed files under
+ * /assets/ are cached for good; every other path that isn't a file gets index.html (client routes),
+ * never cached, so a deploy reaches browsers on the next load. /api/* is never touched.
+ */
+const mountWeb = (app: Hono, root: string) => {
+  const index = readFileSync(join(root, "index.html"), "utf8");
+  const files = serveStatic({ root });
+  const isWeb = (method: string, path: string) => (method === "GET" || method === "HEAD") && path !== "/api" && !path.startsWith("/api/");
+  app.use("*", async (c, next) => {
+    if (!isWeb(c.req.method, c.req.path)) return next();
+    const res = await files(c, next); // a file, or on to the index.html fallback below
+    if (res instanceof Response && c.req.path.startsWith("/assets/")) res.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    return res;
+  });
+  app.get("*", (c) => {
+    if (!isWeb(c.req.method, c.req.path)) return c.notFound();
+    c.header("Cache-Control", "no-cache");
+    return c.html(index);
+  });
 };
