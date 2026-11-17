@@ -13,8 +13,10 @@ export {
   BridgeError,
   MAX_REDIRECTS,
   REDACTED,
+  createOAuthTokenCache,
+  sharedOAuthTokenCache,
 } from "./bridge";
-export type { BridgeErrorCode, RateLimiter, TokenBucketOptions, Recorder, Recording, CreateBridgeExtras } from "./bridge";
+export type { BridgeErrorCode, RateLimiter, TokenBucketOptions, Recorder, Recording, CreateBridgeExtras, OAuthToken, OAuthTokenCache } from "./bridge";
 export { harnessFiles, parseEnvelope, RESULT_MARKER } from "./harness";
 export type { ResultEnvelope } from "./harness";
 export { wasmDriver, createWasmDriver } from "./drivers/wasm";

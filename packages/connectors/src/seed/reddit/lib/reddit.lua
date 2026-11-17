@@ -1,7 +1,11 @@
 -- Shared helpers for the reddit connector.
 local M = {}
 
-M.USER_AGENT = "innbot-connector/1.0 (marketing research)"
+-- Reddit asks for a unique, descriptive User-Agent: <platform>:<app id>:<version> (by <owner>).
+M.USER_AGENT = "server:innbot.reddit-connector:v1.1 (agent research; by innbot)"
+M.API = "https://oauth.reddit.com"
+-- Declared credential: the host fetches an app-only OAuth token and attaches it. Tools never see it.
+M.CREDENTIAL = "REDDIT_APP"
 
 function M.check_name(name)
   name = tostring(name or ""):gsub("^/?r/", "")
@@ -9,8 +13,13 @@ function M.check_name(name)
   return name
 end
 
-function M.listing(url, query)
-  local data = innbot.http.get_json(url, { query = query, headers = { ["User-Agent"] = M.USER_AGENT } })
+function M.listing(path, query)
+  query.raw_json = 1
+  local data = innbot.http.get_json(M.API .. path, {
+    query = query,
+    credential = M.CREDENTIAL,
+    headers = { ["User-Agent"] = M.USER_AGENT },
+  })
   local out = {}
   for _, child in ipairs((data.data or {}).children or {}) do
     local p = child.data or {}

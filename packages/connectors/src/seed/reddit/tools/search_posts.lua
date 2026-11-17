@@ -1,4 +1,4 @@
--- Search Reddit posts through the public JSON endpoints (no auth).
+-- Search Reddit posts through the OAuth API (app-only token attached by the host).
 local reddit = require("lib.reddit")
 
 local SORTS = { relevance = true, hot = true, top = true, new = true, comments = true }
@@ -10,11 +10,11 @@ return function(input)
   local sort = SORTS[input.sort or ""] and input.sort or "relevance"
   local t = TIMES[input.time or ""] and input.time or "week"
   local limit = math.max(1, math.min(tonumber(input.limit) or 10, 50))
-  local url = "https://www.reddit.com/search.json"
+  local path = "/search"
   local query = { q = q, sort = sort, t = t, limit = limit }
   if input.subreddit then
-    url = "https://www.reddit.com/r/" .. reddit.check_name(input.subreddit) .. "/search.json"
+    path = "/r/" .. reddit.check_name(input.subreddit) .. "/search"
     query.restrict_sr = 1
   end
-  return { query = q, posts = reddit.listing(url, query) }
+  return { query = q, posts = reddit.listing(path, query) }
 end

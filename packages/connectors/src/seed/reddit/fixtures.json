@@ -2,11 +2,12 @@
   {
     "request": {
       "method": "GET",
-      "url": "https://www.reddit.com/r/programming/search.json?limit=3&q=workflow%20engine&restrict_sr=1&sort=relevance&t=month",
+      "url": "https://oauth.reddit.com/r/programming/search?limit=3&q=workflow%20engine&raw_json=1&restrict_sr=1&sort=relevance&t=month",
       "headers": {
         "Accept": "application/json",
-        "User-Agent": "innbot-connector/1.0 (marketing research)"
-      }
+        "User-Agent": "server:innbot.reddit-connector:v1.1 (agent research; by innbot)"
+      },
+      "credential": "REDDIT_APP"
     },
     "response": {
       "status": 200,
@@ -20,11 +21,12 @@
   {
     "request": {
       "method": "GET",
-      "url": "https://www.reddit.com/r/marketing/top.json?limit=3&t=week",
+      "url": "https://oauth.reddit.com/r/marketing/top?limit=3&raw_json=1&t=week",
       "headers": {
         "Accept": "application/json",
-        "User-Agent": "innbot-connector/1.0 (marketing research)"
-      }
+        "User-Agent": "server:innbot.reddit-connector:v1.1 (agent research; by innbot)"
+      },
+      "credential": "REDDIT_APP"
     },
     "response": {
       "status": 200,

@@ -84,9 +84,25 @@ const hackernews: ConnectorManifest = {
 const reddit: ConnectorManifest = {
   name: "reddit",
   title: "Reddit",
-  description: "Search Reddit posts and read a subreddit's top posts, through Reddit's public JSON pages. No sign-in.",
-  hosts: ["www.reddit.com"],
-  credentials: [],
+  description:
+    "Search Reddit posts and read a subreddit's top posts, through Reddit's API with app-only OAuth. Set REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET from a Reddit app; the server fetches and holds the token.",
+  // www.reddit.com/api/v1/access_token is only for the server's token request; tools call oauth.reddit.com.
+  hosts: ["oauth.reddit.com", "www.reddit.com/api/v1/access_token"],
+  credentials: [
+    {
+      name: "REDDIT_APP",
+      attach: {
+        type: "oauth",
+        grant: "client_credentials",
+        scopes: ["read"],
+        authorizeUrl: "https://www.reddit.com/api/v1/authorize",
+        tokenUrl: "https://www.reddit.com/api/v1/access_token",
+        clientIdSecret: "REDDIT_CLIENT_ID",
+        clientSecretSecret: "REDDIT_CLIENT_SECRET",
+      },
+      hosts: ["oauth.reddit.com"],
+    },
+  ],
   rateLimit: { requests: 10, perSeconds: 60 },
   limits: defaultLimits,
   tools: [

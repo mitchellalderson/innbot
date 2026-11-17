@@ -410,7 +410,21 @@ export const CredentialAttach = z.discriminatedUnion("type", [
   z.object({ type: z.literal("bearer") }),
   z.object({ type: z.literal("query"), param: z.string() }),
   z.object({ type: z.literal("basic") }),
-  z.object({ type: z.literal("oauth"), scopes: z.array(z.string()), authorizeUrl: z.string(), tokenUrl: z.string() }),
+  z.object({
+    type: z.literal("oauth"),
+    scopes: z.array(z.string()),
+    authorizeUrl: z.string(),
+    tokenUrl: z.string(),
+    /**
+     * Added. "client_credentials": app-only OAuth. The bridge POSTs to tokenUrl with basic auth from
+     * the two named secrets, caches the token until it expires, and sends it as a bearer. Absent or
+     * "authorization_code": the secret named by the credential is the access token.
+     */
+    grant: z.enum(["authorization_code", "client_credentials"]).optional(),
+    /** Added. Secret names holding the client id and client secret (client_credentials only). */
+    clientIdSecret: z.string().optional(),
+    clientSecretSecret: z.string().optional(),
+  }),
 ]);
 export type CredentialAttach = z.infer<typeof CredentialAttach>;
 
