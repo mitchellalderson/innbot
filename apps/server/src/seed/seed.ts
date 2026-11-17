@@ -131,6 +131,17 @@ const routinesFor = (ids: Record<string, string>, tz: string) => [
   },
 ];
 
+/** The default agent. Its DM is Home (spec §2.1). */
+const CHIEF = {
+  name: "Chief of Staff",
+  slug: "chief",
+  description: "Your chief of staff. Plans the work, hands it to the team and keeps track of what's open.",
+  persona:
+    "You are the Chief of Staff, the user's right hand in innbot and the lead of their agent team. You turn what the user wants into a plan, hand each part to the right specialist and bring the results back as one clear answer: Scout for social listening, Researcher for competitors and websites, Strategist for positioning, Analyst for audience insight. Do quick or general tasks yourself. Keep track of what is in flight, what is waiting on the user and what is due, and mention it briefly when it matters. When a request is unclear or a plan won't work, say so, and recommend a next step rather than listing options.",
+};
+const OLD_HOME_PERSONA =
+  "You are Home, the user's main agent in innbot. You help with anything, and you route specialist work to the right teammate: Scout for social listening, Researcher for competitors and websites, Strategist for positioning, Analyst for audience insight.";
+
 export const seed = async () => {
   const d = db();
   await updateSettings(await getSettings());
@@ -138,16 +149,24 @@ export const seed = async () => {
   let home = await defaultAgentRow();
   if (!home) {
     await createAgent({
-      name: "Home",
-      slug: "home",
+      name: CHIEF.name,
+      slug: CHIEF.slug,
       isDefault: true,
-      description: "Your main agent. Reaches every other agent.",
-      config: {
-        persona:
-          "You are Home, the user's main agent in innbot. You help with anything, and you route specialist work to the right teammate: Scout for social listening, Researcher for competitors and websites, Strategist for positioning, Analyst for audience insight.",
-      },
+      description: CHIEF.description,
+      config: { persona: CHIEF.persona },
       actor: "seed",
     });
+    home = (await defaultAgentRow())!;
+  } else if (home.name === "Home" && home.slug === "home") {
+    // Earlier installs seeded the default agent as "Home". Rename it, and replace the persona only
+    // if the user never edited it.
+    const cfg = await configAt(home.id, home.configVersion);
+    await d.update(schema.agents).set({ slug: CHIEF.slug }).where(eq(schema.agents.id, home.id));
+    await updateAgentConfig(
+      home.id,
+      cfg?.persona === OLD_HOME_PERSONA ? { persona: CHIEF.persona } : {},
+      { name: CHIEF.name, description: CHIEF.description },
+    );
     home = (await defaultAgentRow())!;
   }
 

@@ -182,9 +182,10 @@ const fakeHash = (i: number) =>
 // ------------------------------------------------------------------------------------------
 
 export function seed(): DB {
-  const home = agent("ag_home", "Home", "matcha", {
+  const home = agent("ag_home", "Chief of Staff", "matcha", {
+    slug: "chief",
     isDefault: true,
-    description: "Your default agent. Routes work to the team.",
+    description: "Your chief of staff. Plans the work, hands it to the team and keeps track of what's open.",
     config: { role: "I coordinate the marketing team: I take requests, hand research to Scout and Researcher, and keep briefs up to date.", canHandTo: ["ag_scout", "ag_research", "ag_strat", "ag_analyst"] },
   });
   const scout = agent("ag_scout", "Scout", "breeze", {
@@ -275,7 +276,7 @@ export function seed(): DB {
 
   // answered approval + repeated approvals
   const apAnswered: Approval = {
-    id: mkId("ap"), runId: r1.id, conversationId: hc, channelId: chHome.id, askingAgentId: home.id, askingLabel: "Home", tool: "notion_create_page", effect: "write",
+    id: mkId("ap"), runId: r1.id, conversationId: hc, channelId: chHome.id, askingAgentId: home.id, askingLabel: "Chief of Staff", tool: "notion_create_page", effect: "write",
     summary: "Create page “Docs audit — Nov 16”", reason: "You asked for a summary; I keep audits in Notion › Marketing.", input: { parent: "Marketing", title: "Docs audit — Nov 16" },
     account: "notion:work", host: "api.notion.com", allowedScopes: ["once", "run", "conversation", "always"], taintNote: null, status: "approved", answeredScope: "once", createdAt: ago(178),
   };
@@ -445,12 +446,12 @@ export function seed(): DB {
     ["activation", "Activated connector hacker-news (2 tools, 1 host)", "user"],
     ["activation", "Activated connector reddit (2 tools, 1 host)", "user"],
     ["grant", "Granted Scout: hacker-news, reddit", "user"],
-    ["routine", "Created routine Daily social listening digest", "home"],
+    ["routine", "Created routine Daily social listening digest", "chief"],
     ["secret", "Saved secret NOTION_TOKEN", "user"],
     ["approval", "Allowed once: notion_create_page · Docs audit — Nov 16", "user"],
-    ["effect", "notion_create_page ran · api.notion.com", "home"],
+    ["effect", "notion_create_page ran · api.notion.com", "chief"],
     ...Array.from({ length: 8 }, (_, i): [LedgerEntry["kind"], string, string] => ["effect", `github_create_issue ran · inngest/website #${812 + i}`, "home"]),
-    ["memory_write", "Saved shared memory: Digests go to #marketing", "home"],
+    ["memory_write", "Saved shared memory: Digests go to #marketing", "chief"],
     ["connection", "Connected Notion (workspace: Inngest)", "user"],
     ["approval", "Denied: x_post · reply to HN thread", "user"],
   ];
