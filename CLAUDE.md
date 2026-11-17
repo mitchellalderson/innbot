@@ -9,6 +9,7 @@ spec `inngest-rebuild-feature-spec.md` for behaviour.
 - `apps/server` — Hono REST (`/api/*`) + an Inngest Connect worker (`INNGEST_TRANSPORT=serve` mounts `/api/inngest` instead). Live updates: `bus.publish` → Inngest Realtime; the browser gets a token from `/api/live/token`. Port 3001.
 - `apps/web` — React + Vite + Tailwind. Port 5173, proxies `/api` to 3001.
 - `design-system/` — tokens.css, tailwind-preset.ts, DESIGN.md. The web app must use these tokens; no ad-hoc colours.
+  The preset replaces Tailwind's spacing scale: only 0, px, 0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16 and 20 exist. Classes like `h-9`, `gap-2.5` or `w-40` silently do nothing; use a step that exists or an explicit value (`h-[36px]`).
 - `docs/vendor/inngest/` — Inngest Agents and Sandboxes docs (markdown). Use them; the API is experimental and not in model training data.
 
 ## Rules
