@@ -94,7 +94,10 @@ export const buildRoster = async (ctx: RunCtx, request: string) => {
       return { slug: t.slug, name: t.name, about, ceiling: cfg?.autonomyCeiling ?? "global setting", score };
     })
     .sort((a, b) => b.score - a.score)
-    .slice(0, 12);
+    .slice(0, 12)
+    // Listed in a stable order: the roster sits in the system prompt, and an order that changed with
+    // every request would defeat prompt caching. Fit only decides who makes the cut.
+    .sort((a, b) => a.slug.localeCompare(b.slug));
 };
 
 export const SYSTEM_RULES = `## Rules (always apply)
@@ -140,7 +143,7 @@ export const buildSystem = async (ctx: RunCtx): Promise<string> => {
   if (ctx.isRoutine) parts.push(ROUTINE_RULES);
   if (ctx.isChild) parts.push(CHILD_RULES(ctx.conv.label ?? "task", !!data.parent?.mayPost));
 
-  const docs = await db().select({ slug: schema.docs.slug, title: schema.docs.title, ownerAgentId: schema.docs.ownerAgentId }).from(schema.docs);
+  const docs = await db().select({ slug: schema.docs.slug, title: schema.docs.title, ownerAgentId: schema.docs.ownerAgentId }).from(schema.docs).orderBy(schema.docs.slug);
   if (docs.length) {
     const owners = new Map((await db().select({ id: schema.agents.id, slug: schema.agents.slug }).from(schema.agents)).map((a) => [a.id, a.slug]));
     parts.push(

@@ -90,6 +90,9 @@ const STREAM_TYPES: StreamEvent["type"][] = [
   "spend.updated",
 ];
 
+/** Three missed 15s pings. */
+const STREAM_SILENCE_MS = 45_000;
+
 export function serverTransport(base = "/api"): Transport {
   return {
     kind: "server",
@@ -112,7 +115,12 @@ export function serverTransport(base = "/api"): Transport {
       let opened = false;
       let closed = false;
       let retry: ReturnType<typeof setTimeout> | null = null;
+      // The server sends a ping every 15s. A connection that stays quiet for longer than this is
+      // treated as dead even if EventSource still says it's open (a proxy can leave it that way).
+      let lastHeard = Date.now();
+      let watchdog: ReturnType<typeof setInterval> | null = null;
       const handle = (ev: MessageEvent) => {
+        lastHeard = Date.now();
         try {
           onEvent(JSON.parse(ev.data as string) as StreamEvent);
         } catch (e) {
@@ -121,10 +129,15 @@ export function serverTransport(base = "/api"): Transport {
       };
       const connect = () => {
         es = new EventSource(base + "/stream");
+        lastHeard = Date.now();
         es.onopen = () => {
+          lastHeard = Date.now();
           onOpen(opened);
           opened = true;
         };
+        es.addEventListener("ping", () => {
+          lastHeard = Date.now();
+        });
         es.onmessage = handle;
         for (const t of STREAM_TYPES) es.addEventListener(t, handle as EventListener);
         es.onerror = () => {
@@ -136,9 +149,18 @@ export function serverTransport(base = "/api"): Transport {
         };
       };
       connect();
+      watchdog = setInterval(() => {
+        if (closed || Date.now() - lastHeard < STREAM_SILENCE_MS) return;
+        // Quiet for too long: drop it and reconnect. onOpen(reconnect) re-bootstraps and re-checks
+        // every busy state, so nothing missed is lost.
+        es?.close();
+        onDown();
+        connect();
+      }, 5_000);
       return () => {
         closed = true;
         if (retry) clearTimeout(retry);
+        if (watchdog) clearInterval(watchdog);
         es?.close();
       };
     },

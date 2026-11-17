@@ -34,12 +34,19 @@ export const streamApi = new Hono().get("/stream", (c) =>
         await stream.writeSSE({ event: e.event.type, id: String(e.seq), data: JSON.stringify(e.event) });
       }
       if (Date.now() - lastBeat >= HEARTBEAT_MS) {
-        await stream.write(": heartbeat\n\n");
+        // A named event, not a comment: EventSource never surfaces comments, and the client uses
+        // pings to notice a connection that looks open but has gone quiet.
+        await stream.writeSSE({ event: "ping", data: "{}" });
         lastBeat = Date.now();
       }
+      // An event that arrived during the writes above is sent now, not after the next wait.
+      if (queue.length) continue;
       await new Promise<void>((resolve) => {
-        wake = resolve;
-        setTimeout(resolve, HEARTBEAT_MS);
+        const timer = setTimeout(resolve, HEARTBEAT_MS);
+        wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
       });
       wake = null;
     }
