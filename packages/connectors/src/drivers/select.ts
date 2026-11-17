@@ -27,5 +27,8 @@ export function selectDriver(env: Record<string, string | undefined> = process.e
     run(req, bridge, ctx) {
       return ctx?.step?.sandbox?.create ? inngestSandboxDriver.run(req, bridge, ctx) : wasmDriver.run(req, bridge);
     },
+    runWatch(req, bridge, ctx) {
+      return ctx?.step?.sandbox?.create ? inngestSandboxDriver.runWatch!(req, bridge, ctx) : wasmDriver.runWatch!(req, bridge);
+    },
   };
 }

@@ -2,7 +2,7 @@
 // Until that package ships its runtime, a stub driver returns "connectors runtime not installed".
 import { and, eq } from "drizzle-orm";
 import * as connectorsPkg from "@innbot/connectors";
-import type { BridgeResponse, ConnectorDriver, ConnectorRunResult, HttpBridge, BridgeOptions, SandboxStepContext } from "@innbot/connectors";
+import type { BridgeResponse, ConnectorDriver, ConnectorRunResult, HttpBridge, BridgeOptions, SandboxStepContext, WatchRunResult } from "@innbot/connectors";
 import { ConnectorManifest, type ActivationPlan, type ConnectorPackage } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { canonical, redact, sha256 } from "../lib/crypto";
@@ -332,4 +332,37 @@ export const seedConnectors = async () => {
     });
     row = await getPackageRow(saved.packageId);
   }
+};
+
+// ---------- Polling a watch (§4.2 On events) ----------
+
+/**
+ * Polls one watch of a package version through the same bridge as tools: declared hosts only,
+ * credentials attached host-side, GET only. Events and logs are redacted. No recording.
+ */
+export const runConnectorWatch = async (opts: {
+  packageId: string;
+  hash: string;
+  watch: string;
+  state: Record<string, unknown>;
+  params: Record<string, string>;
+  sandbox?: SandboxStepContext;
+}): Promise<WatchRunResult> => {
+  const pkg = await getPackageRow(opts.packageId);
+  const v = pkg ? await getVersion(pkg.id, opts.hash) : null;
+  if (!pkg || !v) throw new Error("Connector version not found");
+  let driver = getDriver();
+  if (driver.kind === "inngest-sandbox" && !opts.sandbox && rt.wasmDriver) driver = rt.wasmDriver;
+  if (!driver.runWatch || !rt.createHttpBridge) {
+    return { ok: false, events: [], state: opts.state, error: "This server can't poll connector watches.", logs: [], driver: driver.kind, durationMs: 0 };
+  }
+  const bridge = rt.createHttpBridge({
+    manifest: v.manifest,
+    getSecret: (name) => readSecret(name),
+    rateLimiter,
+  });
+  const result = await driver.runWatch({ manifest: v.manifest, files: v.files, watch: opts.watch, state: opts.state, params: opts.params }, bridge, opts.sandbox);
+  const secrets = await allSecretValues();
+  const clean = <T>(x: T): T => JSON.parse(redact(JSON.stringify(x ?? null), secrets));
+  return { ...result, events: clean(result.events), state: clean(result.state), error: result.error ? redact(result.error, secrets) : null, logs: result.logs.map((l) => redact(l, secrets)) };
 };

@@ -16,6 +16,8 @@ export interface SeedPackage {
   fixtures: Recording[];
   /** Calls that the fixtures cover, for tests and the connector test UI. */
   examples: { tool: string; input: Record<string, unknown> }[];
+  /** Added: first polls that the fixtures cover. */
+  watchExamples?: { watch: string; params: Record<string, string> }[];
 }
 
 const dirUrl = (name: string) => new URL(`./${name}/`, import.meta.url);
@@ -28,7 +30,7 @@ function loadFiles(name: string): Record<string, string> {
   const hit = fileCache.get(name);
   if (hit) return { ...hit };
   const files: Record<string, string> = {};
-  for (const sub of ["tools", "lib"]) {
+  for (const sub of ["tools", "lib", "watches"]) {
     const url = new URL(`${sub}/`, dirUrl(name));
     if (!existsSync(url)) continue;
     for (const f of readdirSync(url).sort()) {
@@ -95,7 +97,19 @@ const hackernews: ConnectorManifest = {
       },
     },
   ],
-  watches: [],
+  watches: [
+    {
+      name: "new_stories",
+      description: "New stories matching a search",
+      intervalSeconds: 300,
+      label: "new stories matching '{query}'",
+      params: {
+        type: "object",
+        properties: { query: { type: "string", description: "Keywords to match" } },
+        required: ["query"],
+      },
+    },
+  ],
 };
 
 const reddit: ConnectorManifest = {
@@ -196,7 +210,19 @@ export function rssManifest(hosts: string[] = ["news.ycombinator.com/rss"], name
         },
       },
     ],
-    watches: [],
+    watches: [
+      {
+        name: "new_items",
+        description: "New items in a feed",
+        intervalSeconds: 900,
+        label: "new feed items",
+        params: {
+          type: "object",
+          properties: { url: { type: "string", description: "Feed URL on a declared host" } },
+          required: ["url"],
+        },
+      },
+    ],
   };
 }
 
@@ -309,9 +335,14 @@ const communitySeeds: SeedEntry[] = [
 /** Every seed, grouped: community and news, social, CRM, analytics, content and publishing, team. */
 const ALL_SEEDS: SeedEntry[] = [...communitySeeds, ...socialSeeds, ...crmSeeds, ...analyticsSeeds, ...contentSeeds, ...teamSeeds];
 
+const WATCH_EXAMPLES: Record<string, NonNullable<SeedPackage["watchExamples"]>> = {
+  hackernews: [{ watch: "new_stories", params: { query: "inngest" } }],
+  rss: [{ watch: "new_items", params: { url: "https://news.ycombinator.com/rss" } }],
+};
+
 function fromEntry(e: SeedEntry): SeedPackage {
   const dir = e.dir ?? e.manifest.name;
-  return { manifest: e.manifest, files: loadFiles(dir), fixtures: loadFixtures(dir), examples: e.examples };
+  return { manifest: e.manifest, files: loadFiles(dir), fixtures: loadFixtures(dir), examples: e.examples, watchExamples: WATCH_EXAMPLES[e.manifest.name] ?? [] };
 }
 
 function build(manifest: ConnectorManifest, dir: string = manifest.name): SeedPackage {
@@ -320,7 +351,7 @@ function build(manifest: ConnectorManifest, dir: string = manifest.name): SeedPa
 
 /** An RSS connector for your own feed hosts. Fixtures only cover the default feed. */
 export function rssPackage(opts: { hosts: string[]; name?: string }): SeedPackage {
-  return { ...build(rssManifest(opts.hosts, opts.name ?? "rss"), "rss"), fixtures: [], examples: [] };
+  return { ...build(rssManifest(opts.hosts, opts.name ?? "rss"), "rss"), fixtures: [], examples: [], watchExamples: [] };
 }
 
 /**
@@ -341,6 +372,7 @@ export function templatePackage(name: "mastodon" | "mailchimp", host: string): S
     files: { ...pkg.files, "lib/config.lua": `return { host = "${base}" }\n` },
     fixtures: [],
     examples: [],
+    watchExamples: [],
   };
 }
 

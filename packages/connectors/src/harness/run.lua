@@ -1,5 +1,6 @@
 -- run.lua: command-line runner used inside an Inngest Sandbox.
 --   lua5.4 run.lua <tool> <input-json-file> [<storage-json-file>]
+--   lua5.4 run.lua --watch <watch> <input-json-file> [<storage-json-file>]   (input: { state, params })
 -- Run from the package directory (tools/ and lib/ beside it). Prints one marker line, then one line
 -- of JSON: the result envelope { ok, output, error, logs, storage, httpCalls }.
 -- HTTP goes through the `innbot-http` shim: the request JSON on stdin, the response JSON on stdout.
@@ -45,15 +46,22 @@ local function shim_transport(request_json)
   return out
 end
 
-local tool, input_path, storage_path = arg[1], arg[2], arg[3]
+local watch = arg[1] == "--watch"
+local tool, input_path, storage_path
+if watch then
+  tool, input_path, storage_path = arg[2], arg[3], arg[4]
+else
+  tool, input_path, storage_path = arg[1], arg[2], arg[3]
+end
 if not tool or not tool:match("^[a-z][a-z0-9_]*$") or not input_path then
   emit({ ok = false, error = "usage: lua5.4 run.lua <tool> <input-json-file> [<storage-json-file>]", logs = {}, storage = json.object({}), httpCalls = 0 })
   os.exit(2)
 end
 
-local source = read_file("tools/" .. tool .. ".lua")
+local dir = watch and "watches/" or "tools/"
+local source = read_file(dir .. tool .. ".lua")
 if not source then
-  emit({ ok = false, error = "No tool file tools/" .. tool .. ".lua", logs = {}, storage = json.object({}), httpCalls = 0 })
+  emit({ ok = false, error = "No file " .. dir .. tool .. ".lua", logs = {}, storage = json.object({}), httpCalls = 0 })
   os.exit(1)
 end
 
@@ -78,6 +86,7 @@ local started = os.clock()
 
 local env = innbot._run({
   tool = tool,
+  watch = watch,
   source = source,
   input = input,
   storage = storage,

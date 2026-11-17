@@ -14,12 +14,22 @@ import { startAgentWork } from "../services/dispatch";
 import { toRoutine, toWait } from "../services/map";
 import { countRoutineRun } from "../services/routineDelivery";
 import { createRoutineRow, getRoutineRow, publishRoutine } from "../services/routines";
+import { checkEventsTrigger, eventsTriggerText, resetWatch, triggerTextFor } from "../services/watches";
 import { bus } from "../lib/bus";
 import { bad, body, notFound } from "./http";
 
-const checkTrigger = (t: z.infer<typeof Trigger>) => {
+/** Checks a trigger; an events trigger comes back with its package id and declared params. */
+const checkTrigger = async (t: z.infer<typeof Trigger>): Promise<z.infer<typeof Trigger>> => {
   if (t.type === "repeating" && !isValidCron(t.cron)) throw bad(`"${t.cron}" isn't a valid 5-field schedule.`);
   if (t.type === "once" && Number.isNaN(new Date(t.at).getTime())) throw bad("Give a valid date and time.");
+  if (t.type === "events") {
+    try {
+      return await checkEventsTrigger(t);
+    } catch (err) {
+      throw bad((err as Error).message);
+    }
+  }
+  return t;
 };
 
 export const routinesApi = new Hono()
@@ -31,7 +41,7 @@ export const routinesApi = new Hono()
   })
   .post("/routines", async (c) => {
     const b = await body(c, UpsertRoutineBody);
-    checkTrigger(b.trigger);
+    b.trigger = await checkTrigger(b.trigger);
     if (!(await getAgentRow(b.agentId))) throw bad("Pick an agent.");
     if (!(await getChannelRow(b.postToChannelId))) throw bad("Pick where to post.");
     // Webhooks are user-created only; the secret is shown once.
@@ -43,15 +53,16 @@ export const routinesApi = new Hono()
     const b = await body(c, UpsertRoutineBody.partial());
     const r = await getRoutineRow(c.req.param("id"));
     if (!r) throw notFound("Routine");
-    if (b.trigger) checkTrigger(b.trigger);
+    if (b.trigger) b.trigger = await checkTrigger(b.trigger);
     const now = new Date();
+    const triggerText = b.trigger ? await triggerTextFor(b.trigger) : undefined;
     const [row] = await db()
       .update(schema.routines)
       .set({
         ...(b.agentId !== undefined ? { agentId: b.agentId } : {}),
         ...(b.name !== undefined ? { name: b.name } : {}),
         ...(b.prompt !== undefined ? { prompt: b.prompt } : {}),
-        ...(b.trigger !== undefined ? { trigger: b.trigger, nextRunAt: nextRuns(b.trigger, now, 1)[0] ?? null, lastSlot: now.toISOString() } : {}),
+        ...(b.trigger !== undefined ? { trigger: b.trigger, triggerText, nextRunAt: nextRuns(b.trigger, now, 1)[0] ?? null, lastSlot: now.toISOString() } : {}),
         ...(b.postToChannelId !== undefined ? { postToChannelId: b.postToChannelId } : {}),
         ...(b.alsoSendTo !== undefined ? { alsoSendTo: b.alsoSendTo } : {}),
         ...(b.initiative !== undefined ? { initiative: b.initiative } : {}),
@@ -64,6 +75,8 @@ export const routinesApi = new Hono()
       })
       .where(eq(schema.routines.id, r.id))
       .returning();
+    // A new trigger starts its watch over: the next poll sets a fresh baseline.
+    if (b.trigger) await resetWatch(r.id);
     if (b.postToChannelId) {
       const ch = await getChannelRow(b.postToChannelId);
       if (ch?.kind === "topic") await joinChannel(ch.id, row!.agentId);
@@ -110,18 +123,35 @@ export const routinesApi = new Hono()
       .set({ paused: false, pausedReason: null, resumesAt: null, lastSlot: now.toISOString(), nextRunAt: nextRuns(r.trigger, now, 1)[0] ?? null })
       .where(eq(schema.routines.id, r.id))
       .returning();
+    // Nor does it replay events from while it was paused: the watch sets a new baseline.
+    await resetWatch(r.id);
     publishRoutine(row!);
     return c.json(toRoutine(row!));
   })
   .delete("/routines/:id", async (c) => {
     const [row] = await db().update(schema.routines).set({ deleted: true, paused: true }).where(eq(schema.routines.id, c.req.param("id"))).returning();
     if (!row) throw notFound("Routine");
+    await resetWatch(row.id);
     await appendLedger({ kind: "routine", summary: `Routine deleted: ${row.name}`, actor: "user", ref: { type: "routine", id: row.id } });
     return c.json({ ok: true });
   })
   .post("/routines/preview", async (c) => {
     const b = await body(c, z.object({ trigger: Trigger }));
+    if (b.trigger.type === "events") {
+      const t = await checkTrigger(b.trigger);
+      return c.json({ text: await eventsTriggerText(t as Extract<typeof t, { type: "events" }>), next: [] });
+    }
     return c.json({ text: scheduleText(b.trigger), next: nextRuns(b.trigger, new Date(), 3).map((d) => d.toISOString()) });
+  })
+  // Check an events routine's watch now (also how the admin forces a poll). The usual poll rules apply.
+  .post("/routines/:id/poll", async (c) => {
+    const r = await getRoutineRow(c.req.param("id"));
+    if (!r) throw notFound("Routine");
+    if (r.trigger.type !== "events") throw bad("Only routines on events can check for new events.");
+    if (r.paused) throw bad("Resume the routine first.");
+    const slot = `check-${Date.now()}`;
+    await send({ name: EV.watchPoll, id: `${r.id}:${slot}`, data: { routineId: r.id, slot } });
+    return c.json({ ok: true });
   })
   .post("/waits/:id/cancel", async (c) => {
     const [row] = await db()

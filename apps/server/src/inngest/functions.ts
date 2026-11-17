@@ -11,11 +11,13 @@ import { systemNote } from "../services/channels";
 import { startAgentWork } from "../services/dispatch";
 import { toOutbox, toWait } from "../services/map";
 import { capReached, countRoutineRun, pauseForBudget, releaseDeliveries } from "../services/routineDelivery";
-import { publishRoutine } from "../services/routines";
+import { publishRoutine, startRoutineRun } from "../services/routines";
 import { finishRun, getConversation, getRunRow } from "../services/runs";
 
 const STALE_RUN_MS = 3 * 3600_000;
-import { fileUploaded, inngest, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated } from "./client";
+import { fileUploaded, inngest, outboxApproved, routineFire, runStop, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
+import { driverKind, runConnectorWatch } from "../services/connectors";
+import { dueWatchPolls, planWatchPoll, recordWatchPoll } from "../services/watches";
 import { extractAndStore, markFailed } from "../services/files";
 import { summarizeTopic } from "../services/sessions";
 import { loadRunCtx } from "./context";
@@ -93,6 +95,8 @@ export const routineRun = inngest.createFunction(
   },
   async ({ event, step }) => {
     const { routineId, slot, manual } = event.data;
+    const events = event.data.events ?? [];
+    const moreEvents = event.data.moreEvents ?? 0;
     const pre = await step.run("check", async () => {
       const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, routineId));
       if (!r || r.deleted) return { go: false as const, why: "gone" };
@@ -123,28 +127,61 @@ export const routineRun = inngest.createFunction(
     });
     if (!pre.go) return { skipped: pre.why };
 
-    return step.run("start", async () => {
-      const [r] = await db().select().from(schema.routines).where(eq(schema.routines.id, routineId));
-      if (!r) return { skipped: "gone" };
-      await countRoutineRun(r.id);
-      const tainted = r.trigger.type === "events" || r.trigger.type === "webhook";
-      const res = await startAgentWork({
-        agentId: r.agentId,
-        channelId: r.postToChannelId,
-        conversationId: r.conversationId,
-        text: `Routine "${r.name}" (${manual ? "run now" : `scheduled ${slot}`}):\n\n${r.prompt}`,
-        postId: null,
-        from: "routine",
-        fromAgentId: null,
-        tainted,
-        hops: 0,
-        routineId: r.id,
-        routineAutonomy: r.autonomy,
-        origin: "routine",
-        eventId: `routine-${r.id}-${slot}`,
-      });
-      return res;
+    return step.run("start", () => startRoutineRun({ routineId, slot, manual, events, moreEvents }));
+  },
+);
+
+// ---------- On events: connector watches (§4.2) ----------
+
+/**
+ * Every minute: find routines whose watch is due and poll each in its own run. One cron over a
+ * table of due times (not a sleep loop per routine) so pausing, deleting and editing a routine need
+ * no cancellation: the next scan simply sees the change.
+ */
+export const watchScheduler = inngest.createFunction(
+  { id: "watch-scheduler", name: "Watch scheduler", triggers: [{ cron: "* * * * *" }], concurrency: { limit: 1 } },
+  async ({ step }) => {
+    const due = await step.run("scan", () => dueWatchPolls());
+    if (due.length) {
+      await step.sendEvent(
+        "poll",
+        due.map((d) => ({ name: EV.watchPoll, id: `${d.routineId}:${d.slot}`, data: d })),
+      );
+    }
+    return { polled: due.length };
+  },
+);
+
+/** One poll: run the watch (read-only, through the host bridge), keep the cursor, fire once with the batch. */
+export const watchPollRun = inngest.createFunction(
+  {
+    id: "watch-poll",
+    name: "Watch poll",
+    triggers: [watchPoll],
+    idempotency: "event.data.routineId + ':' + event.data.slot",
+    concurrency: { key: "event.data.routineId", limit: 1 },
+    retries: 1,
+  },
+  async ({ event, step }) => {
+    const { routineId, slot } = event.data;
+    const plan = await step.run("plan", () => planWatchPoll(routineId));
+    if (!plan.go) return { skipped: plan.why };
+    const args = { packageId: plan.packageId, hash: plan.hash, watch: plan.watch, state: plan.state, params: plan.params };
+    // With Inngest Sandboxes the driver's own steps are the durable record; WASM runs in one step.
+    const result =
+      driverKind() === "inngest-sandbox"
+        ? await runConnectorWatch({ ...args, sandbox: { step } })
+        : await step.run("watch", () => runConnectorWatch(args));
+    const rec = await step.run("record", () => recordWatchPoll(routineId, plan.key, result as Parameters<typeof recordWatchPoll>[2]));
+    if (rec.status !== "events") return { status: rec.status, error: result.error };
+    // Nothing new means no model call; many new events share one run, which can't start twice.
+    const fireSlot = `watch-${slot}`;
+    await step.sendEvent("fire", {
+      name: EV.routineFire,
+      id: `${routineId}:${fireSlot}`,
+      data: { routineId, slot: fireSlot, manual: false, events: rec.events, moreEvents: rec.more },
     });
+    return { status: rec.status, events: rec.events.length + rec.more };
   },
 );
 
@@ -305,6 +342,6 @@ export const fileExtract = inngest.createFunction(
 const plainExtractError = (msg: string) =>
   /password|encrypt/i.test(msg) ? "This file is password-protected." : /zip|corrupt|invalid|damaged|end of central/i.test(msg) ? "This file looks damaged." : "Couldn't read the text in this file.";
 
-export const functions = [routineScheduler, routineRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract];
+export const functions = [routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract];
 
 

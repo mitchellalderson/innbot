@@ -210,7 +210,7 @@ local base = {
 }
 
 --- Runs one tool. Returns the result envelope (a table).
---- opts: { tool, source, input, storage, transport, read_lib(name) -> src|nil,
+--- opts: { tool, source, input, storage, transport, read_lib(name) -> src|nil, watch = true for a watch,
 ---         check = function() errors when over time (called from an instruction hook) }
 function innbot._run(opts)
   state.transport = opts.transport
@@ -223,8 +223,11 @@ function innbot._run(opts)
     return { ok = ok, output = output, error = err, logs = json.array(state.logs), storage = state.storage, httpCalls = state.http_calls }
   end
 
+  -- Tools: tools/<name>.lua returns function(input). Watches: watches/<name>.lua returns
+  -- function(state, params) and answers { events = {...}, state = newState }.
+  local path = (opts.watch and "watches/" or "tools/") .. opts.tool .. ".lua"
   local env = tool_env(public_innbot(), opts.read_lib or function() return nil end, base)
-  local chunk, err = base.load(opts.source, "=tools/" .. opts.tool .. ".lua", "t", env)
+  local chunk, err = base.load(opts.source, "=" .. path, "t", env)
   if not chunk then return envelope(false, nil, "Syntax error: " .. tostring(err)) end
 
   if opts.check and base.sethook then
@@ -238,19 +241,30 @@ function innbot._run(opts)
   end
   if type(fn) ~= "function" then
     if base.sethook then base.sethook() end
-    return envelope(false, nil, "tools/" .. opts.tool .. ".lua must return function(input) ... end")
+    return envelope(false, nil, path .. (opts.watch and " must return function(state, params) ... end" or " must return function(input) ... end"))
   end
 
   local input = opts.input
   if input == nil or input == json.null then input = {} end
-  local ok2, out = xpcall(fn, function(e)
-    return tostring(e)
-  end, input)
+  local handler = function(e) return tostring(e) end
+  local ok2, out
+  if opts.watch then
+    local st = type(input) == "table" and input.state or nil
+    if type(st) ~= "table" then st = {} end
+    local params = type(input) == "table" and input.params or nil
+    if type(params) ~= "table" then params = {} end
+    ok2, out = xpcall(fn, handler, st, params)
+  else
+    ok2, out = xpcall(fn, handler, input)
+  end
   if base.sethook then base.sethook() end
   if not ok2 then return envelope(false, nil, out) end
+  if opts.watch and type(out) ~= "table" then
+    return envelope(false, nil, path .. " must return { events = {...}, state = {...} }")
+  end
 
   local enc_ok, enc_err = pcall(json.encode, out)
-  if not enc_ok then return envelope(false, nil, "Tool output is not JSON: " .. tostring(enc_err)) end
+  if not enc_ok then return envelope(false, nil, (opts.watch and "Watch" or "Tool") .. " output is not JSON: " .. tostring(enc_err)) end
   if out == nil then out = json.null end
   return envelope(true, out, nil)
 end

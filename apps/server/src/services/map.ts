@@ -173,7 +173,7 @@ export const toRoutine = (r: Row<typeof schema.routines>): Routine => ({
   nextRunAt: iso(r.nextRunAt),
   lastRun: r.lastRun ?? null,
   webhook: r.trigger.type === "webhook" ? { url: `${env.publicUrl}/api/hooks/routines/${r.id}` } : null,
-  scheduleText: scheduleText(r.trigger),
+  scheduleText: r.triggerText ?? scheduleText(r.trigger),
   createdAt: r.createdAt.toISOString(),
 });
 

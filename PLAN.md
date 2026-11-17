@@ -71,7 +71,7 @@ Must work end to end: agents CRUD (name-only creation, starters), Home/DMs/topic
 answering, streaming runs with work cards, send-while-working, sub-agents and hand-offs, approvals and outbox,
 taint, Lua connectors in sandboxes (create, test, activate), routines (repeating and once) posting to channels,
 memory, secrets (write-only), Tasks page, activity ledger (hash chain), and the marketing seed.
-Stubbed (UI and API present, minimal logic): webhooks, event-watch triggers, bundles, MCP servers,
+Stubbed (UI and API present, minimal logic): webhooks, bundles, MCP servers,
 paired devices, code mode, skills auto-offer, security audit.
 
 ## Out of scope for this project

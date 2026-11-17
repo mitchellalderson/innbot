@@ -84,6 +84,7 @@ function EditorSheet({ routineId, agentId, channelId }: { routineId: string | nu
   const [at, setAt] = useState(initialTrigger.type === "once" ? toLocalInput(initialTrigger.at) : "");
   const [pkgId, setPkgId] = useState(initialTrigger.type === "events" ? initialTrigger.packageId : "");
   const [watch, setWatch] = useState(initialTrigger.type === "events" ? initialTrigger.watch : "");
+  const [params, setParams] = useState<Record<string, string>>(initialTrigger.type === "events" ? initialTrigger.params ?? {} : {});
   const [owner, setOwner] = useState(existing?.agentId ?? agentId ?? agents.find((a) => a.isDefault)?.id ?? agents[0]?.id ?? "");
   const [postTo, setPostTo] = useState(
     existing?.postToChannelId ?? channelId ?? (owner ? agentsMap[owner]?.dmChannelId : undefined) ?? channels[0]?.id ?? "",
@@ -112,12 +113,15 @@ function EditorSheet({ routineId, agentId, channelId }: { routineId: string | nu
     let live = true;
     api
       .listConnectors()
-      .then((l) => live && setConnectors(l.filter((c) => c.manifest.watches.length > 0)))
+      .then((l) => live && setConnectors(l.filter((c) => c.status === "active" && c.manifest.watches.length > 0)))
       .catch(() => undefined);
     return () => {
       live = false;
     };
   }, [kind]);
+
+  const watches = connectors.find((c) => c.id === pkgId)?.manifest.watches ?? [];
+  const paramFields = watchParams(watches.find((w) => w.name === watch)?.params);
 
   const trigger: Trigger | null = useMemo(() => {
     switch (kind) {
@@ -127,15 +131,21 @@ function EditorSheet({ routineId, agentId, channelId }: { routineId: string | nu
         const d = at ? new Date(at) : null;
         return d && !Number.isNaN(d.getTime()) ? { type: "once", at: d.toISOString(), timezone: tz() } : null;
       }
-      case "events":
-        return pkgId && watch ? { type: "events", packageId: pkgId, watch } : null;
+      case "events": {
+        if (!pkgId || !watch) return null;
+        // Wait for the watch's required settings before previewing or saving.
+        if (paramFields.some((f) => f.required && !params[f.name]?.trim())) return null;
+        const filled = Object.fromEntries(Object.entries(params).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]));
+        return { type: "events", packageId: pkgId, watch, ...(Object.keys(filled).length ? { params: filled } : {}) };
+      }
       case "webhook":
         return { type: "webhook" };
     }
-  }, [kind, cron, at, pkgId, watch]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind, cron, at, pkgId, watch, params, connectors]);
 
   useEffect(() => {
-    if (!trigger || (trigger.type !== "repeating" && trigger.type !== "once")) {
+    if (!trigger || trigger.type === "webhook") {
       setPreview(null);
       setPreviewError(null);
       return;
@@ -164,7 +174,6 @@ function EditorSheet({ routineId, agentId, channelId }: { routineId: string | nu
   const channelLabel = (c: (typeof channels)[number]) =>
     c.kind === "home" ? "Home" : c.kind === "dm" ? (c.agentId && agentsMap[c.agentId]?.name) || c.title : `#${c.slug ?? c.title}`;
 
-  const watches = connectors.find((c) => c.id === pkgId)?.manifest.watches ?? [];
 
   const save = async () => {
     setError(null);
@@ -279,17 +288,34 @@ function EditorSheet({ routineId, agentId, channelId }: { routineId: string | nu
                     options={[{ value: "", label: "Choose a connector" }, ...connectors.map((c) => ({ value: c.id, label: c.title }))]}
                     onChange={(v) => {
                       setPkgId(v);
-                      setWatch("");
+                      const only = connectors.find((c) => c.id === v)?.manifest.watches;
+                      setWatch(only?.length === 1 ? only[0]!.name : "");
+                      setParams({});
                     }}
                   />
-                  {pkgId && (
+                  {pkgId && watches.length > 1 && (
                     <Select
-                      ariaLabel="Watch"
+                      ariaLabel="Watch for"
                       value={watch}
-                      options={[{ value: "", label: "Choose what to watch" }, ...watches.map((w) => ({ value: w.name, label: `${w.name}: ${w.description}` }))]}
-                      onChange={setWatch}
+                      options={[{ value: "", label: "Choose what to watch for" }, ...watches.map((w) => ({ value: w.name, label: w.description }))]}
+                      onChange={(v) => {
+                        setWatch(v);
+                        setParams({});
+                      }}
                     />
                   )}
+                  {pkgId && watches.length === 1 && <p className="text-sm text-muted">{watches[0]!.description}</p>}
+                  {paramFields.map((f) => (
+                    <Field key={f.name} label={f.label} htmlFor={`rt-param-${f.name}`}>
+                      <input
+                        id={`rt-param-${f.name}`}
+                        className="input"
+                        value={params[f.name] ?? ""}
+                        onChange={(e) => setParams((p) => ({ ...p, [f.name]: e.target.value }))}
+                        placeholder={f.required ? "" : "Optional"}
+                      />
+                    </Field>
+                  ))}
                   {connectors.length === 0 && <p className="text-sm text-muted">No active connector has anything to watch yet.</p>}
                 </>
               )}
@@ -395,6 +421,17 @@ function CopyField({ label, value }: { label: string; value: string }) {
       </div>
     </div>
   );
+}
+
+/** Inputs for a watch's params, from its JSON Schema: label from the description, else the name. */
+function watchParams(schema: Record<string, unknown> | undefined): { name: string; label: string; required: boolean }[] {
+  const props = (schema?.properties ?? {}) as Record<string, { description?: unknown }>;
+  const required = Array.isArray(schema?.required) ? (schema.required as unknown[]) : [];
+  return Object.entries(props).map(([name, p]) => ({
+    name,
+    label: typeof p?.description === "string" && p.description ? p.description : name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()),
+    required: required.includes(name),
+  }));
 }
 
 /** SchedulePreview.next may be ISO dates or already-worded strings; accept both. */

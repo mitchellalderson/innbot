@@ -57,6 +57,13 @@
       "when": 1794887213664,
       "tag": "0007_connector_builtin",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794888195393,
+      "tag": "0008_routine_watches",
+      "breakpoints": true
     }
   ]
 }

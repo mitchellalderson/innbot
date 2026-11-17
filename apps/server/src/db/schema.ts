@@ -343,7 +343,27 @@ export const routines = pgTable("routines", {
   webhookSecretHash: text("webhook_secret_hash"),
   /** Gate (§4.2): hash of the gate page last time, so an unchanged page skips the run at no cost. */
   gateState: text("gate_state"),
+  /** Schedule text worked out when the trigger was saved (events triggers need the connector's words). */
+  triggerText: text("trigger_text"),
   deleted: boolean("deleted").notNull().default(false),
+  createdAt: createdAt(),
+});
+
+/**
+ * One routine's connector watch (§4.2 On events): the cursor the watch returned, the ids already seen,
+ * and when to poll next. `key` is the package, watch and params; when the trigger changes it starts over.
+ */
+export const routineWatches = pgTable("routine_watches", {
+  routineId: text("routine_id").primaryKey(),
+  key: text("key").notNull(),
+  state: jsonb("state").$type<Record<string, unknown>>().notNull().default({}),
+  seen: jsonb("seen").$type<string[]>().notNull().default([]),
+  /** False until the first poll has set the baseline. */
+  baselined: boolean("baselined").notNull().default(false),
+  nextPollAt: ts("next_poll_at").notNull().defaultNow(),
+  lastPollAt: ts("last_poll_at"),
+  lastEventsAt: ts("last_events_at"),
+  lastError: text("last_error"),
   createdAt: createdAt(),
 });
 

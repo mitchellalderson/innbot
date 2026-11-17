@@ -3,7 +3,7 @@ import { env } from "../env";
 import { sandboxMiddleware } from "inngest/experimental";
 import { createAgents } from "inngest/experimental/agents";
 import { z } from "zod";
-import { ApprovalAnsweredData, EV, MessageEventData, RoutineFireData } from "@innbot/shared";
+import { ApprovalAnsweredData, EV, MessageEventData, RoutineFireData, WatchPollData } from "@innbot/shared";
 
 // sandboxMiddleware() adds step.sandbox, which the Lua connector driver uses (spec §3, PLAN.md).
 export const inngest = new Inngest({ id: "innbot", isDev: env.inngestDev, middleware: [sandboxMiddleware()] });
@@ -16,6 +16,7 @@ export const secretAnswered = eventType(EV.secretAnswered, {
   schema: z.object({ requestId: z.string(), status: z.enum(["set", "skipped"]) }),
 });
 export const routineFire = eventType(EV.routineFire, { schema: RoutineFireData });
+export const watchPoll = eventType(EV.watchPoll, { schema: WatchPollData });
 export const waitCreated = eventType(EV.waitCreated, { schema: z.object({ waitId: z.string() }) });
 export const waitCancelled = eventType(EV.waitCancelled, { schema: z.object({ waitId: z.string() }) });
 export const runStop = eventType(EV.runStop, { schema: z.object({ runId: z.string(), conversationId: z.string() }) });

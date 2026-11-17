@@ -28,6 +28,10 @@ for (const pkg of seedPackages()) {
     console.log(name, ex.tool, res.ok ? "ok" : res.error);
     if (!res.ok) process.exitCode = 1;
   }
+  for (const ex of pkg.watchExamples ?? []) {
+    const res = await wasmDriver.runWatch!({ manifest: pkg.manifest, files: pkg.files, watch: ex.watch, state: {}, params: ex.params }, bridge);
+    console.log(name, `watch ${ex.watch}`, res.ok ? `${res.events.length} events` : res.error);
+  }
   const fixtures = rec.entries().map((e) => {
     let body = e.response.body;
     if (name === "hackernews") {

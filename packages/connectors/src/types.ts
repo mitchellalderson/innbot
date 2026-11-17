@@ -73,7 +73,39 @@ export interface SandboxStepContext {
   step: any;
 }
 
+/** Added: one poll of a package watch (`watches/<name>.lua`). Runs with read-only effect (GET only). */
+export interface WatchRunRequest {
+  manifest: ConnectorManifest;
+  files: Record<string, string>;
+  watch: string;
+  /** The cursor the watch returned last time ({} on the first poll). */
+  state: Record<string, unknown>;
+  /** Routine-level values for the watch's declared params. */
+  params: Record<string, string>;
+}
+
+export interface WatchEventOut {
+  id: string;
+  title: string;
+  data: unknown;
+}
+
+export interface WatchRunResult {
+  ok: boolean;
+  events: WatchEventOut[];
+  /** The new cursor. On failure, the state that was passed in. */
+  state: Record<string, unknown>;
+  error: string | null;
+  logs: string[];
+  driver: "inngest-sandbox" | "wasm";
+  durationMs: number;
+  httpCalls?: number;
+  replayed?: boolean;
+}
+
 export interface ConnectorDriver {
   kind: "inngest-sandbox" | "wasm";
   run(req: ConnectorRunRequest, bridge: HttpBridge, ctx?: SandboxStepContext): Promise<ConnectorRunResult>;
+  /** Added: poll a watch through the same bridge. Both built-in drivers implement it. */
+  runWatch?(req: WatchRunRequest, bridge: HttpBridge, ctx?: SandboxStepContext): Promise<WatchRunResult>;
 }
