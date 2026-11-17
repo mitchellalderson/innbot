@@ -139,6 +139,7 @@ export const agentsApi = new Hono()
       conv: {} as never,
       isChild: false,
       isRoutine: false,
+      connectors: [],
     });
     const out = specs
       .filter((s) => s.name !== "connector_call")

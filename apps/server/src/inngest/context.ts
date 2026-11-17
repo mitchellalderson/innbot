@@ -1,5 +1,6 @@
 // What a run knows about itself: loaded from the DB at run start from the frozen config version.
 import { and, eq, inArray } from "drizzle-orm";
+import { getPackageRow, getVersion } from "../services/connectors";
 import type { AgentConfig, MessageEventData } from "@innbot/shared";
 import { MessageEventData as MessageEventSchema } from "@innbot/shared";
 import { db, schema } from "../db/client";
@@ -14,7 +15,33 @@ export interface RunCtx {
   conv: typeof schema.conversations.$inferSelect;
   isChild: boolean;
   isRoutine: boolean;
+  /** Active connectors this agent may call, with their tools: the catalog in connector_call's description. */
+  connectors: ConnectorCatalogEntry[];
 }
+
+export interface ConnectorCatalogEntry {
+  name: string;
+  title: string;
+  description: string;
+  tools: { name: string; description: string; effect: string; input: unknown }[];
+}
+
+const loadConnectorCatalog = async (packageIds: string[]): Promise<ConnectorCatalogEntry[]> => {
+  const out: ConnectorCatalogEntry[] = [];
+  for (const id of packageIds) {
+    const pkg = await getPackageRow(id);
+    if (!pkg?.activeHash || pkg.status === "removed") continue;
+    const v = await getVersion(pkg.id, pkg.activeHash);
+    if (!v) continue;
+    out.push({
+      name: pkg.name,
+      title: v.manifest.title,
+      description: v.manifest.description,
+      tools: v.manifest.tools.filter((t) => !t.movesMoney).map((t) => ({ name: t.name, description: t.description, effect: t.effect, input: t.input })),
+    });
+  }
+  return out;
+};
 
 /** Our message data from the run's event: the message event itself or an invoke() start. */
 export const msgData = (event: unknown): MessageEventData => {
@@ -36,7 +63,8 @@ export const loadRunCtx = async (event: unknown): Promise<RunCtx> => {
   const [channel] = await d.select().from(schema.channels).where(eq(schema.channels.id, data.channelId));
   const [conv] = await d.select().from(schema.conversations).where(eq(schema.conversations.id, data.conversationId));
   if (!channel || !conv) throw new Error("Channel or conversation not found");
-  return { data, agent, config, channel, conv, isChild: !!data.parent, isRoutine: !!data.routineId };
+  const connectors = await loadConnectorCatalog(config.toolScope.packages);
+  return { data, agent, config, channel, conv, isChild: !!data.parent, isRoutine: !!data.routineId, connectors };
 };
 
 /** Agents this agent may hand work to: the default agent reaches everyone; never itself (§2.4). */

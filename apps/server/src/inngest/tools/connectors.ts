@@ -4,6 +4,7 @@ import { z } from "zod";
 import { truncate } from "../../lib/ids";
 import { createPost } from "../../services/channels";
 import { getPackageRow, getVersion, runConnectorTool, saveDraft } from "../../services/connectors";
+import type { ConnectorCatalogEntry } from "../context";
 import { taint, toolError, type ToolSpec } from "./wrap";
 
 const CallInput = z.object({
@@ -25,10 +26,23 @@ const resolveActive = async (input: Call, allowed: string[]) => {
   return { error: null, pkg, v, decl } as const;
 };
 
-export const connectorCall = (allowedPackages: string[]): ToolSpec<Call> => ({
+/** Lists each connector, its tools and their inputs, so the model knows what it can call. */
+const catalogText = (catalog: ConnectorCatalogEntry[]) =>
+  catalog
+    .map(
+      (c) =>
+        `- ${c.name} (${c.title}): ${c.description}\n` +
+        c.tools.map((t) => `  - ${t.name} [${t.effect}]: ${t.description} Input schema: ${JSON.stringify(t.input)}`).join("\n"),
+    )
+    .join("\n");
+
+export const connectorCall = (allowedPackages: string[], catalog: ConnectorCatalogEntry[] = [], readOnly = false): ToolSpec<Call> => ({
   name: "connector_call",
   description:
-    "Call a tool of an active connector (Lua package). Reads run straight away; writes follow your approval rules. Credentials are attached by the host; you never see them.",
+    "Call a tool of an active connector (a Lua package run in a sandbox). Prefer these over web_read for the services they cover. " +
+    (readOnly ? "You may only call read tools. " : "Reads run straight away; writes follow your approval rules. ") +
+    "Credentials are attached by the host; you never see them. Pass `package`, `tool` and `input`.\n\nYour connectors:\n" +
+    (catalog.length ? catalogText(catalog) : "(none active)"),
   input: CallInput,
   effect: async (input) => {
     const r = await resolveActive(input, allowedPackages);
@@ -44,6 +58,7 @@ export const connectorCall = (allowedPackages: string[]): ToolSpec<Call> => ({
   execute: async (input, c) => {
     const r = await resolveActive(input, allowedPackages);
     if (r.error !== null) throw new Error(r.error);
+    if (readOnly && r.decl.effect !== "read") throw new Error("You can only call read tools in this task.");
     if (r.decl.effect !== "read" && !input.account && r.pkg.accounts.length > 1) throw new Error("Writes must name the account.");
     if (r.decl.untrusted) await taint(c);
     const res = await runConnectorTool({ packageId: r.pkg.id, hash: r.pkg.activeHash!, tool: input.tool, input: input.input, account: input.account, mode: "call" });

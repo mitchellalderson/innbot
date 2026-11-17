@@ -6,7 +6,8 @@ type Block =
   | { t: "p"; text: string }
   | { t: "h"; text: string }
   | { t: "code"; lang: string; text: string }
-  | { t: "ul" | "ol"; items: string[] };
+  | { t: "ul"; items: string[] }
+  | { t: "ol"; items: string[]; start: number };
 
 export function parseBlocks(src: string): Block[] {
   const lines = src.replace(/\r\n/g, "\n").split("\n");
@@ -33,8 +34,10 @@ export function parseBlocks(src: string): Block[] {
     }
     if (/^\s*\d+[.)]\s+/.test(line)) {
       const items: string[] = [];
+      // Keep the source number: a nested bullet list between items splits one numbered list in two.
+      const start = Number(/^\s*(\d+)/.exec(line)![1]);
       while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i]!)) items.push(lines[i++]!.replace(/^\s*\d+[.)]\s+/, ""));
-      out.push({ t: "ol", items });
+      out.push({ t: "ol", items, start });
       continue;
     }
     const para: string[] = [lines[i++]!];
@@ -102,7 +105,7 @@ export const Markdown = memo(function Markdown({ text, className, caret }: { tex
           case "ol": {
             const L = b.t;
             return (
-              <L key={i}>
+              <L key={i} {...(b.t === "ol" && b.start !== 1 ? { start: b.start } : {})}>
                 {b.items.map((it, j) => (
                   <li key={j} className={last && j === b.items.length - 1 ? "caret" : undefined}>
                     {inline(it, `b${i}-${j}`)}

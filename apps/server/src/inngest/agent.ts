@@ -44,6 +44,14 @@ export const formatMessage = (message: AgentEvent): string => {
   return formatEvent(message);
 };
 
+/** Closes run rows whose messages were folded into a live run (they never started their own). */
+const mergeFoldedRuns = async (ids: string[]) => {
+  await db()
+    .update(schema.runs)
+    .set({ status: "completed", phase: "idle", endedAt: new Date(), error: null })
+    .where(and(inArray(schema.runs.id, ids), eq(schema.runs.status, "queued")));
+};
+
 interface Prep {
   runId: string;
   catchUp: string | null;
@@ -280,25 +288,46 @@ export const worker = agents.agent(
         : null;
       const tokenCap = budget ?? routineCap;
 
+      // Stop is enforced by the host too: our run row is checked before every model call, so Stop
+      // takes effect within a turn even if the thread's own cancel doesn't reach this run.
+      const stoppedByUser = async () => (await getRunRow(prep.runId))?.status === "stopped";
+      const stop = async () => (tokenCap !== null && tokens >= tokenCap) || (await stoppedByUser());
+
       // Children: a step limit and a token budget, ending with a closing turn (§2.5).
       const run = ctx.data.parent || tokenCap
-        ? loop.with({
-            maxTurns: ctx.data.parent?.stepLimit ?? 40,
-            wrapUp: CLOSING_TURN,
-            ...(tokenCap ? { stop: () => tokens >= tokenCap } : {}),
-          })
-        : loop;
+        ? loop.with({ maxTurns: ctx.data.parent?.stepLimit ?? 40, wrapUp: CLOSING_TURN, stop })
+        : loop.with({ stop });
+
+      // Messages the loop folds in mid-run (send while working) opened their own run rows; note them
+      // so they can be closed into this run.
+      const foldedRunIds = new Set<string>();
+      const steer = (drained: AgentEvent[]) => {
+        for (const m of drained) {
+          const parsed = MessageEventData.safeParse((m as { data?: unknown }).data);
+          if (parsed.success && parsed.data.runId !== prep.runId) foldedRunIds.add(parsed.data.runId);
+        }
+        return drained;
+      };
 
       const input: AgentEvent[] = [
         ...(prep.catchUp ? [{ name: CATCH_UP, data: { text: prep.catchUp } }] : []),
         ...(batch as unknown as AgentEvent[]),
       ];
       const result = await run(input, {
+        steer: steer as never,
         onTurn: async (turn) => {
           tokens += turn.usage.input + turn.usage.output;
           await step.run(`turn-${batchNo}-${turn.turn}`, () => recordTurn(ctx, prep.runId, turn));
         },
       });
+      if (foldedRunIds.size) {
+        const ids = [...foldedRunIds];
+        await step.run(`merge-folded-${batchNo}`, () => mergeFoldedRuns(ids));
+      }
+      if (result.end === "stop" && (await step.run(`check-stopped-${batchNo}`, stoppedByUser))) {
+        // The user pressed Stop: no answer is posted and the row stays "stopped".
+        break;
+      }
       last = result.end === "stop" && !result.text ? "Stopped at the token budget before writing a report." : result.text;
       if (ctx.isRoutine && last.trim() === "NOTHING_TO_REPORT") last = "";
       await step.run(`deliver-${batchNo}`, () => deliverAnswer(ctx, prep.runId, last));

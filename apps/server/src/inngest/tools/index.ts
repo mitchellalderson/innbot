@@ -20,7 +20,9 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
     spawn_subagents: spawnSubagents as unknown as ToolSpec<never>,
     connector_draft: connectorDraft as unknown as ToolSpec<never>,
     connector_test: connectorTest as unknown as ToolSpec<never>,
-    ...(scope.packages.length ? { connector_call: connectorCall(scope.packages) as unknown as ToolSpec<never> } : {}),
+    ...(scope.packages.length
+      ? { connector_call: connectorCall(scope.packages, ctx.connectors ?? [], !!ctx.data.parent?.readOnly) as unknown as ToolSpec<never> }
+      : {}),
   };
 
   let names = Object.keys(all).filter((n) => enabled.has(n) || (n === "connector_call" && scope.packages.length > 0));
@@ -29,7 +31,8 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
     names = names.filter((n) => !CHILD_FORBIDDEN.has(n));
     if (parent.toolAllowlist) names = names.filter((n) => parent.toolAllowlist!.includes(n) || ["memory_search", "search_history"].includes(n));
     if (!parent.mayPost) names = names.filter((n) => n !== "post_to_channel");
-    if (parent.readOnly) names = names.filter((n) => n !== "create_routine" && n !== "connector_call");
+    // Read-only children keep connector_call, limited to read tools (enforced in the tool).
+    if (parent.readOnly) names = names.filter((n) => n !== "create_routine");
   }
   return names.map((n) => all[n]!);
 };

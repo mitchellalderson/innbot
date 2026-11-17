@@ -8,7 +8,7 @@ import {
   type AgentModelRequest,
   type AgentModelResponse,
 } from "inngest/experimental/agents";
-import type { z } from "zod";
+import { toJSONSchema as zodJsonSchema, type z } from "zod";
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
 import { env } from "../env";
@@ -258,23 +258,7 @@ export const oneShot = async <T>(opts: { system: string; prompt: string; output:
     return res.output as T;
   }
   const or = await resolveProvider("openrouter");
-  if (or) {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...OPENROUTER_HEADERS, authorization: `Bearer ${or.apiKey}` },
-      body: JSON.stringify({
-        model: opts.cheap === false ? "anthropic/claude-sonnet-5.5" : OPENROUTER_CHEAP,
-        messages: [
-          { role: "system", content: `${opts.system}\nAnswer with one JSON object only, no code fences.` },
-          { role: "user", content: opts.prompt },
-        ],
-      }),
-    });
-    if (!res.ok) throw new ModelError(`OpenRouter answered ${res.status}`, res.status);
-    const body = (await res.json()) as { choices: { message: { content: string } }[] };
-    const raw = (body.choices[0]?.message.content ?? "{}").replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, "");
-    return opts.output.parse(JSON.parse(raw));
-  }
+  if (or) return openRouterOneShot(or.apiKey, opts);
   const p = await resolveProvider("openai");
   const compat = p ?? (await firstCompat());
   if (!compat) throw new Error("No model is set up");
@@ -293,6 +277,51 @@ export const oneShot = async <T>(opts: { system: string; prompt: string; output:
   if (!res.ok) throw new Error(`Model answered ${res.status}`);
   const body = (await res.json()) as { choices: { message: { content: string } }[] };
   return opts.output.parse(JSON.parse(body.choices[0]?.message.content ?? "{}"));
+};
+
+/**
+ * A typed one-shot call through OpenRouter. Sends the output's JSON Schema as a structured-output
+ * request and in the prompt (for models that ignore response_format), then checks the reply. One
+ * corrective retry with the validation error, then a plain error the caller turns into a tool error.
+ */
+const openRouterOneShot = async <T>(apiKey: string, opts: { system: string; prompt: string; output: z.ZodType<T>; cheap?: boolean }): Promise<T> => {
+  const schema = zodToJsonSchema(opts.output);
+  const messages: { role: string; content: string }[] = [
+    { role: "system", content: `${opts.system}\nAnswer with one JSON object that matches this JSON Schema, and nothing else:\n${JSON.stringify(schema)}` },
+    { role: "user", content: opts.prompt },
+  ];
+  let lastError = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...OPENROUTER_HEADERS, authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: opts.cheap === false ? "anthropic/claude-sonnet-5.5" : OPENROUTER_CHEAP,
+        messages,
+        response_format: { type: "json_schema", json_schema: { name: "answer", strict: false, schema } },
+      }),
+    });
+    if (!res.ok) throw new ModelError(`OpenRouter answered ${res.status}`, res.status);
+    const body = (await res.json()) as { choices: { message: { content: string } }[] };
+    const raw = (body.choices[0]?.message.content ?? "").trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+    try {
+      const parsed = opts.output.safeParse(JSON.parse(raw));
+      if (parsed.success) return parsed.data;
+      lastError = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
+    } catch (e) {
+      lastError = `not JSON (${(e as Error).message})`;
+    }
+    messages.push({ role: "assistant", content: raw }, { role: "user", content: `That did not match the schema: ${lastError}. Reply with the corrected JSON object only.` });
+  }
+  throw new Error(`The model's answer didn't match the expected shape: ${lastError}`);
+};
+
+const zodToJsonSchema = (schema: z.ZodType): Record<string, unknown> => {
+  try {
+    return zodJsonSchema(schema) as Record<string, unknown>;
+  } catch {
+    return { type: "object" };
+  }
 };
 
 const firstCompat = async () => {
