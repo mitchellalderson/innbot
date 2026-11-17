@@ -6,13 +6,14 @@ on your laptop, see the [README](../README.md).
 ## The shape of a hosted install
 
 ```
- Browser ──▶ web (static files) ──/api/*──▶ server (Node, one instance) ──▶ Postgres
-    │                                           │  ▲
-    │ WebSocket (Realtime)                      │  │ outbound Connect
-    └──────────────▶ Inngest Cloud ◀────────────┘  │
-                       │ Sandboxes                 └──▶ S3 (files)
-                       ▼
-                 Lua connectors ──shim──▶ server's HTTP bridge
+ Browser ──▶ server (Node, one instance: web app + /api) ──▶ Postgres
+    │                    │  ▲
+    │ WebSocket          │  │ outbound Connect
+    │ (Realtime)         │  └──▶ S3 (files)
+    └──▶ Inngest Cloud ◀─┘
+           │ Sandboxes
+           ▼
+     Lua connectors ──shim──▶ server's HTTP bridge
 ```
 
 - **The server is a long-running Node process**, not a serverless function. It holds an outbound
@@ -20,8 +21,9 @@ on your laptop, see the [README](../README.md).
   Render, Railway, ECS or a VM.
 - **Run one server instance** for now. A few things are kept in memory per process: live event
   fan-out, webhook rate limits, hop counters. Two instances would each enforce their own limits.
-- **The web app is static files** (`vite build`). It calls `/api/*` on its own origin, so the host
-  serving it must forward `/api/*` to the server (see [Web app](#web-app)).
+- **One process serves everything.** The web app is static files (`vite build`), and the server
+  serves them from `apps/web/dist` alongside `/api/*`. Hosting the web app elsewhere also works
+  (see [Web app](#7-web-app)).
 - **Nothing calls into the server from Inngest.** With Connect the worker dials out, so the server
   only needs to be reachable by browsers and by incoming webhooks.
 
@@ -103,8 +105,8 @@ doesn't refuse the default yet, so setting it is on you.
 ### 6. The server
 
 - **Runtime:** Node 22, pnpm 11. Install from the repo root with `pnpm install --frozen-lockfile`,
-  then start with `pnpm --filter ./apps/server start` (runs TypeScript directly with `tsx`; there is
-  no separate build step for the server).
+  build the web app (see [Web app](#7-web-app)), then start with `pnpm --filter ./apps/server start`
+  (runs TypeScript directly with `tsx`; there is no separate build step for the server).
 - **Port:** `PORT` or `SERVER_PORT` (default 3001). With Clerk on, the server listens on all
   interfaces; leave `HOST` unset unless you need to pin it.
 - **`PUBLIC_URL`:** the server's public base URL, e.g. `https://app.example.com`. It builds the URLs
@@ -122,16 +124,27 @@ Build it with the Clerk key baked in:
 VITE_CLERK_PUBLISHABLE_KEY=pk_live_… pnpm --filter ./apps/web build
 ```
 
-That writes static files to `apps/web/dist`. Host them anywhere, as long as `/api/*` on the same
-origin reaches the server:
+That writes static files to `apps/web/dist`, and **the server serves them** when that folder
+exists: one process, one origin, nothing else to host. Run the build in your container image (or
+build step) before starting the server, so `apps/web/dist` is on the server's disk. A Dockerfile
+boils down to:
 
-- **Same host as the server, behind a proxy** (Caddy, nginx, or the platform's router): serve
-  `dist/` at `/` with a fallback to `index.html`, and proxy `/api/*` to the server.
+```bash
+pnpm install --frozen-lockfile
+VITE_CLERK_PUBLISHABLE_KEY=pk_live_… pnpm --filter ./apps/web build
+pnpm --filter ./apps/server start
+```
+
+Client routes get `index.html`. `index.html` is never cached, so a deploy reaches browsers on the
+next load; the hashed files under `/assets/` are cached for good.
+
+**Hosting the web app separately instead** (set `WEB_DIST=off` on the server): put `dist/`
+anywhere, as long as `/api/*` on the same origin reaches the server.
+
 - **Vercel, Netlify or Cloudflare Pages:** add a rewrite from `/api/:path*` to
   `https://<server>/api/:path*`, and a fallback to `/index.html` for client routes.
-
-The server doesn't serve the web build itself today. If you'd rather run one process, that's a
-small change (static files from `apps/web/dist` in `app.ts`).
+- **A proxy** (Caddy, nginx): serve `dist/` at `/` with a fallback to `index.html`, and proxy
+  `/api/*` to the server.
 
 Live updates don't go through your proxy: the browser gets a short-lived token from
 `/api/live/token` and opens a WebSocket straight to Inngest Realtime.
@@ -173,6 +186,7 @@ Live updates don't go through your proxy: the browser gets a short-lived token f
 | `CONNECTOR_DRIVER` | `auto` | `auto` uses Inngest Sandboxes when a signing key is set. `wasm` runs Lua in-process instead, e.g. if your plan has no sandboxes or you hit the concurrency limit. |
 | `INNGEST_ENV` | none | Inngest branch environment name |
 | `INNGEST_TRANSPORT` | `connect` | `serve` mounts `/api/inngest` for Inngest to call instead; you then register that URL in the dashboard. |
+| `WEB_DIST` | `apps/web/dist` | Where the built web app is. `off` stops the server serving it. |
 | `INNGEST_REALTIME_PUBLIC_URL` | Inngest's | Only if browsers must reach Realtime through a different URL |
 | `BRAVE_SEARCH_API_KEY`, `EXA_API_KEY` | none | Web search for agents |
 | `PORT` / `SERVER_PORT` | 3001 | Server port |

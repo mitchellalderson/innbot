@@ -94,7 +94,7 @@ const mountWeb = (app: Hono, root: string) => {
   app.use("*", async (c, next) => {
     if (!isWeb(c.req.method, c.req.path)) return next();
     const res = await files(c, next); // a file, or on to the index.html fallback below
-    if (res instanceof Response && c.req.path.startsWith("/assets/")) res.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    if (res instanceof Response) res.headers.set("Cache-Control", c.req.path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache");
     return res;
   });
   app.get("*", (c) => {
