@@ -75,6 +75,7 @@ one answer. Agents have five ways to work together, each for a different job:
 | Tool | Use it when | What the caller gets |
 |---|---|---|
 | `delegate` | A specialist should do the work | A report (capped), in the same turn |
+| `delegate_team` | A question spans 2–3 teammates' lanes | Every report, worked on in parallel, sharing one budget |
 | `spawn_subagents` | Independent pieces in parallel | One report per child, within a shared budget |
 | `brief_team` | Everyone needs to know a decision | Nothing to wait for; each agent reads it next run |
 | @mention | Ask someone in a conversation | Their answer, as a "Message from …" card |
@@ -83,6 +84,12 @@ one answer. Agents have five ways to work together, each for a different job:
 - **Every agent works in its own chat.** Ask Analyst from Scout's chat and Analyst works in its
   own DM; Scout's chat shows "Sent to Analyst" and later a "Message from Analyst" card. Nothing
   spills into someone else's conversation.
+- **The agent picked in a channel leads.** Routing picks one agent; if the question spans lanes
+  ("which segments care about sandboxes?" needs listening, competitor research and audience work),
+  that agent hands the other parts to the teammates in the channel with one `delegate_team` call.
+  They work in parallel while it does its own part, and it posts one answer that credits each:
+  "Handed to Scout and Researcher", then a combined reply about a minute later. Simple questions
+  stay with one agent, so you don't pay for three runs to answer something small.
 - **Each agent spends its own context.** A hand-off runs on the delegate's own thread; the caller
   gets the brief and the report, not the delegate's tool output. Fan-out reports share a 24k
   budget so twelve sub-agents can't flood the caller; `read_report` fetches the rest on demand.

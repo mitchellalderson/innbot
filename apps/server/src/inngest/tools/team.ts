@@ -73,28 +73,34 @@ const childStatus = async (runId: string): Promise<ChildRunRow["status"]> => {
 
 // ---------- delegate ----------
 
-export const delegate: ToolSpec<{ agent: string; brief: string }> = {
-  name: "delegate",
-  description:
-    "Hand a task to another agent (by @slug) from your roster. It works with its own persona, tools and memory, and reports back to you. Brief it fully: it sees only the brief. One hand-off per task.",
-  input: z.object({ agent: z.string().min(1), brief: z.string().min(1).max(12_000) }),
-  effect: "read", // sub-agent coordination is a deliberate exception (§2.7)
-  summary: (i) => `Hand to ${i.agent.startsWith("@") ? i.agent : `@${i.agent}`}: ${truncate(i.brief, 50)}`,
-  group: true,
-  run: async (input, c) => {
-    if (c.run.data.parent) return toolError("Delegated work can't be handed on again.");
-    const slug = input.agent.replace(/^@/, "").toLowerCase();
-    const setup = await step.run("delegate-setup", async () => {
-      const target = (await handTargets(c.run)).find((a) => a.slug === slug);
-      if (!target) return { error: `You can't hand work to @${slug}. Pick someone from your roster.` } as const;
-      const parent = await getRunRow(c.runId);
-      // The delegate works in its own DM, so its notes and cards land there; the caller keeps the
-      // hand-off card and the report. Approvals still wait where the top-level work is.
-      const conv = await createConversation({ channelId: target.dmChannelId, agentId: target.id, kind: "delegate", parentRunId: c.runId, label: target.slug });
+type HandOff = { agent: string; brief: string };
+
+/**
+ * Hands one or more pieces to teammates and waits for every report. Several pieces run in parallel
+ * as one batch: one "Handed to …" card, each delegate in its own DM, reports sharing the fan-out
+ * budget. Reach only narrows; delegates can't hand work on.
+ */
+const handOff = async (items: HandOff[], c: Parameters<NonNullable<ToolSpec<unknown>["run"]>>[1]) => {
+  if (c.run.data.parent) return toolError("Delegated work can't be handed on again.");
+  const slugs = items.map((i) => i.agent.replace(/^@/, "").toLowerCase());
+  if (new Set(slugs).size !== slugs.length) return toolError("Give each teammate one piece: combine the briefs for the same agent.");
+  const setup = await step.run("delegate-setup", async () => {
+    const roster = await handTargets(c.run);
+    const targets = slugs.map((slug) => roster.find((a) => a.slug === slug));
+    const missing = slugs.filter((_, i) => !targets[i]);
+    if (missing.length) return { error: `You can't hand work to ${missing.map((m) => `@${m}`).join(", ")}. Pick someone from your roster.` } as const;
+    const parent = await getRunRow(c.runId);
+    const batchId = newId("bat");
+    const started: { data: MessageEventData; pointerId: string; name: string; slug: string }[] = [];
+    const children: ChildRunRow[] = [];
+    for (const [i, target] of targets.entries()) {
+      // Each delegate works in its own DM, so its notes and cards land there; the caller keeps the
+      // hand-off card and the reports. Approvals still wait where the top-level work is.
+      const conv = await createConversation({ channelId: target!.dmChannelId, agentId: target!.id, kind: "delegate", parentRunId: c.runId, label: target!.slug });
       const child = await createRun({
         conversationId: conv.id,
-        channelId: target.dmChannelId,
-        agentId: target.id,
+        channelId: target!.dmChannelId,
+        agentId: target!.id,
         parentRunId: c.runId,
         depth: 1,
         origin: "delegate",
@@ -102,28 +108,22 @@ export const delegate: ToolSpec<{ agent: string; brief: string }> = {
         parentCeiling: (parent?.autonomy ?? null) as Autonomy | null,
         routineId: parent?.routineId ?? null,
       });
-      const batchId = newId("bat");
-      const children: ChildRunRow[] = [{ runId: child.id, conversationId: conv.id, label: target.slug, agentId: target.id, status: "running", question: null, report: null }];
-      const [batch] = await db().insert(schema.subagentBatches).values({ ...tenant(), id: batchId, parentRunId: c.runId, channelId: c.run.channel.id, kind: "delegate", children }).returning();
-      bus.publish({ type: "batch.updated", batch: toBatch(batch!), channelId: c.run.channel.id });
-      await createPost({ channelId: c.run.channel.id, kind: "system", text: `Handed to ${target.name}`, attachments: [{ type: "fanout", batchId }], runId: c.runId });
-      // One pointer in the delegate's DM, updated in place (§2.4).
+      children.push({ runId: child.id, conversationId: conv.id, label: target!.slug, agentId: target!.id, status: "running", question: null, report: null });
       const pointer = await createPost({
-        channelId: target.dmChannelId,
+        channelId: target!.dmChannelId,
         kind: "system",
         text: `Working for ${c.run.agent.name} · 1 task · 1 running`,
         attachments: [{ type: "delegation_pointer", batchId }, { type: "pointer", channelId: c.run.channel.id, label: "Go to" }],
       });
-      await updateRun(c.runId, { status: "waiting_children" });
-      await setPhase(c.runId, "waiting_agents", `Waiting on ${target.name}`);
+      const others = targets.filter((_, j) => j !== i).map((t) => t!.name);
       const data: MessageEventData = {
         actor: eventActor(),
         conversationId: conv.id,
-        agentId: target.id,
-        configVersion: target.configVersion,
-        channelId: target.dmChannelId,
+        agentId: target!.id,
+        configVersion: target!.configVersion,
+        channelId: target!.dmChannelId,
         runId: child.id,
-        text: `${c.run.agent.name} handed you this task:\n\n${input.brief}`,
+        text: `${c.run.agent.name} handed you this task${others.length ? ` (${others.join(" and ")} ${others.length === 1 ? "is" : "are"} working on other parts in parallel)` : ""}:\n\n${items[i]!.brief}`,
         postId: null,
         from: "agent",
         fromAgentId: c.run.agent.id,
@@ -142,38 +142,103 @@ export const delegate: ToolSpec<{ agent: string; brief: string }> = {
         routineId: parent?.routineId ?? null,
       };
       await db().update(schema.conversations).set({ parent: data.parent }).where(inWs(schema.conversations, eq(schema.conversations.id, conv.id)));
-      return { error: null, data, batchId, pointerId: pointer.id, children, name: target.name } as const;
-    });
-    if (setup.error !== null) return toolError(setup.error);
-
-    let report = "";
-    let failed: string | null = null;
-    try {
-      report = String((await startWorker!(setup.data, { thread: setup.data.conversationId }).result({ timeout: "2h" })) ?? "");
-    } catch (err) {
-      failed = String((err as Error)?.message ?? err);
+      started.push({ data, pointerId: pointer.id, name: target!.name, slug: target!.slug });
     }
+    const [batch] = await db().insert(schema.subagentBatches).values({ ...tenant(), id: batchId, parentRunId: c.runId, channelId: c.run.channel.id, kind: "delegate", children }).returning();
+    bus.publish({ type: "batch.updated", batch: toBatch(batch!), channelId: c.run.channel.id });
+    const names = started.map((x) => x.name);
+    const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+    await createPost({ channelId: c.run.channel.id, kind: "system", text: `Handed to ${list}`, attachments: [{ type: "fanout", batchId }], runId: c.runId });
+    await updateRun(c.runId, { status: "waiting_children" });
+    await setPhase(c.runId, "waiting_agents", `Waiting on ${list}`);
+    return { error: null, started, batchId, children } as const;
+  });
+  if (setup.error !== null) return toolError(setup.error);
 
-    return step.run("delegate-done", async () => {
-      // A cancelled run makes result() throw; the user stopped it, so it's "stopped", not "failed".
-      const recorded = await childStatus(setup.data.runId);
-      const status = recorded === "stopped" ? "stopped" : failed ? "failed" : recorded;
-      const child = await getRunRow(setup.data.runId);
-      const full = report || (failed ? `Failed: ${failed}` : "");
-      await keepReport(setup.data.runId, full);
-      const capped = capReport(full);
-      await saveBatch(setup.batchId, setup.children.map((ch) => ({ ...ch, status, report: capped })));
-      await updatePost(setup.pointerId, { text: `Worked for ${c.run.agent.name} · 1 task · ${status === "done" ? "done" : status}` });
-      await updateRun(c.runId, { status: "running" });
-      await setPhase(c.runId, "thinking");
-      // Taint travels with content: a tainted report taints the reader.
-      if (child?.tainted) await taintRun(c.runId);
-      if (status !== "done") {
-        return toolError(await unfinishedNote(setup.name, setup.data.runId, status === "stopped" ? "stopped" : "failed", failed ?? child?.error ?? null));
+  // Start each delegate in order (so the start steps replay in the same order every time), then
+  // wait for all of them together: they work in parallel.
+  const handles: (Awaited<ReturnType<StartFn>> | Error)[] = [];
+  for (const x of setup.started) {
+    try {
+      handles.push(await startWorker!(x.data, { thread: x.data.conversationId }));
+    } catch (err) {
+      handles.push(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+  const outcomes = await Promise.all(
+    handles.map(async (h) => {
+      if (h instanceof Error) return { report: "", failed: h.message };
+      try {
+        return { report: String((await h.result({ timeout: "2h" })) ?? ""), failed: null as string | null };
+      } catch (err) {
+        return { report: "", failed: String((err as Error)?.message ?? err) };
       }
-      return { agent: `@${slug}`, report: capped, untrustedContent: !!child?.tainted };
-    });
-  },
+    }),
+  );
+
+  return step.run("delegate-done", async () => {
+    const share = setup.started.length > 1 ? reportShare(setup.started.length) : REPORT_CAP;
+    const results: { agent: string; status: string; report?: string; note?: string; untrustedContent: boolean }[] = [];
+    const rows: ChildRunRow[] = [];
+    let anyTainted = false;
+    for (const [i, x] of setup.started.entries()) {
+      const { report, failed } = outcomes[i]!;
+      // A cancelled run makes result() throw; the user stopped it, so it's "stopped", not "failed".
+      const recorded = await childStatus(x.data.runId);
+      const status = recorded === "stopped" ? "stopped" : failed ? "failed" : recorded;
+      const child = await getRunRow(x.data.runId);
+      const full = report || (failed ? `Failed: ${failed}` : "");
+      await keepReport(x.data.runId, full);
+      const capped = capReport(full, share);
+      rows.push({ ...setup.children[i]!, status, report: capped });
+      await updatePost(x.pointerId, { text: `Worked for ${c.run.agent.name} · 1 task · ${status === "done" ? "done" : status}` });
+      // Taint travels with content: a tainted report taints the reader.
+      if (child?.tainted) anyTainted = true;
+      results.push(
+        status === "done"
+          ? { agent: `@${x.slug}`, status, report: capped, untrustedContent: !!child?.tainted }
+          : { agent: `@${x.slug}`, status, note: await unfinishedNote(x.name, x.data.runId, status === "stopped" ? "stopped" : "failed", failed ?? child?.error ?? null), untrustedContent: !!child?.tainted },
+      );
+    }
+    await saveBatch(setup.batchId, rows);
+    await updateRun(c.runId, { status: "running" });
+    await setPhase(c.runId, "thinking");
+    if (anyTainted) await taintRun(c.runId);
+    if (results.length === 1) {
+      const [r] = results;
+      return r!.status === "done" ? { agent: r!.agent, report: r!.report, untrustedContent: r!.untrustedContent } : toolError(r!.note!);
+    }
+    return { reports: results, note: "Combine these into one answer for the user, crediting each teammate. Say plainly if a part didn't finish." };
+  });
+};
+
+export const delegate: ToolSpec<HandOff> = {
+  name: "delegate",
+  description:
+    "Hand a task to one teammate (by @slug) from your roster. It works with its own persona, tools and memory, and reports back to you. Brief it fully: it sees only the brief. For a question that spans several teammates' lanes, use delegate_team instead so they work in parallel.",
+  input: z.object({ agent: z.string().min(1), brief: z.string().min(1).max(12_000) }),
+  effect: "read", // sub-agent coordination is a deliberate exception (§2.7)
+  summary: (i) => `Hand to ${i.agent.startsWith("@") ? i.agent : `@${i.agent}`}: ${truncate(i.brief, 50)}`,
+  group: true,
+  run: async (input, c) => handOff([input], c),
+};
+
+const TeamInput = z.object({
+  tasks: z
+    .array(z.object({ agent: z.string().min(1).describe("@slug from your roster"), brief: z.string().min(1).max(8000).describe("Their piece, fully briefed: they see only this") }))
+    .min(2)
+    .max(3),
+});
+
+export const delegateTeam: ToolSpec<z.infer<typeof TeamInput>> = {
+  name: "delegate_team",
+  description:
+    "Split a question across 2–3 teammates from your roster so they work in parallel, each on its own piece in its own lane (e.g. Scout searches what people say, Researcher reads competitor sites). Waits for all of them and returns every report; then combine them into one answer with credit. Use it when a question genuinely spans lanes; keep simple questions to yourself.",
+  input: TeamInput,
+  effect: "read", // sub-agent coordination is a deliberate exception (§2.7)
+  summary: (i) => `Hand to ${i.tasks.map((t) => (t.agent.startsWith("@") ? t.agent : `@${t.agent}`)).join(", ")}`,
+  group: true,
+  run: async (input, c) => handOff(input.tasks, c),
 };
 
 // ---------- spawn_subagents ----------

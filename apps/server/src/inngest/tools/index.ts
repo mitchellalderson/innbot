@@ -4,7 +4,7 @@ import type { RunCtx } from "../context";
 import { builtinSpecs } from "./builtins";
 import { connectorCall, connectorDraft, connectorSignIn, connectorTest } from "./connectors";
 import { FILE_TOOLS, fileSpecs } from "./files";
-import { delegate, readReport, spawnSubagents } from "./team";
+import { delegate, delegateTeam, readReport, spawnSubagents } from "./team";
 import { MANAGE_TOOL_NAMES, manageToolsFor } from "./manage";
 import { inspectWork } from "./inspect";
 import { proposeRoutineFix } from "./heal";
@@ -16,7 +16,7 @@ import { mcpSpecsFor } from "./mcp";
 import { MCP_TOOL_NAMES, mcpManageToolsFor } from "./mcpManage";
 
 /** Children can never manage routines, set waits, build or activate tools, or hand work on. */
-const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draft", "connector_test", "connector_sign_in", "delegate", "spawn_subagents", "read_report", "propose_channel", "brief_team", "offer_connection", "propose_routine_fix", ...MANAGE_TOOL_NAMES, ...MCP_TOOL_NAMES]);
+const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draft", "connector_test", "connector_sign_in", "delegate", "delegate_team", "spawn_subagents", "read_report", "propose_channel", "brief_team", "offer_connection", "propose_routine_fix", ...MANAGE_TOOL_NAMES, ...MCP_TOOL_NAMES]);
 
 export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
   const scope = ctx.config.toolScope;
@@ -28,6 +28,7 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
     ...(builtinSpecs as unknown as Record<string, ToolSpec<never>>),
     ...(fileSpecs as unknown as Record<string, ToolSpec<never>>),
     delegate: delegate as unknown as ToolSpec<never>,
+    delegate_team: delegateTeam as unknown as ToolSpec<never>,
     spawn_subagents: spawnSubagents as unknown as ToolSpec<never>,
     read_report: readReport as unknown as ToolSpec<never>,
     inspect_work: inspectWork as unknown as ToolSpec<never>,
@@ -53,6 +54,8 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
       (n === "connector_sign_in" && (scope.packages.length > 0 || enabled.has("connector_draft"))) ||
       // Whoever can hand work out can read the rest of a cut report.
       (n === "read_report" && (enabled.has("delegate") || enabled.has("spawn_subagents"))) ||
+      // Whoever can hand work to one teammate can split a question across several.
+      (n === "delegate_team" && enabled.has("delegate")) ||
       // Workspace management: the Chief of Staff, and every agent for its own routines.
       MANAGE_TOOL_NAMES.includes(n) ||
       // MCP servers: propose an add (always asks) and list; the Chief of Staff also manages them.

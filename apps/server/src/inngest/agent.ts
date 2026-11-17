@@ -82,6 +82,20 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
   const data = ctx.data;
   // Claim the run. A message that reached a quiet thread after its run row ended gets a fresh row.
   let run = await getRunRow(data.runId);
+  // The run row the batch's own message opened wins when it's still waiting for this agent: with
+  // parallel hand-offs the function's trigger data can name a different row, and claiming the
+  // wrong one splits a delegate's work across two runs.
+  const own = batch.map((m) => MessageEventData.safeParse(m.data)).flatMap((p) => (p.success ? [p.data.runId] : []));
+  if (own.length && !own.includes(data.runId)) {
+    for (const id of own) {
+      const r = await getRunRow(id);
+      if (r && r.agentId === ctx.agent.id && ACTIVE_RUN.includes(r.status)) {
+        console.warn(`[agent] ${ctx.agent.slug}: batch run ${id} differs from trigger run ${data.runId}; claiming the batch's`);
+        run = r;
+        break;
+      }
+    }
+  }
   // Stop pressed while the run was still queued (no Inngest run to cancel yet): don't answer anyway.
   const batchRunIds = [...new Set(batch.map((m) => MessageEventData.safeParse(m.data)).flatMap((p) => (p.success ? [p.data.runId] : [])))];
   if (run?.status === "stopped" && batchRunIds.length > 0) {
