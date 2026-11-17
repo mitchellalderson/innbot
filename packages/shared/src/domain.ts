@@ -246,6 +246,10 @@ export const PostAttachment = z.discriminatedUnion("type", [
   z.object({ type: z.literal("file"), fileId: Id, name: z.string(), mime: z.string(), size: z.number().int(), kind: FileKind }),
   /** The host's one-time "Save this as a skill?" offer after a long, clean run (§3.5, additive). */
   z.object({ type: z.literal("skill_offer"), runId: Id }),
+  /** The host's offer to turn repeated requests into a routine (additive). */
+  z.object({ type: z.literal("routine_offer"), offerId: Id }),
+  /** A quiet "New topic?" hint when a message changes subject in Home or a DM (additive). */
+  z.object({ type: z.literal("topic_shift"), offerId: Id }),
   /**
    * A sign-in link a connector returned (`sign_in` in its output, additive): the user opens it to
    * connect an app. The host checks it's https and on the connector's own domain before posting.
@@ -764,6 +768,12 @@ export const Settings = z.object({
   fastModel: z.string(),
   /** Added: Home and DMs start a new session after this many idle hours (§5.1). Server default 6. */
   sessionIdleHours: z.number().min(1).max(168).optional(),
+  /** Added: offer a routine when the same kind of request repeats. Default on. */
+  suggestRoutines: z.boolean().optional(),
+  /** Added: a short "While you were away" brief in Home, at most once a day. Default on. */
+  awayBrief: z.boolean().optional(),
+  /** Added: suggest New topic when a message in Home or a DM changes subject. Default on. */
+  topicShiftHints: z.boolean().optional(),
 });
 export type Settings = z.infer<typeof Settings>;
 
@@ -867,3 +877,27 @@ export const SkillOffer = z.object({
   skillId: Id.nullable(),
 });
 export type SkillOffer = z.infer<typeof SkillOffer>;
+
+/** Added: a proposed routine for work the user keeps asking for. Accepting creates it. */
+export const RoutineOffer = z.object({
+  id: Id,
+  status: z.enum(["offered", "accepted", "dismissed"]),
+  name: z.string(),
+  prompt: z.string(),
+  cron: z.string(),
+  scheduleText: z.string(),
+  agentId: Id,
+  agentName: z.string(),
+  /** Why it's offered, e.g. "You asked for this 4 times in 2 weeks." */
+  reason: z.string(),
+  routineId: Id.nullable(),
+});
+export type RoutineOffer = z.infer<typeof RoutineOffer>;
+
+/** Added: a "New topic?" hint. Accepting starts a new topic in its channel. */
+export const TopicShiftHint = z.object({
+  id: Id,
+  channelId: Id,
+  status: z.enum(["offered", "accepted", "dismissed"]),
+});
+export type TopicShiftHint = z.infer<typeof TopicShiftHint>;

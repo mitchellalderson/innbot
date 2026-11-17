@@ -299,6 +299,45 @@ function SettingsBody() {
       ),
     },
     {
+      id: "suggestRoutines", section: "general", label: "Suggest routines", keywords: "proactive routine repeat schedule offer",
+      node: (
+        <ToggleRow
+          label="Suggest routines"
+          note="When you ask for the same kind of work a few times, offer to make it a routine."
+          checked={settings.suggestRoutines !== false}
+          onChange={(v) => void save({ suggestRoutines: v })}
+          changed={changed("suggestRoutines")}
+          onReset={reset("suggestRoutines")}
+        />
+      ),
+    },
+    {
+      id: "awayBrief", section: "general", label: "While you were away", keywords: "proactive brief summary catch up morning digest",
+      node: (
+        <ToggleRow
+          label="While you were away"
+          note="After 8 hours or more away, a short brief in Home, once a day."
+          checked={settings.awayBrief !== false}
+          onChange={(v) => void save({ awayBrief: v })}
+          changed={changed("awayBrief")}
+          onReset={reset("awayBrief")}
+        />
+      ),
+    },
+    {
+      id: "topicShiftHints", section: "general", label: "New topic hints", keywords: "proactive topic session context fresh",
+      node: (
+        <ToggleRow
+          label="New topic hints"
+          note="In Home and DMs, suggest a new topic when the subject changes. Never switches by itself."
+          checked={settings.topicShiftHints !== false}
+          onChange={(v) => void save({ topicShiftHints: v })}
+          changed={changed("topicShiftHints")}
+          onReset={reset("topicShiftHints")}
+        />
+      ),
+    },
+    {
       id: "reasoning", section: "general", label: "Show reasoning", keywords: "thinking thought chain transcript",
       node: (
         <ToggleRow

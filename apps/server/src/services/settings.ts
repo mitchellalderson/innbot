@@ -17,6 +17,9 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultModel: "anthropic:claude-sonnet-5-5",
   fastModel: "anthropic:claude-haiku-5-5",
   sessionIdleHours: 6,
+  suggestRoutines: true,
+  awayBrief: true,
+  topicShiftHints: true,
 };
 
 const t = schema.settings;

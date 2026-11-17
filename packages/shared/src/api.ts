@@ -40,6 +40,8 @@ import {
   McpTestResult,
   Skill,
   SkillOffer,
+  RoutineOffer,
+  TopicShiftHint,
 } from "./domain";
 
 export const ApiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
@@ -326,6 +328,16 @@ export const routes = {
   getSkillOffer: { method: "GET", path: "/skill-offers/:runId", res: SkillOffer },
   acceptSkillOffer: { method: "POST", path: "/skill-offers/:runId/accept", res: Skill },
   dismissSkillOffer: { method: "POST", path: "/skill-offers/:runId/dismiss", res: SkillOffer },
+
+  // Proactive help (additive): routine offers, "New topic?" hints, and a presence ping that may
+  // trigger the day's "While you were away" brief.
+  getRoutineOffer: { method: "GET", path: "/routine-offers/:id", res: RoutineOffer },
+  acceptRoutineOffer: { method: "POST", path: "/routine-offers/:id/accept", res: RoutineOffer },
+  dismissRoutineOffer: { method: "POST", path: "/routine-offers/:id/dismiss", res: RoutineOffer },
+  getTopicShift: { method: "GET", path: "/topic-shifts/:id", res: TopicShiftHint },
+  acceptTopicShift: { method: "POST", path: "/topic-shifts/:id/accept", res: TopicShiftHint },
+  dismissTopicShift: { method: "POST", path: "/topic-shifts/:id/dismiss", res: TopicShiftHint },
+  presence: { method: "POST", path: "/presence", res: z.object({ ok: z.boolean(), brief: z.boolean() }) },
 
   listMemory: { method: "GET", path: "/memory", res: z.array(Memory) },
   updateMemory: { method: "PATCH", path: "/memory/:id", body: z.object({ text: z.string() }), res: Memory },

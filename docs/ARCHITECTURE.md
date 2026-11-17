@@ -274,6 +274,51 @@ them inside the same safety model as everything else.
   hours hold the delivery, not the run. Caps on runs, spend and tokens pause a routine with one
   notice.
 
+## Proactive help
+
+The host notices three things on its own and offers help as a card you can dismiss. Nothing
+happens silently. Each one has a switch in Settings › General, on by default, and hard caps
+(`services/proactive.ts`).
+
+- **Suggest a routine when work repeats.** After a run you started, the host checks whether you've
+  asked for the same kind of work at least 3 times in 14 days. It does the cheap checks first: 3+
+  real requests in the window, at most once per conversation per day, never while an offer is
+  waiting, at most 2 offers a week. Then one fast-model call reads your recent requests. A card
+  proposes a name, a prompt, a schedule (cron in your timezone) and the owning agent. The host
+  checks the cron and the agent. Accepting creates the routine through `createRoutineRow`.
+  Dismissing remembers the pattern's label, so that pattern is never offered again.
+- **"While you were away".** The app pings `POST /api/presence` when it opens, when the window
+  becomes visible again, and every 5 minutes while visible. It doesn't ping from a hidden tab, so a
+  hidden tab counts as away. The day's first ping after 8+ hours away claims that local day (one
+  brief a day, even with two tabs) and starts the `away-brief` function. The function gathers
+  facts from host records, not from threads:
+  - runs that finished and their answers;
+  - runs that failed;
+  - routine output;
+  - what's waiting on you: approvals, outbox and key requests;
+  - channels with unread posts.
+
+  If nothing happened, nothing is posted. Otherwise one fast-model call words what got done, what
+  failed and the routine output. "Waiting on you" always comes straight from the records, so the
+  model can't leave out or invent something that needs you. The Chief of Staff posts the brief in
+  Home with "New since you left" pointers to channels you haven't read. Without a model, a plain
+  version of the same facts is posted.
+- **"New topic?" hints.** In Home and DMs, once the current topic has 6+ of your messages, a
+  message is checked in the background (`topic-shift-check`) by one fast-model call. Only a clear
+  change of subject (confidence ≥ 0.8) shows a quiet line: "New topic? Start fresh to keep context
+  lean". Clicking New topic runs the usual New topic flow with its carry-over (`cutSession`). The
+  caps:
+  - one hint per topic;
+  - 3 hints a day;
+  - 30 checks a day.
+
+  It never switches by itself.
+
+**State.** `proactive_checks` holds one row per model check the host makes. It works as a claim,
+so a retry or a race never checks twice, and counting the rows enforces the caps.
+`proactive_offers` holds the cards, unique per person, kind and pattern or topic. `user_presence`
+holds when you were last seen and the day of your last brief.
+
 ## Memory, docs and context
 
 - **Proactive memory.** Agents save lasting facts as they learn them. After each of your messages,

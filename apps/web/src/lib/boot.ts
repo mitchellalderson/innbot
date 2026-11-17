@@ -1,6 +1,6 @@
 // Connects to the server (local Dev Server or Inngest Cloud), loads bootstrap and keeps the stream
 // connected. There is no demo-data mode in the app; the in-browser mock exists only for tests.
-import { setTransport, serverTransport, getTransport } from "./api";
+import { api, setTransport, serverTransport, getTransport } from "./api";
 import { applyEvent, loadBootstrap, refreshAll, useApp } from "../store/app";
 
 /** Always null in the app: the mock server is only used by tests, which set their own transport. */
@@ -20,6 +20,22 @@ export async function boot() {
   useApp.setState({ bootFailing: false });
   if (!useApp.getState().boot) await loadBootstrap();
   connect();
+  keepPresence();
+}
+
+const PRESENCE_EVERY_MS = 5 * 60_000;
+
+/**
+ * Tells the server the person is here: on open, when the window becomes visible again, and every few
+ * minutes while visible. The server uses it for the day's "While you were away" brief.
+ */
+function keepPresence() {
+  const ping = () => {
+    if (document.visibilityState === "visible") void api.presence().catch(() => undefined);
+  };
+  ping();
+  document.addEventListener("visibilitychange", ping);
+  setInterval(ping, PRESENCE_EVERY_MS);
 }
 
 function connect() {

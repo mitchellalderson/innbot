@@ -37,6 +37,12 @@ export const topicSummarize = eventType(TOPIC_SUMMARIZE, {
   schema: z.object({ actor, channelId: z.string(), sessionIds: z.array(z.string()) }),
 });
 
+/** Proactive help (server-internal): check a user's message for a topic change; post the away brief. */
+export const TOPIC_CHECK = "innbot/topic.check";
+export const topicCheck = eventType(TOPIC_CHECK, { schema: z.object({ actor, postId: z.string() }) });
+export const AWAY_BRIEF = "innbot/away.brief";
+export const awayBrief = eventType(AWAY_BRIEF, { schema: z.object({ actor, since: z.string(), day: z.string() }) });
+
 /** A user's answer to a sub-agent's question (§2.5). Server-internal; ask_parent waits for it. */
 export const CHILD_ANSWERED = "innbot/child.answered";
 export const childAnswered = eventType(CHILD_ANSWERED, { schema: z.object({ actor, runId: z.string(), text: z.string() }) });

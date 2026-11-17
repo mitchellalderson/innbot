@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { BookOpen, ChevronRight, CornerDownRight, ExternalLink, FileText, GitFork, Hash, LogIn, Plug, Shield } from "lucide-react";
+import { BookOpen, ChevronRight, CornerDownRight, ExternalLink, FileText, GitFork, Hash, LogIn, Plug, Repeat, Shield, X } from "lucide-react";
 import { expiresIn } from "../../lib/format";
-import type { SkillOffer, SubagentBatch } from "@innbot/shared";
+import type { RoutineOffer, SkillOffer, SubagentBatch, TopicShiftHint } from "@innbot/shared";
+import { ApiError } from "../../lib/api";
+import { RoutineCard } from "../RoutineRow";
 import { callGap } from "../../lib/api";
 import { api } from "../../lib/api";
 import { useApp } from "../../store/app";
@@ -349,6 +351,80 @@ export function SkillOfferCard({ runId }: { runId: string }) {
         <Button variant="primary" size="sm" loading={busy === "accept"} disabled={busy !== null} onClick={() => void accept()}>Save as draft</Button>
         <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void dismiss()}>Not now</Button>
       </div>
+    </div>
+  );
+}
+
+/** The host's offer to turn work the user keeps asking for into a routine. Nothing is created until accepted. */
+export function RoutineOfferCard({ offerId }: { offerId: string }) {
+  const [offer, setOffer] = useState<RoutineOffer | null>(null);
+  const [busy, setBusy] = useState<"accept" | "dismiss" | null>(null);
+  useEffect(() => {
+    api.getRoutineOffer({ params: { id: offerId } }).then(setOffer, () => setOffer(null));
+  }, [offerId]);
+  if (!offer) return null;
+  if (offer.status === "dismissed") return <p className="text-center text-xs text-subtle">Not made a routine</p>;
+  if (offer.status === "accepted" && offer.routineId) return <RoutineCard routineId={offer.routineId} />;
+  const act = async (kind: "accept" | "dismiss") => {
+    setBusy(kind);
+    try {
+      setOffer(kind === "accept" ? await api.acceptRoutineOffer({ params: { id: offerId } }) : await api.dismissRoutineOffer({ params: { id: offerId } }));
+    } catch (e) {
+      toast({ kind: "error", text: e instanceof ApiError ? e.message : kind === "accept" ? "Couldn't create the routine." : "Couldn't dismiss it." });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="mx-auto flex w-full max-w-[480px] flex-col gap-2 rounded-lg border border-subtle bg-bg p-4">
+      <div className="flex items-center gap-2">
+        <Repeat size={16} strokeWidth={1.5} className="text-muted" />
+        <p className="font-medium text-text">Make this a routine?</p>
+      </div>
+      <p className="text-sm text-muted">{offer.reason}</p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        <dt className="text-muted">Name</dt>
+        <dd className="min-w-0 truncate text-text">{offer.name}</dd>
+        <dt className="text-muted">When</dt>
+        <dd className="min-w-0 truncate text-text">{offer.scheduleText}</dd>
+        <dt className="text-muted">Owner</dt>
+        <dd className="min-w-0 truncate text-text">{offer.agentName}</dd>
+        <dt className="text-muted">Does</dt>
+        <dd className="line-clamp-3 min-w-0 text-text">{offer.prompt}</dd>
+      </dl>
+      <div className="flex gap-2">
+        <Button variant="primary" size="sm" loading={busy === "accept"} disabled={busy !== null} onClick={() => void act("accept")}>Create routine</Button>
+        <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void act("dismiss")}>Not now</Button>
+      </div>
+    </div>
+  );
+}
+
+/** A quiet hint when a message changes subject. Never switches by itself. */
+export function TopicShiftLine({ offerId }: { offerId: string }) {
+  const [hint, setHint] = useState<TopicShiftHint | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.getTopicShift({ params: { id: offerId } }).then(setHint, () => setHint(null));
+  }, [offerId]);
+  if (!hint || hint.status !== "offered") return null;
+  const act = async (kind: "accept" | "dismiss") => {
+    setBusy(true);
+    try {
+      setHint(kind === "accept" ? await api.acceptTopicShift({ params: { id: offerId } }) : await api.dismissTopicShift({ params: { id: offerId } }));
+    } catch (e) {
+      toast({ kind: "error", text: e instanceof ApiError ? e.message : "Couldn't start a new topic." });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex items-center justify-center gap-2 text-xs text-muted">
+      <span>New topic? Start fresh to keep context lean</span>
+      <button type="button" disabled={busy} onClick={() => void act("accept")} className="text-link hover:underline disabled:opacity-50">New topic</button>
+      <button type="button" aria-label="Dismiss" disabled={busy} onClick={() => void act("dismiss")} className="text-subtle hover:text-text disabled:opacity-50">
+        <X size={12} strokeWidth={1.75} />
+      </button>
     </div>
   );
 }

@@ -17,7 +17,7 @@ import { StreamScroller } from "../components/stream/Stream";
 import { AgentMessage, QuietNote, SessionDivider, StreamingMessage, UserMessage } from "../components/stream/Message";
 import { WorkCard } from "../components/stream/WorkCard";
 import { ApprovalCard, BulkApprovals, RepeatedApprovals, SecretRequestCard, answerApproval } from "../components/stream/ApprovalCard";
-import { ConnectorCard, DelegationPointer, DocCard, FanoutCard, PointerCard, SuggestionCard, AgentMessageCard, AgentsMessagedLine, SignInLinkCard, SkillOfferCard } from "../components/stream/Cards";
+import { ConnectorCard, DelegationPointer, DocCard, FanoutCard, PointerCard, SuggestionCard, AgentMessageCard, AgentsMessagedLine, SignInLinkCard, SkillOfferCard, RoutineOfferCard, TopicShiftLine } from "../components/stream/Cards";
 import { Avatar, Button, Dot, Spinner } from "../components/ui";
 import { FileChipRow, type FileAttachment } from "../components/FileChips";
 
@@ -165,6 +165,10 @@ function PostView({ post, t, topic, channel }: { post: Post; t: Timeline; topic:
         return <AgentMessageCard key={i} fromAgentId={at.fromAgentId} channelId={at.channelId} preview={at.preview} untrusted={post.tainted} />;
       case "skill_offer":
         return <SkillOfferCard key={i} runId={at.runId} />;
+      case "routine_offer":
+        return <RoutineOfferCard key={i} offerId={at.offerId} />;
+      case "topic_shift":
+        return <TopicShiftLine key={i} offerId={at.offerId} />;
       case "sign_in_link":
         return <SignInLinkCard key={i} url={at.url} label={at.label} connector={at.connector} expiresAt={at.expiresAt} />;
     }
@@ -187,7 +191,7 @@ function PostView({ post, t, topic, channel }: { post: Post; t: Timeline; topic:
     case "system":
     case "moved_marker":
       // A doc update is its own quiet line: the card carries the note's text.
-      if (post.attachments.length === 1 && (post.attachments[0]!.type === "doc_card" || post.attachments[0]!.type === "skill_offer" || post.attachments[0]!.type === "agent_message" || post.attachments[0]!.type === "agents_messaged" || post.attachments[0]!.type === "sign_in_link")) return <>{attachments}</>;
+      if (post.attachments.length === 1 && (post.attachments[0]!.type === "doc_card" || post.attachments[0]!.type === "skill_offer" || post.attachments[0]!.type === "routine_offer" || post.attachments[0]!.type === "topic_shift" || post.attachments[0]!.type === "agent_message" || post.attachments[0]!.type === "agents_messaged" || post.attachments[0]!.type === "sign_in_link")) return <>{attachments}</>;
       return attachments.length ? (
         <div className="flex flex-col gap-2">
           {post.text && <QuietNote>{post.text}</QuietNote>}
