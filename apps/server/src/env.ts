@@ -27,6 +27,8 @@ export const env = {
    * ignored and nothing falls back to WASM. The Dev Server can't run sandboxes, so WASM is fine there.
    */
   sandboxOnly: process.env.INNGEST_DEV !== "1" && !!process.env.INNGEST_SIGNING_KEY,
+  /** Hosted installs: one Composio project for everyone, each person their own Composio user. */
+  composioApiKey: process.env.COMPOSIO_API_KEY || "",
   braveKey: process.env.BRAVE_SEARCH_API_KEY || "",
   exaKey: process.env.EXA_API_KEY || "",
   /**

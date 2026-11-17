@@ -1,6 +1,7 @@
 // What a run knows about itself: loaded from the DB at run start from the frozen config version.
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getPackageRow, getVersion } from "../services/connectors";
+import { sharedComposioOn } from "../services/sharedComposio";
 import type { AgentConfig, MessageEventData } from "@innbot/shared";
 import { MessageEventData as MessageEventSchema } from "@innbot/shared";
 import { db, schema } from "../db/client";
@@ -40,7 +41,11 @@ const loadConnectorCatalog = async (packageIds: string[]): Promise<ConnectorCata
     out.push({
       name: pkg.name,
       title: v.manifest.title,
-      description: v.manifest.description,
+      // With a shared Composio project the key is the server's: agents shouldn't ask anyone for one.
+      description:
+        pkg.name === "composio" && sharedComposioOn()
+          ? v.manifest.description.replace(/ Get an API key.*$/, " Composio is set up on this server: no key needed, just connect apps with connect_app.")
+          : v.manifest.description,
       tools: v.manifest.tools.filter((t) => !t.movesMoney).map((t) => ({ name: t.name, description: t.description, effect: t.effect, input: t.input })),
     });
   }

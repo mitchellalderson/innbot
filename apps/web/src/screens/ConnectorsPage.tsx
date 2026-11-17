@@ -96,6 +96,7 @@ function ConnectorDetail({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
   const serverDriver = useApp((s) => s.boot?.connectorDriver);
+  const sharedComposio = useApp((s) => !!s.boot?.features.includes("shared-composio"));
 
   const [testsSeen, setTestsSeen] = useState(0);
   const load = useCallback(() => {
@@ -141,7 +142,7 @@ function ConnectorDetail({ id }: { id: string }) {
       <div className="flex flex-col gap-10">
         {pending && <ActivationCard pkg={pkg} onChanged={load} testsSeen={testsSeen} />}
         {pkg.activeHash && <SignInSection pkg={pkg} />}
-        <ManifestSection manifest={pkg.manifest} />
+        <ManifestSection manifest={pkg.manifest} serverKeys={pkg.name === "composio" && sharedComposio ? ["COMPOSIO_API_KEY"] : []} />
         <FilesSection pkg={pkg} />
         <TestSection pkg={pkg} onTested={() => setTestsSeen((n) => n + 1)} />
       </div>
@@ -223,7 +224,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function ManifestSection({ manifest }: { manifest: ConnectorManifest }) {
+function ManifestSection({ manifest, serverKeys = [] }: { manifest: ConnectorManifest; serverKeys?: string[] }) {
   const l = manifest.limits;
   return (
     <Section title="Manifest">
@@ -239,7 +240,9 @@ function ManifestSection({ manifest }: { manifest: ConnectorManifest }) {
           ) : (
             <ul>
               {manifest.credentials.map((c) => (
-                <li key={c.name}><span className="font-mono text-sm">{c.name}</span> <span className="text-muted">· {attachWords(c.attach)}</span></li>
+                <li key={c.name}>
+                  <span className="font-mono text-sm">{c.name}</span> <span className="text-muted">· {serverKeys.includes(c.name) ? "Provided by this server" : attachWords(c.attach)}</span>
+                </li>
               ))}
             </ul>
           )}

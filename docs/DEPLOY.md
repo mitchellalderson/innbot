@@ -188,6 +188,7 @@ Live updates don't go through your proxy: the browser gets a short-lived token f
 | `INNGEST_TRANSPORT` | `connect` | `serve` mounts `/api/inngest` for Inngest to call instead; you then register that URL in the dashboard. |
 | `WEB_DIST` | `apps/web/dist` | Where the built web app is. `off` stops the server serving it. |
 | `INNGEST_REALTIME_PUBLIC_URL` | Inngest's | Only if browsers must reach Realtime through a different URL |
+| `COMPOSIO_API_KEY` | none | **Recommended for hosted installs.** A Composio project key (full access, from platform.composio.dev → Settings → Project Settings → API Keys). Everyone shares the project, each as their own Composio user, so customers connect apps with one sign-in card and never need a Composio account. You pay Composio for all users. Unset: each person adds their own key. |
 | `BRAVE_SEARCH_API_KEY`, `EXA_API_KEY` | none | Web search for agents |
 | `PORT` / `SERVER_PORT` | 3001 | Server port |
 | `AUTH_MODE` | `clerk` when Clerk keys are set | Leave unset |

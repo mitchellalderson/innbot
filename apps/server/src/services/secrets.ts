@@ -7,6 +7,7 @@ import { db, schema } from "../db/client";
 import { inWs, mine } from "../db/scope";
 import { decrypt, decryptLegacy, encrypt, isLegacy, type SecretScope } from "../lib/crypto";
 import { appendLedger } from "../lib/ledger";
+import { env } from "../env";
 import { asSystem, me, ws } from "../lib/tenant";
 
 const t = schema.secrets;
@@ -70,6 +71,8 @@ export const allSecretValues = async () => {
       }
     }
   }
+  // Server-held connector keys are redacted like anyone's own.
+  if (env.composioApiKey) out.push({ name: "COMPOSIO_API_KEY", value: env.composioApiKey });
   return out;
 };
 

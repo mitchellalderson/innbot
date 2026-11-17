@@ -138,7 +138,20 @@ the connector checks them before running anything:
 
 Composio's hints are best effort. A tool wrongly marked read-only would run without asking, the
 same trust we give MCP servers' own hints. A new workspace's Chief of Staff starts with Composio and
-can give it to other agents. Each person uses their own Composio key, so connected apps stay theirs.
+can give it to other agents.
+
+**A shared Composio project for hosted installs.** Set `COMPOSIO_API_KEY` on the server and nobody
+needs a Composio account: "connect my Gmail" is one sign-in card. Each person is their own Composio
+user, under an anonymous ID (a salted hash of their workspace and user), so connected apps stay
+theirs. The server, not the Lua, enforces that:
+
+- every call is rewritten to the person's ID;
+- only the endpoints the connector uses are allowed;
+- anything that could name another account is removed;
+- the server's key attaches only to the exact Composio connector innbot ships, so an edited or
+  agent-written copy can't borrow it.
+
+Without the server key, each person brings their own Composio key.
 
 **The manifest declares everything up front:**
 

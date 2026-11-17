@@ -18,6 +18,7 @@ import { finishSignIn, signInStatus, signOut, SignInError, startSignIn } from ".
 import { activate, activationPlan, driverKind, getPackageRow, runConnectorTool, saveDraft, testInSandbox, toConnector } from "../services/connectors";
 import { toMemory } from "../services/map";
 import { setSecret } from "../services/secrets";
+import { sharedComposioOn } from "../services/sharedComposio";
 import { getSettings, updateSettings } from "../services/settings";
 import { bad, body, notFound } from "./http";
 
@@ -42,7 +43,7 @@ export const bootstrapApi = new Hono().get("/bootstrap", async (c) => {
     modelReady: await modelReady(),
     connectorDriver: driverKind(),
     // Hidden if absent (§6.10): stubbed features (bundles, gateways, devices, code mode, audit) are left out.
-    features: ["routines", "connectors", "memory", "docs", "ledger", "webhooks", "waits", "outbox", "mcp", "skills"],
+    features: ["routines", "connectors", "memory", "docs", "ledger", "webhooks", "waits", "outbox", "mcp", "skills", ...(sharedComposioOn() ? ["shared-composio"] : [])],
   });
 });
 

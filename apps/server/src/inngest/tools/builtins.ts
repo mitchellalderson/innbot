@@ -3,6 +3,7 @@ import { step } from "inngest";
 import { safeFetch } from "../../lib/egress";
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
+import { COMPOSIO_KEY_NAME, sharedComposioOn } from "../../services/sharedComposio";
 import { db, schema } from "../../db/client";
 import { inWs, mine as mineOf, tenant, visible } from "../../db/scope";
 import { mentionableAgents } from "../../services/agents";
@@ -280,6 +281,7 @@ export const requestSecret: ToolSpec<{ name: string; reason: string; replace?: b
   group: true,
   run: async (input, c) => {
     if (input.name.endsWith("__OAUTH")) return toolError("That name is kept by the host for OAuth sign-ins. Use connector_sign_in to have the user sign in.");
+    if (input.name === COMPOSIO_KEY_NAME && sharedComposioOn()) return { status: "set", note: "This server provides Composio. No key is needed; connect apps with connect_app." };
     const req = await step.run("secret-request", async () => {
       const [existing] = await db().select().from(schema.secrets).where(mineOf(schema.secrets, eq(schema.secrets.name, input.name)));
       if (existing && !input.replace) return { already: true as const, id: null };

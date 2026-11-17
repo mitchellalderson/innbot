@@ -14,6 +14,8 @@ import { appendLedger } from "../lib/ledger";
 import { env } from "../env";
 import { allSecretValues, readSecret } from "./secrets";
 import { getUserToken } from "./connectorOAuth";
+import { COMPOSIO_KEY_NAME, composioUserId, scopeComposioRequest, sharedComposioOn } from "./sharedComposio";
+import { actor } from "../lib/tenant";
 
 type Runtime = {
   validatePackage?: (...args: unknown[]) => unknown;
@@ -328,11 +330,15 @@ export const runConnectorTool = async (opts: {
         })
       : null;
   let replayed = false;
+  // Shared Composio project: only the shipped connector gets the server's key, and every call is
+  // scoped to this person's Composio user by the host.
+  const shared = sharedComposioOn() && pkg.name === "composio" && opts.hash === shippedHash("composio");
   const rec = recorder(pkg.id, opts.mode === "test" ? "record" : "off");
   const bridge: HttpBridge = rt.createHttpBridge
     ? rt.createHttpBridge({
         manifest: v.manifest,
-        getSecret: (name, account) => readSecret(account && account !== "default" ? `${name}__${account.toUpperCase()}` : name),
+        getSecret: (name, account) =>
+          shared && name === COMPOSIO_KEY_NAME ? Promise.resolve(env.composioApiKey) : readSecret(account && account !== "default" ? `${name}__${account.toUpperCase()}` : name),
         getUserToken: (name, account) => getUserToken(v.manifest, name, account),
         rateLimiter,
         recorder: {
@@ -355,10 +361,12 @@ export const runConnectorTool = async (opts: {
       .set({ calls: sql`case when jsonb_array_length(${schema.connectorTestRuns.calls}) < 50 then ${schema.connectorTestRuns.calls} || ${JSON.stringify([clean])}::jsonb else ${schema.connectorTestRuns.calls} end` })
       .where(inWs(schema.connectorTestRuns, eq(schema.connectorTestRuns.id, testId)));
   };
+  const uid = shared ? composioUserId(actor().orgId, actor().userId) : null;
+  const scoped: HttpBridge = uid ? (req) => bridge(scopeComposioRequest(req, uid)) : bridge;
   const watched: HttpBridge = testId
     ? async (req) => {
         try {
-          const res = await bridge(req);
+          const res = await scoped(req);
           await logCall({ method: req.method, url: req.url, status: res.status, ...(res.replayed ? { replayed: true } : {}) });
           return res;
         } catch (err) {
@@ -366,7 +374,7 @@ export const runConnectorTool = async (opts: {
           throw err;
         }
       }
-    : bridge;
+    : scoped;
   const result: ConnectorRunResult = driver
     ? await driver.run({ manifest: v.manifest, files: v.files, tool: opts.tool, input: opts.input, storage: pkg.storage }, watched, opts.sandbox)
     : { ok: false, output: null, error: NO_SANDBOX, logs: [], storage: pkg.storage, driver: "inngest-sandbox", durationMs: 0 };
@@ -422,6 +430,16 @@ export const testInSandbox = async (packageId: string, hash: string, b: { tool: 
  * (their draft keeps the normal approval) or removed it. Connectors agents write keep draft and
  * approval. Rows seeded before built-ins existed are adopted the same way.
  */
+/** The hash of a connector as innbot ships it (null if it doesn't ship one by that name). */
+const shippedHashes = new Map<string, string | null>();
+export const shippedHash = (name: string): string | null => {
+  if (!shippedHashes.has(name)) {
+    const p = rt.seedPackages?.().find((x) => (x.manifest as { name?: string }).name === name);
+    shippedHashes.set(name, p ? validate(p.manifest, p.files).hash : null);
+  }
+  return shippedHashes.get(name)!;
+};
+
 export const seedConnectors = async () => {
   const d = db();
   for (const p of rt.seedPackages?.() ?? []) {
