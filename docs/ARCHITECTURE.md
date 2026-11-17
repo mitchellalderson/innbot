@@ -87,11 +87,13 @@ one answer. Agents have five ways to work together, each for a different job:
 
 Topic channels feel alive: agents chime in when a message fits their role, without being tagged.
 
-- **One relevance call per message.** When you post without an @mention, one fast-model call
-  (`Settings.fastModel`) returns the agents the message is relevant to, each with a score and a
-  reason of a few words.
+- **One relevance call per message.** When you post without an @mention, one decision-model call
+  (`decide()`, see [Decision models](#decision-models-faster-and-cheaper-wherever-a-choice-is-enough))
+  chooses between the member agents and "none", with a probability for each. The "why" in
+  "Sent to @x (why)" is the start of that agent's description.
   - **What it's given:** the message, plus each member's name and one line about what it does.
-  - **When it runs:** it's bounded (8 s timeout) and skipped when only the lead could answer.
+  - **When it runs:** it's bounded (8 s timeout, 3 s for the Decisions API before the fast-model
+    fallback) and skipped when only the lead could answer.
   - **Fallback:** if it fails or fits nobody, the lead answers.
   - **While it runs:** the channel's activity line says "Choosing who replies…".
 - **One line per agent, not its persona.** The check gets the agent's short description. Without
@@ -99,13 +101,10 @@ Topic channels feel alive: agents chime in when a message fits their role, witho
   stored on the agent (`agents.role_summary`), never per message. The role itself is the full
   persona prompt, and its greetings and rules ("Greet the user warmly…") led to wrong picks. The
   Chief of Staff is marked as the chief, picked only for planning or cross-team asks.
-- **Fast by design.** Reasoning is off for this call (`oneShot({ reasoning: false })` sends
-  `reasoning: { enabled: false }` on OpenRouter; other providers ignore it), and the answer is
-  capped at 200 tokens.
-  - **Measured** with 8 realistic messages against the #marketing team: from 2.6 s p50 / 3.6 s p90
-    and 3–4 of 8 right, down to about 1.2 s / 1.7 s and 7 of 8 right.
-  - **A faster option:** Gemini 3.5 Flash-Lite did it in 0.84 s with the same accuracy, if the
-    fast model is ever changed.
+- **Fast by design.** Measured with 8 realistic messages against the #marketing team: from 2.6 s p50
+  and 3–4 of 8 right (a chat call reading persona prompts) to 0.33 s and 8 of 8 right with the
+  decision model. When the fast model has to answer instead, reasoning is off
+  (`oneShot({ reasoning: false })`) and the answer is capped at 200 tokens: about 1.2 s.
 - **The host picks, not the model.** `lib/routing.ts` turns the scores into replies, per channel:
   - **One agent** (default): the most relevant replies; ties go to the lead.
   - **Every relevant agent**: each relevant one replies, at most 3 per message.
@@ -123,8 +122,8 @@ and `Channel.replyMode` exposes it; `letAgentsDecide` stays in the API for older
 **A reply rule per channel.** Channel settings take an optional rule in plain English, e.g. "Reply
 to bug reports and anything mentioning a competitor" (`channels.reply_rule`, `Channel.replyRule`).
 
-- It's an extra input to the same relevance call: the fast model applies the rule as well as the
-  agents' roles.
+- It's an extra yes/no question in the same relevance call: does the message meet the rule? If not,
+  nobody is picked.
 - With a rule, the call runs even when only the lead could answer.
 - A message outside the rule gets no reply, and a quiet line says so: "No reply: outside this
   channel's reply rule."
@@ -360,8 +359,8 @@ happens silently. Each one has a switch in Settings › General, on by default, 
   Home with "New since you left" pointers to channels you haven't read. Without a model, a plain
   version of the same facts is posted.
 - **"New topic?" hints.** In Home and DMs, once the current topic has 6+ of your messages, a
-  message is checked in the background (`topic-shift-check`) by one fast-model call. Only a clear
-  change of subject (confidence ≥ 0.8) shows a quiet line: "New topic? Start fresh to keep context
+  message is checked in the background (`topic-shift-check`) by one decision-model yes/no. Only a
+  clear change of subject (≥ 0.8) shows a quiet line: "New topic? Start fresh to keep context
   lean". Clicking New topic runs the usual New topic flow with its carry-over (`cutSession`). The
   caps:
   - one hint per topic;
@@ -383,8 +382,9 @@ is on by default: **Track follow-ups** and **Daily check** per agent (`AgentConf
 - **Open loops.** When an agent says "I'll check back when the data's in" or "waiting on Riley's
   answer", it follows up without being asked.
   - After a run in a conversation, the host reads the reply. A plain pattern check comes first, so a
-    reply that promises nothing costs no model call. Only then does the fast model pick out the
-    follow-ups and when they're due.
+    reply that promises nothing costs no model call. Then a decision-model yes/no asks whether the
+    reply really promises a follow-up. Only then does the fast model pick out the follow-ups and
+    when they're due.
   - Each follow-up is a wait (`waits.origin = "loop"`), so it uses the same `wait-runner` function as
     `wait_until`. When it's due, outside your quiet hours, the agent is woken in the same
     conversation to check, nudge or report.
@@ -421,8 +421,8 @@ when to stay quiet, the agent decides what to say, and you decide what changes.
 ## Memory, docs and context
 
 - **Proactive memory.** Agents save lasting facts as they learn them. After each of your messages,
-  a fast model checks for anything they missed and saves up to three new facts, without
-  duplicates. Notes about you are shared by all your agents.
+  a decision-model yes/no asks whether it says anything lasting; only then does the fast model pick
+  out up to three new facts, without duplicates. Notes about you are shared by all your agents.
 - **Living docs.** The Positioning brief and Audience insights are documents the team maintains.
   Agents update one section at a time, citing sources; every save is a version you can revert.
 - **Memory before compaction.** Just before older turns are summarised, the agent gets one silent
@@ -460,20 +460,69 @@ when to stay quiet, the agent decides what to say, and you decide what changes.
 ## Models
 
 OpenRouter, Anthropic or OpenAI-compatible endpoints, each with a fallback chain (overload or
-timeout moves the same call to the next model; refusals never do). A separate **fast model** handles
-background work: routing, page reading, summaries and memory.
+timeout moves the same call to the next model; refusals never do). Three tiers, each matched to the
+job:
 
-A **decision model** answers quick choices and yes/no calls (`decide()` in
-`inngest/decisions.ts`). It asks OpenRouter's Decisions API with short criteria: a `choice`, a
-`noul` (yes/no as 0–1) or a `score`. Decision models answer in about 0.2–0.5s for a tiny fraction
-of a cent, against 1.2–2.6s for a chat call to Haiku, with the same accuracy on our channel
-messages. The default is Liquid d1.2-ultra; Settings offers Liquid d1.2, Jev, or "Use the fast
-model". With no OpenRouter key, an error or a 3s timeout, the same questions go to the fast model
-as one structured call and come back in the same shape. A refusal or a missing answer is never
-treated as "no". First use: before the memory sweep's extraction call, one `noul` asks whether the
-user's message states anything lasting; most messages don't, so extraction is skipped. That gate
-uses `fallback: false`: without the Decisions API it would cost as much as the extraction it
-guards, so extraction just runs as before.
+| Tier | Default | Used for |
+|---|---|---|
+| Agent model | Claude Sonnet 5.5 | Agents' own work: reasoning, tools, writing |
+| Fast model | Claude Haiku 5.5 | Background writing: page reading, summaries, memory facts, briefs |
+| **Decision model** | **Liquid d1.2-ultra** | Quick choices and yes/no calls |
+
+## Decision models: faster and cheaper wherever a choice is enough
+
+Much of what keeps an agent team running isn't writing at all. It's small judgements: who should
+answer this message, is this a new subject, does this reply promise a follow-up, is this report
+urgent? Asking a chat model these questions means paying for it to write a paragraph of JSON, and
+often to reason first. A **decision model** is built for exactly this: give it the situation and the
+options, and it returns a typed answer (a choice with a probability for every option, a yes/no
+as 0–1, or a score) in a fraction of a second.
+
+**Where innbot uses one (`decide()` in `inngest/decisions.ts`):**
+
+| Decision | Question type | Before |
+|---|---|---|
+| Who replies in a channel | `choice` between the agents' one-line descriptions, plus "none" | A chat call to the fast model |
+| Does a message meet the channel's reply rule | `noul` (yes/no) | Part of that chat call |
+| Is this a new subject ("New topic?" hint) | `noul` | A chat call |
+| Does this reply promise a follow-up (open loops) | `noul`, before the extraction call | Extraction on every cue word |
+| Is this routine report worth interrupting you | `noul` | A chat call |
+| Does this message hold anything worth remembering | `noul`, before the memory extraction call | Extraction after every message |
+
+Writing stays with the fast model: routine ideas, briefs, loop details, memory facts.
+
+**What we measured** (8 real channel messages, the real #marketing roster, through OpenRouter):
+
+| | Added delay (p50) | Right agent | Cost per call |
+|---|---|---|---|
+| Before: Haiku chat, full persona prompts | 2.6s | 3–4 of 8 | ~$0.00009 |
+| Haiku chat, reasoning off, one-line descriptions | 1.2s | 8 of 8 | ~$0.00009 |
+| **Liquid d1.2-ultra (Decisions API)** | **0.33s** | **8 of 8** | **~$0.000006** |
+| Jev 1.14 (Decisions API) | 0.20s | 8 of 8 | ~$0.00002 |
+
+Live in the app, a message in #marketing is posted and routed to the right agent in 0.4–0.8s end to
+end, where the routing call alone used to take 2.6s.
+
+**Why it matters**
+
+- **Speed you can feel.** Routing sits in front of every channel reply; cutting it from 2.6s to
+  0.3s means the agent starts working almost as soon as you hit send.
+- **Cost that stays near zero.** Output is free and input is cents per million tokens, so a gate
+  is far cheaper than the call it guards. Gates mean most messages never reach the bigger model:
+  most replies hold no follow-up, and most messages hold nothing worth remembering.
+- **Better answers, not just cheaper ones.** A choice between short descriptions can't wander or
+  invent an agent; probabilities let "every relevant agent" mode take the agents above a cut-off,
+  and "none" is a real option, so small talk wakes nobody.
+- **One small seam.** `decide()` is the only place that knows about the Decisions API. Every caller
+  asks plain questions and gets typed answers.
+
+**Safe by default.** With no OpenRouter key, an error or a 3s timeout, the same questions go to the
+fast model as one structured call and come back in the same shape, so self-hosters with only an
+Anthropic or OpenAI key lose speed, not features. A refusal or a missing answer is never treated as
+"no": routing falls back to the channel's lead, a report interrupts, and extraction just runs. The
+memory gate skips the fallback on purpose, because a chat call there would cost as much as the
+extraction it guards. Settings → Decision model offers Liquid d1.2-ultra (default), Liquid d1.2,
+Jev, or "Use the fast model".
 
 ## Accounts
 
@@ -511,3 +560,6 @@ as a single-user local app.
    link, then reads the inbox without asking, but asks before it sends anything.
 10. **"What did you just do?"** The agent inspects its own run and answers with the real steps and
    timings.
+11. **Decision models in action.** Post "How does Restate position durable execution?" in
+   #marketing: "Sent to @researcher (Websites and competitors)" appears in under a second. Show
+   Settings → Decision model, switch to "Use the fast model", and send again to feel the difference.
