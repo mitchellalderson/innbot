@@ -71,6 +71,8 @@ export const pickRelevant = async (
   timeoutMs = RELEVANCE_TIMEOUT_MS,
   /** The channel's plain-English reply rule, if any: applied as well as the roles. */
   rule?: string | null,
+  /** The last few posts before this one ("slug: text"), so a follow-up goes to who it follows. */
+  recent: string[] = [],
 ): Promise<RelevancePick[] | null> => {
   if (candidates.length === 0) return null;
   const criteria: Record<string, string> = {};
@@ -81,9 +83,15 @@ export const pickRelevant = async (
   try {
     const d = await Promise.race([
       decide({
-        state: text.slice(0, 4000),
+        state: recent.length ? `Recent conversation:\n${recent.join("\n")}\n\nNew message:\n${text.slice(0, 4000)}` : text.slice(0, 4000),
         questions: {
-          reply: { type: "choice", instructions: "Which agent in this team channel should reply to the message?", criteria },
+          reply: {
+            type: "choice",
+            instructions: recent.length
+              ? "Which agent in this team channel should reply to the new message? If it answers or follows up on something an agent just said or asked, pick that agent."
+              : "Which agent in this team channel should reply to the message?",
+            criteria,
+          },
           ...(ruleText ? { rule: { type: "noul" as const, instructions: `Does the message meet this channel's reply rule: "${ruleText}"?` } } : {}),
         },
       }),

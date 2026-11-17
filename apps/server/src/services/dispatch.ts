@@ -1,5 +1,5 @@
 // Delivers a post to the agents that should read it (spec §2.3), starting runs or folding into busy ones.
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { EV, type Autonomy, type MessageEventData, type Post } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { inWs, mine, tenant } from "../db/scope";
@@ -153,7 +153,16 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
       const line = { type: "run.phase" as const, runId: `${ROUTING_PHASE_PREFIX}${post.id}`, channelId: ch.id, agentId: fallback, detail: ROUTING_PHASE_TEXT, startedAt: new Date().toISOString() };
       bus.publish({ ...line, phase: "waiting_agents" });
       try {
-        picks = await pickRelevant(post.text, candidates, undefined, ch.replyRule);
+        // The few posts before this one: a message that answers an agent's question goes to that agent.
+        const before = await d
+          .select({ kind: schema.posts.kind, text: schema.posts.text, authorAgentId: schema.posts.authorAgentId })
+          .from(schema.posts)
+          .where(inWs(schema.posts, eq(schema.posts.channelId, ch.id), lt(schema.posts.id, post.id), inArray(schema.posts.kind, ["user", "agent"])))
+          .orderBy(desc(schema.posts.id))
+          .limit(3);
+        const slugOf = (id: string | null) => candidates.find((c) => c.id === id)?.slug ?? (id ? "another agent" : "user");
+        const recent = before.reverse().map((p) => `${p.kind === "user" ? "user" : slugOf(p.authorAgentId)}: ${p.text.replace(/\s+/g, " ").slice(0, 600)}`);
+        picks = await pickRelevant(post.text, candidates, undefined, ch.replyRule, recent);
       } finally {
         bus.publish({ ...line, phase: "idle", detail: null });
       }

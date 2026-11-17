@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { decideRecipients, parseMentions, type RelevancePick, type RoutingChannel } from "../src/lib/routing";
+import { answerFrom } from "../src/lib/answer";
 import { pickRelevant, type RosterEntry } from "../src/services/router";
 
 const decide = vi.hoisted(() => vi.fn());
@@ -166,5 +167,28 @@ describe("relevance call speed and inputs", () => {
     const c = decide.mock.lastCall![0].questions.reply.criteria;
     expect(c.scout).toBe("Social listening: what people say about us");
     expect(c.chief).toMatch(/^Coordinates the team: planning and cross-team asks only\. Plans/);
+  });
+});
+
+describe("follow-ups in a channel", () => {
+  it("the decision model sees the posts before the message", async () => {
+    decide.mockResolvedValueOnce(chose("analyst", { analyst: 0.8 }));
+    const roster: RosterEntry[] = [{ id: "id-analyst", slug: "analyst", name: "Analyst", about: "Audience insight", quiet: false }];
+    await pickRelevant("sandboxed code execution for agents", roster, 1000, null, ["user: which segments care about sandboxes?", "analyst: Do you mean sandboxed code execution or a staging environment?"]);
+    const call = decide.mock.lastCall![0];
+    expect(call.state).toContain("analyst: Do you mean sandboxed code execution");
+    expect(call.state).toContain("New message:\nsandboxed code execution for agents");
+    expect(call.questions.reply.instructions).toMatch(/follows up on something an agent just said or asked/);
+  });
+});
+
+describe("the reply a run posts", () => {
+  const answer = "Inngest Sandboxes: isolated microVMs for agent code. ".repeat(10).trim();
+  it("keeps the answer when the last turn is only an afterword", () => {
+    expect(answerFrom([answer, "I saved the Sandboxes details to shared memory."], "I saved the Sandboxes details to shared memory.")).toBe(`${answer}\n\nI saved the Sandboxes details to shared memory.`);
+  });
+  it("is just the last turn when that is the answer", () => {
+    expect(answerFrom(["Let me look that up.", answer], answer)).toBe(answer);
+    expect(answerFrom(["Checking.", "Short answer."], "Short answer.")).toBe("Short answer.");
   });
 });
