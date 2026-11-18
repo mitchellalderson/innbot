@@ -461,7 +461,16 @@ export const worker = agents.agent(
       }),
     };
 
-    for await (const batch of inbox.batches({ max: 20 })) {
+    // Only messages addressed to this conversation belong to this run. With parallel hand-offs from
+    // one parent run, the inbox can also hold a sibling delegate's message (all agents share one
+    // Inngest agent); folding it in would close the sibling's run and show this agent its brief.
+    const forThisThread = (m: unknown) => {
+      const p = MessageEventData.safeParse((m as { data?: unknown }).data);
+      return !p.success || p.data.conversationId === ctx.conv.id;
+    };
+    for await (const allInBatch of inbox.batches({ max: 20 })) {
+      const batch = (allInBatch as unknown[]).filter(forThisThread) as typeof allInBatch;
+      if ((batch as unknown[]).length === 0) continue;
       batchNo++;
       // A later batch is about its own messages: who sent them, where an answer goes back to, the
       // hop count and the run row they opened (not the first event's).
@@ -504,7 +513,8 @@ export const worker = agents.agent(
         return parsed;
       };
       for (const m of batch) noteUser(m);
-      const steer = (drained: AgentEvent[]) => {
+      const steer = (all: AgentEvent[]) => {
+        const drained = all.filter(forThisThread);
         for (const m of drained) {
           const parsed = noteUser(m);
           if (parsed.success && parsed.data.runId !== runId) foldedRunIds.add(parsed.data.runId);
