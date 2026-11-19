@@ -110,6 +110,16 @@ describe("the team", () => {
     const out = await removeAgents("a", m.id, others.slice(0, 2));
     expect(out.status).toBe(200);
     expect(out.json.memberAgentIds).toHaveLength(m.memberAgentIds.length - 2);
+
+    // Adding them back at once posts one note for both.
+    const res = await app.request(`/api/channels/${m.id}/members`, {
+      method: "POST",
+      headers: { authorization: "Bearer a", "content-type": "application/json" },
+      body: JSON.stringify({ agentIds: others.slice(0, 2) }),
+    });
+    expect(((await res.json()) as any).memberAgentIds).toHaveLength(m.memberAgentIds.length);
+    const notes = await withActor(A, () => db().select().from(schema.posts).where(inWs(schema.posts, eq(schema.posts.channelId, m.id), eq(schema.posts.kind, "system"))));
+    expect(notes.filter((n) => / and .* joined$/.test(n.text))).toHaveLength(1);
   });
 
   it("has one Positioning brief", async () => {

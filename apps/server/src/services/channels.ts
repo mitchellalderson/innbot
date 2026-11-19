@@ -271,20 +271,29 @@ export const updatePost = async (id: string, patch: Partial<typeof schema.posts.
 export const systemNote = (channelId: string, text: string, extra: Partial<NewPost> = {}) =>
   createPost({ channelId, kind: "system", text, ...extra });
 
-/** Adds an agent to a channel with a "Name joined" note. No-op if already a member. */
-export const joinChannel = async (channelId: string, agentId: string) => {
+/** "Scout", "Scout and Researcher", "Scout, Researcher and Analyst". */
+const nameList = (names: string[]) => (names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/** Adds agents to a channel with one "X and Y joined" note. Ones already in are skipped. Returns how many joined. */
+export const joinChannels = async (channelId: string, agentIds: string[]) => {
   const d = db();
-  const existing = await d
-    .select()
-    .from(schema.channelMembers)
-    .where(inWs(schema.channelMembers, eq(schema.channelMembers.channelId, channelId), eq(schema.channelMembers.agentId, agentId)));
-  if (existing.length > 0) return false;
-  await d.insert(schema.channelMembers).values({ ...tenant(), channelId, agentId }).onConflictDoNothing();
-  const [agent] = await d.select().from(schema.agents).where(inWs(schema.agents, eq(schema.agents.id, agentId)));
-  await systemNote(channelId, `${agent?.name ?? "An agent"} joined`);
+  const M = schema.channelMembers;
+  const ids = [...new Set(agentIds)];
+  if (!ids.length) return 0;
+  const added = await d
+    .insert(M)
+    .values(ids.map((agentId) => ({ ...tenant(), channelId, agentId })))
+    .onConflictDoNothing()
+    .returning({ agentId: M.agentId });
+  if (!added.length) return 0;
+  const rows = await d.select({ id: schema.agents.id, name: schema.agents.name }).from(schema.agents).where(inWs(schema.agents, inArray(schema.agents.id, added.map((a) => a.agentId))));
+  await systemNote(channelId, `${nameList(ids.filter((id) => added.some((a) => a.agentId === id)).map((id) => rows.find((r) => r.id === id)?.name ?? "An agent"))} joined`);
   await publishChannel(channelId);
-  return true;
+  return added.length;
 };
+
+/** Adds one agent to a channel with a "Name joined" note. No-op if already a member. */
+export const joinChannel = async (channelId: string, agentId: string) => (await joinChannels(channelId, [agentId])) > 0;
 
 /** Takes agents out of a channel, with one "X and Y left" note. Returns how many left. */
 export const leaveChannel = async (channelId: string, agentIds: string[]) => {
@@ -293,8 +302,7 @@ export const leaveChannel = async (channelId: string, agentIds: string[]) => {
   const gone = await d.delete(M).where(inWs(M, eq(M.channelId, channelId), inArray(M.agentId, agentIds))).returning({ agentId: M.agentId });
   if (!gone.length) return 0;
   const names = (await d.select({ name: schema.agents.name }).from(schema.agents).where(inWs(schema.agents, inArray(schema.agents.id, gone.map((g) => g.agentId))))).map((a) => a.name);
-  const list = names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-  await systemNote(channelId, `${list} left`);
+  await systemNote(channelId, `${nameList(names)} left`);
   await publishChannel(channelId);
   return gone.length;
 };

@@ -131,7 +131,8 @@ export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boole
 }
 
 /** + Agent: a searchable checklist with Select all and bulk add (§9). */
-function AddAgents({ channel }: { channel: Channel }) {
+/** Pick several agents (or Select all) and add them in one go. In the header and the channel panel. */
+export function AddAgents({ channel, label = "Agent" }: { channel: Channel; label?: string }) {
   const agents = useApp((s) => s.agents);
   const order = useApp((s) => s.agentOrder);
   const [open, setOpen] = useState(false);
@@ -157,7 +158,9 @@ function AddAgents({ channel }: { channel: Channel }) {
     try {
       const c = await api.addMembers({ params: { id: channel.id }, body: { agentIds: picked } });
       useApp.setState((s) => ({ channels: { ...s.channels, [c.id]: c } }));
+      toast({ kind: "done", text: picked.length === 1 ? `Added ${agents[picked[0]!]?.name ?? "the agent"}` : `Added ${picked.length} agents` });
       setPicked([]);
+      setQ("");
       setOpen(false);
     } catch {
       toast({ kind: "error", text: "Couldn't add agents." });
@@ -178,7 +181,7 @@ function AddAgents({ channel }: { channel: Channel }) {
           setOpen(!open);
         }}
       >
-        <Plus size={14} strokeWidth={1.75} /> Agent
+        <Plus size={14} strokeWidth={1.75} /> {label}
       </button>
       {open &&
         createPortal(

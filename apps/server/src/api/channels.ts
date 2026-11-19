@@ -17,6 +17,7 @@ import {
   getOwnChannelRow,
   isTeamChannel,
   joinChannel,
+  joinChannels,
   leaveChannel,
   listChannels,
   peopleIn,
@@ -93,7 +94,7 @@ export const channelsApi = new Hono()
       .where(editable(schema.channels, eq(schema.channels.id, id)));
     // Making an agent lead makes it join.
     if (b.leadAgentId) await joinChannel(id, b.leadAgentId);
-    for (const m of b.memberAgentIds ?? []) if (await getAgentRow(m)) await joinChannel(id, m);
+    if (b.memberAgentIds?.length) await joinChannels(id, b.memberAgentIds);
     if (b.memberUserIds?.length) await invite(id, b.memberUserIds);
     await publishChannel(id);
     return c.json(await getChannel(id));
@@ -103,7 +104,7 @@ export const channelsApi = new Hono()
     const b = await body(c, z.object({ agentIds: z.array(z.string()) }));
     if (!(await getChannelRow(id))) throw notFound("Channel");
     await checkAgents(b.agentIds);
-    for (const a of b.agentIds) await joinChannel(id, a);
+    await joinChannels(id, b.agentIds);
     return c.json(await getChannel(id));
   })
   // Several agents out at once. The channel's editors remove anyone; others only agents they own.

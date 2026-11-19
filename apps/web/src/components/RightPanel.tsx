@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronRight, Copy, Folder, Pencil, Plus, Star, X } from "lu
 import type { Channel, Memory } from "@innbot/shared";
 import { api, ApiError, callGap, type RouteRes } from "../lib/api";
 import { toast } from "./Toasts";
+import { AddAgents } from "./ChannelHeader";
 import { useShallow } from "zustand/react/shallow";
 import { loadRoutines, useApp } from "../store/app";
 import { openChannel, openPanel, useUI } from "../store/ui";
@@ -286,11 +287,14 @@ function MembersSection({ channel, members }: { channel: Channel; members: strin
       title="Members"
       count={members.length}
       action={
-        removable.length > 0 ? (
-          <Button size="sm" variant="ghost" onClick={() => (selecting ? done() : setSelecting(true))}>
-            {selecting ? "Cancel" : "Select"}
-          </Button>
-        ) : undefined
+        <span className="flex items-center gap-1">
+          {channel.kind === "topic" && !selecting && <AddAgents channel={channel} label="Add" />}
+          {removable.length > 0 && (
+            <Button size="sm" variant="ghost" onClick={() => (selecting ? done() : setSelecting(true))}>
+              {selecting ? "Cancel" : "Select"}
+            </Button>
+          )}
+        </span>
       }
     >
       {selecting && (
