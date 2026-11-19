@@ -14,6 +14,24 @@ import { saveFacts } from "../src/services/memorySweep";
 import { getDocRow } from "../src/services/docs";
 import { adoptTeam } from "../src/seed/adoptTeam";
 import { seed } from "../src/seed/seed";
+import { createApp } from "../src/app";
+
+const app = createApp({
+  authMode: "clerk",
+  verify: async (req) => {
+    const sub = req.headers.get("authorization")?.replace(/^Bearer /, "");
+    return sub ? { sub, orgId: null, orgRole: null, orgSlug: null } : null;
+  },
+  resolve: async (c) => (c.sub === "a" ? A : B),
+});
+const removeAgents = async (as: "a" | "b", channelId: string, agentIds: string[]) => {
+  const res = await app.request(`/api/channels/${channelId}/members/remove`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${as}`, "content-type": "application/json" },
+    body: JSON.stringify({ agentIds }),
+  });
+  return { status: res.status, json: (await res.json()) as any };
+};
 
 vi.mock("../src/inngest/client", async (orig) => ({ ...(await orig<object>()), send: vi.fn(async () => {}) }));
 
@@ -82,6 +100,16 @@ describe("the team", () => {
     expect(own.length).toBeGreaterThan(0);
     expect(seenByBob.map((r) => r.id).sort()).toEqual(own.map((r) => r.id).sort());
     expect(await withActor(B, () => getRoutineRow(own[0]!.id))).toBeNull();
+  });
+
+  it("removes several agents from a channel at once; never the lead; members only their own", async () => {
+    const m = await marketingOf(A);
+    const others = m.memberAgentIds.filter((id) => id !== m.leadAgentId);
+    expect((await removeAgents("b", m.id, [others[0]!])).status).toBe(403); // Bob isn't an admin
+    expect((await removeAgents("a", m.id, [m.leadAgentId!])).status).toBe(400);
+    const out = await removeAgents("a", m.id, others.slice(0, 2));
+    expect(out.status).toBe(200);
+    expect(out.json.memberAgentIds).toHaveLength(m.memberAgentIds.length - 2);
   });
 
   it("has one Positioning brief", async () => {

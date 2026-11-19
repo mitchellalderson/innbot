@@ -286,6 +286,19 @@ export const joinChannel = async (channelId: string, agentId: string) => {
   return true;
 };
 
+/** Takes agents out of a channel, with one "X and Y left" note. Returns how many left. */
+export const leaveChannel = async (channelId: string, agentIds: string[]) => {
+  const d = db();
+  const M = schema.channelMembers;
+  const gone = await d.delete(M).where(inWs(M, eq(M.channelId, channelId), inArray(M.agentId, agentIds))).returning({ agentId: M.agentId });
+  if (!gone.length) return 0;
+  const names = (await d.select({ name: schema.agents.name }).from(schema.agents).where(inWs(schema.agents, inArray(schema.agents.id, gone.map((g) => g.agentId))))).map((a) => a.name);
+  const list = names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  await systemNote(channelId, `${list} left`);
+  await publishChannel(channelId);
+  return gone.length;
+};
+
 export const timelinePosts = async (channelId: string, before: string | null, limit: number) => {
   const where = before
     ? inWs(schema.posts, eq(schema.posts.channelId, channelId), lt(schema.posts.id, before))

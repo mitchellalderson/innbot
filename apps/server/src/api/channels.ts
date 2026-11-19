@@ -17,6 +17,7 @@ import {
   getOwnChannelRow,
   isTeamChannel,
   joinChannel,
+  leaveChannel,
   listChannels,
   peopleIn,
   publishChannel,
@@ -103,6 +104,20 @@ export const channelsApi = new Hono()
     if (!(await getChannelRow(id))) throw notFound("Channel");
     await checkAgents(b.agentIds);
     for (const a of b.agentIds) await joinChannel(id, a);
+    return c.json(await getChannel(id));
+  })
+  // Several agents out at once. The channel's editors remove anyone; others only agents they own.
+  .post("/channels/:id/members/remove", async (c) => {
+    const id = c.req.param("id");
+    const b = await body(c, z.object({ agentIds: z.array(z.string()).min(1).max(50) }));
+    const ch = await getChannelRow(id);
+    if (!ch || ch.kind !== "topic") throw notFound("Channel");
+    if (b.agentIds.includes(ch.leadAgentId ?? "")) throw bad("Pick a new lead before removing the current one.");
+    if (!(await getOwnChannelRow(id))) {
+      const mineIds = new Set((await db().select({ id: schema.agents.id }).from(schema.agents).where(mine(schema.agents))).map((a) => a.id));
+      if (b.agentIds.some((a) => !mineIds.has(a))) throw new HttpError(403, "forbidden", "You can only remove your own agents from this channel.");
+    }
+    await leaveChannel(id, b.agentIds);
     return c.json(await getChannel(id));
   })
   .get("/people", async (c) => c.json(await listPeople()))

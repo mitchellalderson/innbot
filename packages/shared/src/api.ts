@@ -253,6 +253,8 @@ export const routes = {
   createChannel: { method: "POST", path: "/channels", body: CreateChannelBody, res: Channel },
   updateChannel: { method: "PATCH", path: "/channels/:id", body: UpdateChannelBody, res: Channel },
   addMembers: { method: "POST", path: "/channels/:id/members", body: z.object({ agentIds: z.array(z.string()) }), res: Channel },
+  /** Additive: takes several agents out of a topic channel at once. Not the lead (pick a new one first). */
+  removeMembers: { method: "POST", path: "/channels/:id/members/remove", body: z.object({ agentIds: z.array(z.string()).min(1) }), res: Channel },
   timeline: { method: "GET", path: "/channels/:id/timeline", res: TimelineResponse },
   sendMessage: { method: "POST", path: "/channels/:id/messages", body: SendMessageBody, res: SendMessageResponse },
   newTopic: { method: "POST", path: "/channels/:id/new-topic", res: z.object({ ok: z.boolean() }) },

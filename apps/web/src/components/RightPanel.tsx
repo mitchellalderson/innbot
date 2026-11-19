@@ -3,7 +3,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronRight, Copy, Folder, Pencil, Plus, Star, X } from "lucide-react";
 import type { Channel, Memory } from "@innbot/shared";
-import { api, callGap, type RouteRes } from "../lib/api";
+import { api, ApiError, callGap, type RouteRes } from "../lib/api";
+import { toast } from "./Toasts";
 import { useShallow } from "zustand/react/shallow";
 import { loadRoutines, useApp } from "../store/app";
 import { openChannel, openPanel, useUI } from "../store/ui";
@@ -245,6 +246,100 @@ function runDot(s: string) {
 
 // ---- Channel side panel ----------------------------------------------------------------------
 
+/**
+ * The channel's agents. "Select" turns the list into checkboxes to take several out at once. The
+ * channel's editors can remove any agent but the lead; everyone else only their own agents.
+ */
+function MembersSection({ channel, members }: { channel: Channel; members: string[] }) {
+  const agents = useApp((s) => s.agents);
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const canRemove = (id: string) => {
+    const a = agents[id];
+    if (!a || id === channel.leadAgentId) return false;
+    return channel.canEdit !== false || (a.access === "owner" && !a.team);
+  };
+  const removable = channel.kind === "topic" ? members.filter(canRemove) : [];
+  const allPicked = removable.length > 0 && removable.every((id) => picked.includes(id));
+  const toggle = (id: string) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
+  const done = () => {
+    setSelecting(false);
+    setPicked([]);
+  };
+  const remove = async () => {
+    setBusy(true);
+    try {
+      const c = await api.removeMembers({ params: { id: channel.id }, body: { agentIds: picked } });
+      useApp.setState((s) => ({ channels: { ...s.channels, [c.id]: c } }));
+      toast({ kind: "done", text: picked.length === 1 ? `Removed ${agents[picked[0]!]?.name ?? "the agent"}` : `Removed ${picked.length} agents` });
+      done();
+    } catch (e) {
+      toast({ kind: "error", text: e instanceof ApiError ? e.message : "Couldn't remove them." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section
+      title="Members"
+      count={members.length}
+      action={
+        removable.length > 0 ? (
+          <Button size="sm" variant="ghost" onClick={() => (selecting ? done() : setSelecting(true))}>
+            {selecting ? "Cancel" : "Select"}
+          </Button>
+        ) : undefined
+      }
+    >
+      {selecting && (
+        <label className="-mx-1 flex h-row cursor-pointer items-center gap-2 rounded-md px-1 text-sm text-muted hover:bg-surface-1 touch:h-[44px]">
+          <input type="checkbox" className="accent-[var(--accent)]" checked={allPicked} onChange={() => setPicked(allPicked ? [] : removable)} />
+          Select all
+        </label>
+      )}
+      <ul className="-mx-1">
+        {members.map((id) => {
+          const a = agents[id];
+          if (!a) return null;
+          const inner = (
+            <>
+              <Avatar name={a.name} avatar={a.avatar} status={a.status} ring="var(--bg)" />
+              <span className="text-text">{a.name}</span>
+              {id === channel.leadAgentId && (
+                <span className="inline-flex items-center gap-1 text-xs text-subtle">
+                  <Star size={12} strokeWidth={1.75} className="text-waiting-text" /> Lead
+                </span>
+              )}
+              <span className="ml-auto text-xs text-subtle">{a.status === "working" ? "Working" : ""}</span>
+            </>
+          );
+          return (
+            <li key={id}>
+              {selecting ? (
+                <label className={cx("flex h-row w-full items-center gap-2 rounded-md px-1 text-sm touch:h-[44px]", canRemove(id) ? "cursor-pointer hover:bg-surface-1" : "opacity-60")}>
+                  <input type="checkbox" className="accent-[var(--accent)]" disabled={!canRemove(id)} checked={picked.includes(id)} onChange={() => toggle(id)} aria-label={`Select ${a.name}`} />
+                  {inner}
+                </label>
+              ) : (
+                <button type="button" onClick={() => openChannel(a.dmChannelId)} className="flex h-row w-full items-center gap-2 rounded-md px-1 text-left text-sm hover:bg-surface-1 touch:h-[44px]">
+                  {inner}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {selecting && (
+        <Button variant="danger" size="sm" className="mt-2 w-full" disabled={!picked.length} loading={busy} onClick={() => void remove()}>
+          {picked.length ? `Remove ${picked.length} from #${channel.slug}` : "Remove"}
+        </Button>
+      )}
+    </Section>
+  );
+}
+
 function ChannelPanel({ channel, onClose }: { channel: Channel; onClose: () => void }) {
   const agents = useApp((s) => s.agents);
   const routines = useApp(useShallow((s) => Object.values(s.routines).filter((r) => r.postToChannelId === channel.id)));
@@ -257,28 +352,7 @@ function ChannelPanel({ channel, onClose }: { channel: Channel; onClose: () => v
       <PanelHead title={`#${channel.slug}`} onClose={onClose} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {channel.instructions && <p className="border-b border-subtle px-4 py-3 text-sm text-muted">{channel.instructions}</p>}
-        <Section title="Members" count={members.length}>
-          <ul className="-mx-1">
-            {members.map((id) => {
-              const a = agents[id];
-              if (!a) return null;
-              return (
-                <li key={id}>
-                  <button type="button" onClick={() => openChannel(a.dmChannelId)} className="flex h-row w-full items-center gap-2 rounded-md px-1 text-left text-sm hover:bg-surface-1 touch:h-[44px]">
-                    <Avatar name={a.name} avatar={a.avatar} status={a.status} ring="var(--bg)" />
-                    <span className="text-text">{a.name}</span>
-                    {id === channel.leadAgentId && (
-                      <span className="inline-flex items-center gap-1 text-xs text-subtle">
-                        <Star size={12} strokeWidth={1.75} className="text-waiting-text" /> Lead
-                      </span>
-                    )}
-                    <span className="ml-auto text-xs text-subtle">{a.status === "working" ? "Working" : ""}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </Section>
+        <MembersSection channel={channel} members={members} />
         <Section
           title="Routines posting here"
           count={routines.length}
