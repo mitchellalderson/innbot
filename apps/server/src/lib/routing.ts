@@ -55,6 +55,8 @@ export interface RoutingDecision {
   reasons: Record<string, string>;
   /** Nobody replies because the message is outside the channel's reply rule. */
   outsideRule?: boolean;
+  /** Nobody replies because the relevance call found nothing here for any agent (small talk, off-topic). */
+  nothingFit?: boolean;
 }
 
 /**
@@ -117,7 +119,13 @@ export const decideRecipients = (
       out.outsideRule = true;
       return out;
     }
-    // Nothing fit, or the call failed: the lead answers, unless it only replies when @mentioned.
+    // The call answered and nothing fits any agent: nobody is forced to reply, not even the lead.
+    if (picks !== null) {
+      out.nothingFit = true;
+      return out;
+    }
+    // The call failed or wasn't needed (only the lead could answer): the lead answers, unless it only
+    // replies when @mentioned.
     const fallback = ch.leadAgentId ?? ch.defaultAgentId;
     if (!quiet.has(fallback)) out.wake.push({ agentId: fallback, hops: 0 });
     return out;

@@ -58,9 +58,10 @@ describe("reply when relevant", () => {
     const d = decideRecipients(ch, user(), 0, [pick("a", 1), pick("b", 3), pick("x", 3), pick("c", 2), pick("d", 2)]);
     expect(ids(d)).toEqual(["b", "c", "d"]);
   });
-  it("a failed or empty call falls back to the lead", () => {
+  it("a failed call falls back to the lead; a clear \"none\" means nobody replies", () => {
     expect(ids(decideRecipients(topic(), user(), 0, null))).toEqual(["lead"]);
-    expect(ids(decideRecipients(topic(), user(), 0, []))).toEqual(["lead"]);
+    const none = decideRecipients(topic(), user(), 0, []);
+    expect([ids(none), none.nothingFit]).toEqual([[], true]);
   });
   it("an agent with it off replies only when @mentioned, even as lead", () => {
     const ch = topic({ quietIds: ["a", "lead"] });

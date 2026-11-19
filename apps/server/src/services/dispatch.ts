@@ -214,6 +214,8 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
   // Every member replies only when @mentioned: say so once per message rather than go silent.
   if (decision.outsideRule) {
     await systemNote(ch.id, "No reply: outside this channel's reply rule. @mention an agent to ask anyway.");
+  } else if (decision.nothingFit) {
+    await systemNote(ch.id, "No reply: nothing here for the team. @mention an agent to ask anyway.");
   } else if (from === "user" && ch.kind === "topic" && people <= 1 && decision.wake.length === 0 && post.mentions.length === 0) {
     await systemNote(ch.id, "Nobody here replies unless @mentioned.");
   }
