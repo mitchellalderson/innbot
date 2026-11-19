@@ -5,7 +5,8 @@ import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { COMPOSIO_KEY_NAME, sharedComposioOn } from "../../services/sharedComposio";
 import { db, schema } from "../../db/client";
-import { inWs, mine as mineOf, tenant, visible } from "../../db/scope";
+import { inWs, mine as mineOf, ours, tenant, visible } from "../../db/scope";
+import { workMemoryOwner } from "../../services/teamMemory";
 import { mentionableAgents } from "../../services/agents";
 import { eventActor, me } from "../../lib/tenant";
 import { bus } from "../../lib/bus";
@@ -112,7 +113,7 @@ export const searchHistory: ToolSpec<{ query: string; channel?: string; limit?: 
       .limit(input.limit ?? 15);
     // Reading a tainted post taints the reader (§2.7).
     if (rows.some((r) => r.tainted)) await taint(c);
-    const agents = await db().select().from(schema.agents).where(mineOf(schema.agents));
+    const agents = await db().select().from(schema.agents).where(inWs(schema.agents));
     return rows.map((r) => ({
       at: r.createdAt.toISOString(),
       channel: chans.find((x) => x!.id === r.channelId)?.slug ?? "dm",
@@ -155,7 +156,8 @@ export const memorySave: ToolSpec<{ text: string; about?: "user" | "work"; share
     } else {
       const shared = input.shared ?? c.run.config.memoryMode === "shared";
       id = newId("mem");
-      await d.insert(schema.memories).values({ ...tenant(), userId: me(), id, scope: shared ? "shared" : "agent_private", agentId: c.run.agent.id, text: input.text, unverified });
+      // Learned in a team channel: team memory, recalled by everyone's runs. In a DM: the person's own.
+      await d.insert(schema.memories).values({ ...tenant(), userId: await workMemoryOwner(c.run.channel.id), id, scope: shared ? "shared" : "agent_private", agentId: c.run.agent.id, text: input.text, unverified });
     }
     await appendLedger({ kind: "memory_write", summary: `${c.run.agent.name} saved a memory${unverified ? " (unverified)" : ""}`, actor: c.run.agent.slug, ref: { type: "memory", id } });
     await createPost({ channelId: c.run.channel.id, kind: "system", text: `${c.run.agent.name} saved a memory`, runId: c.runId });
@@ -175,10 +177,11 @@ export const memorySearch: ToolSpec<{ query: string }> = {
       .select()
       .from(schema.memories)
       .where(
-        mineOf(
+        ours(
           schema.memories,
           or(
-            inArray(schema.memories.scope, ["shared", "user_profile"]),
+            eq(schema.memories.scope, "shared"),
+            and(eq(schema.memories.scope, "user_profile"), eq(schema.memories.userId, me())),
             and(eq(schema.memories.scope, "agent_private"), eq(schema.memories.agentId, c.run.agent.id)),
             and(eq(schema.memories.scope, "agent_profile"), eq(schema.memories.agentId, c.run.agent.id)),
           ),

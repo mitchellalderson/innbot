@@ -1,11 +1,15 @@
 // First-boot seed (idempotent): the marketing showcase team, #marketing, its paused routines and the two
-// living docs. On an existing database it adds only what's missing, and upgrades seeded text (personas,
-// routine prompts, channel instructions) only where it is still exactly what an earlier seed wrote.
+// living docs. They belong to the workspace, not a person: the first member in seeds them, everyone
+// after joins the same team (each with their own Home and DMs). On an existing database it adds only
+// what's missing, and upgrades seeded text (personas, routine prompts, channel instructions) only where
+// it is still exactly what an earlier seed wrote.
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db/client";
-import { mine, owned, tenant } from "../db/scope";
+import { inWs, TEAM_OWNER, tenant } from "../db/scope";
+import { actor, withActor } from "../lib/tenant";
+import { adoptTeam } from "./adoptTeam";
 import { newId } from "../lib/ids";
-import { configAt, createAgent, defaultAgentRow, updateAgentConfig } from "../services/agents";
+import { configAt, createAgent, updateAgentConfig } from "../services/agents";
 import { getPackageRow, seedConnectors } from "../services/connectors";
 import { seedSkills } from "../services/skills";
 import { createDoc } from "../services/docs";
@@ -144,18 +148,40 @@ const CHIEF = {
 const OLD_HOME_PERSONA =
   "You are Home, the user's main agent in innbot. You help with anything, and you route specialist work to the right teammate: Scout for social listening, Researcher for competitors and websites, Strategist for positioning, Analyst for audience insight.";
 
+/** The team's agent with this slug (or the team's Chief of Staff). */
+const teamAgent = async (slug: string | null) => {
+  const A = schema.agents;
+  const [row] = await db()
+    .select()
+    .from(A)
+    .where(inWs(A, eq(A.ownerUserId, TEAM_OWNER), eq(A.deleted, false), slug ? eq(A.slug, slug) : eq(A.isDefault, true)));
+  return row ?? null;
+};
+
 /**
- * Seeds the current actor's starter team in the current workspace (onboarding, and upgrades at boot).
+ * Seeds the workspace's starter team, or joins the current member to it (onboarding, and upgrades at
+ * boot). It writes the team's rows, so it runs with admin rights whoever the member is.
  * Built-in connectors are per workspace and pre-approved.
  */
-export const seed = async () => {
+export const seed = () => withActor({ ...actor(), role: "owner" }, seedTeam);
+
+const seedTeam = async () => {
   const d = db();
   await updateSettings(await getSettings());
+  const tz0 = (await getSettings()).timezone;
+  // Workspaces seeded per person before the team was shared: fold the copies into one team.
+  await adoptTeam({
+    slugs: TEAM.map((t) => t.slug),
+    channelSlug: "marketing",
+    docSlugs: DOCS.map((x) => x.slug),
+    seededRoutineNames: routinesFor({}, tz0).map((r) => r.name),
+  });
 
-  let home = await defaultAgentRow();
+  let home = await teamAgent(null);
   const newWorkspace = !home;
   if (!home) {
     await createAgent({
+      team: true,
       name: CHIEF.name,
       slug: CHIEF.slug,
       isDefault: true,
@@ -163,23 +189,23 @@ export const seed = async () => {
       config: { persona: CHIEF.persona },
       actor: "seed",
     });
-    home = (await defaultAgentRow())!;
+    home = (await teamAgent(null))!;
   } else if (home.name === "Home" && home.slug === "home") {
     // Earlier installs seeded the default agent as "Home". Rename it, and replace the persona only
     // if the user never edited it.
     const cfg = await configAt(home.id, home.configVersion);
-    await d.update(schema.agents).set({ slug: CHIEF.slug }).where(mine(schema.agents, eq(schema.agents.id, home.id)));
+    await d.update(schema.agents).set({ slug: CHIEF.slug }).where(inWs(schema.agents, eq(schema.agents.id, home.id)));
     await updateAgentConfig(
       home.id,
       cfg?.persona === OLD_HOME_PERSONA ? { persona: CHIEF.persona } : {},
       { name: CHIEF.name, description: CHIEF.description },
     );
-    home = (await defaultAgentRow())!;
+    home = (await teamAgent(null))!;
   }
 
   const ids: Record<string, string> = {};
   for (const t of TEAM) {
-    const [existing] = await d.select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.slug, t.slug)));
+    const existing = await teamAgent(t.slug);
     if (existing) {
       ids[t.slug] = existing.id;
       // Upgrade the persona only if the user never edited it.
@@ -187,15 +213,17 @@ export const seed = async () => {
       if (cfg && cfg.persona !== t.persona && t.previous.includes(cfg.persona)) await updateAgentConfig(existing.id, { persona: t.persona });
       continue;
     }
-    const a = await createAgent({ name: t.name, slug: t.slug, starter: t.starter, description: t.description, config: { persona: t.persona }, actor: "seed" });
+    const a = await createAgent({ team: true, name: t.name, slug: t.slug, starter: t.starter, description: t.description, config: { persona: t.persona }, actor: "seed" });
     ids[t.slug] = a.id;
   }
 
-  let [marketing] = await d.select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.slug, "marketing")));
+  const C = schema.channels;
+  let [marketing] = await d.select().from(C).where(inWs(C, eq(C.ownerUserId, TEAM_OWNER), eq(C.slug, "marketing")));
   if (!marketing) {
     const id = newId("chn");
     await d.insert(schema.channels).values({
-      ...owned(),
+      ...tenant(),
+      ownerUserId: TEAM_OWNER,
       id,
       kind: "topic",
       slug: "marketing",
@@ -205,20 +233,21 @@ export const seed = async () => {
       agentWakes: true,
     });
     for (const m of [home.id, ...Object.values(ids)]) await d.insert(schema.channelMembers).values({ ...tenant(), channelId: id, agentId: m }).onConflictDoNothing();
-    [marketing] = await d.select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.id, id)));
+    [marketing] = await d.select().from(C).where(inWs(C, eq(C.id, id)));
   } else if (marketing.instructions === MARKETING_INSTRUCTIONS_V1) {
-    await d.update(schema.channels).set({ instructions: MARKETING_INSTRUCTIONS }).where(mine(schema.channels, eq(schema.channels.id, marketing.id)));
+    await d.update(C).set({ instructions: MARKETING_INSTRUCTIONS }).where(inWs(C, eq(C.id, marketing.id)));
   }
 
-  // Routines: add the missing ones (paused). A seeded routine the user deleted counts as present.
+  // Routines: add the missing ones (paused), once per workspace. A seeded routine someone deleted
+  // counts as present. The member who seeds them owns them (their keys run them).
   const tz = (await getSettings()).timezone;
   for (const r of routinesFor(ids, tz)) {
     const [existing] = await d
       .select()
       .from(schema.routines)
-      .where(mine(schema.routines, eq(schema.routines.agentId, r.agentId), eq(schema.routines.name, r.name)));
+      .where(inWs(schema.routines, eq(schema.routines.agentId, r.agentId), eq(schema.routines.name, r.name)));
     if (existing) {
-      if (r.previous.includes(existing.prompt)) await d.update(schema.routines).set({ prompt: r.prompt }).where(mine(schema.routines, eq(schema.routines.id, existing.id)));
+      if (r.previous.includes(existing.prompt)) await d.update(schema.routines).set({ prompt: r.prompt }).where(inWs(schema.routines, eq(schema.routines.id, existing.id)));
       continue;
     }
     await createRoutineRow({ agentId: r.agentId, name: r.name, prompt: r.prompt, trigger: r.trigger, postToChannelId: marketing!.id, paused: true });
@@ -226,7 +255,7 @@ export const seed = async () => {
 
   // Living docs: created once, never overwritten.
   for (const doc of DOCS) {
-    await createDoc({ slug: doc.slug, title: doc.title, body: doc.body, ownerAgentId: ids[doc.owner] ?? null, author: "seed", note: "Section skeleton" });
+    await createDoc({ team: true, slug: doc.slug, title: doc.title, body: doc.body, ownerAgentId: ids[doc.owner] ?? null, author: "seed", note: "Section skeleton" });
   }
 
   await seedConnectors().catch((err) => console.warn("[seed] connectors:", (err as Error).message));

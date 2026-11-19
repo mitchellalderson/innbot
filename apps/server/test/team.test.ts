@@ -1,0 +1,103 @@
+// One team per workspace: the starter agents, #marketing and the living docs belong to the workspace.
+// Alice (owner) and Bob (member) share them, each with their own DM; only admins change them; what
+// agents learn in the team channel is team memory, what Bob says in his DM stays his. Earlier installs
+// seeded a copy per person: those fold into one team. No network, model or Dev Server.
+import { eq } from "drizzle-orm";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { db, initDb, schema } from "../src/db/client";
+import { inWs } from "../src/db/scope";
+import { withActor, type Actor } from "../src/lib/tenant";
+import { createAgent, defaultAgentRow, getAgent, listAgentRows, updateAgentConfig } from "../src/services/agents";
+import { getChannel, listChannels } from "../src/services/channels";
+import { saveFacts } from "../src/services/memorySweep";
+import { getDocRow } from "../src/services/docs";
+import { adoptTeam } from "../src/seed/adoptTeam";
+import { seed } from "../src/seed/seed";
+
+vi.mock("../src/inngest/client", async (orig) => ({ ...(await orig<object>()), send: vi.fn(async () => {}) }));
+
+const A: Actor = { orgId: "ws_team", userId: "usr_alice", role: "owner" };
+const B: Actor = { orgId: "ws_team", userId: "usr_bob", role: "member" };
+
+const scoutOf = (a: Actor) => withActor(a, async () => (await listAgentRows()).find((r) => r.slug === "scout" && !r.archived)!);
+const marketingOf = (a: Actor) => withActor(a, async () => (await listChannels()).find((c) => c.slug === "marketing")!);
+
+beforeAll(async () => {
+  await initDb({ url: "memory://" });
+  for (const [a, at] of [[A, 1], [B, 2]] as const) {
+    await db().insert(schema.memberships).values({ workspaceId: a.orgId, userId: a.userId, role: a.role, createdAt: new Date(2026, 0, at) });
+  }
+  await withActor(A, () => seed());
+  await withActor(B, () => seed());
+});
+
+describe("the team", () => {
+  it("is seeded once: everyone uses the same agents and #marketing, each with their own DM", async () => {
+    const [sa, sb] = [await scoutOf(A), await scoutOf(B)];
+    expect(sa.id).toBe(sb.id);
+    expect(sa.dmChannelId).not.toBe(sb.dmChannelId);
+    const all = await withActor(A, () => db().select().from(schema.agents).where(inWs(schema.agents, eq(schema.agents.slug, "scout"))));
+    expect(all).toHaveLength(1);
+
+    const [ma, mb] = [await marketingOf(A), await marketingOf(B)];
+    expect(ma.id).toBe(mb.id);
+    expect(ma.team).toBe(true);
+    expect(ma.memberUserIds).toEqual(["usr_alice", "usr_bob"]);
+
+    // Each person's Home is their own DM with the team's Chief of Staff.
+    const [ha, hb] = [await withActor(A, defaultAgentRow), await withActor(B, defaultAgentRow)];
+    expect(ha!.id).toBe(hb!.id);
+    expect(ha!.dmChannelId).not.toBe(hb!.dmChannelId);
+    expect((await withActor(B, () => getChannel(hb!.dmChannelId)))?.kind).toBe("home");
+  });
+
+  it("only admins change a team agent; a personal agent can't take a team handle", async () => {
+    const scout = await scoutOf(A);
+    expect(await withActor(B, () => updateAgentConfig(scout.id, { persona: "Bob's edit" }))).toBeNull();
+    expect((await withActor(B, () => getAgent(scout.id)))?.access).toBe("use");
+    expect((await withActor(A, () => updateAgentConfig(scout.id, { persona: "Alice's edit" })))?.config.persona).toBe("Alice's edit");
+    const mine = await withActor(B, () => createAgent({ name: "Scout" }));
+    expect(mine.slug).toBe("scout-2");
+  });
+
+  it("keeps what Bob says in his DM his, and shares what's learned in #marketing", async () => {
+    const scout = await scoutOf(B);
+    const agent = { id: scout.id, name: scout.name, slug: scout.slug };
+    const marketing = await marketingOf(B);
+    await withActor(B, async () => {
+      await saveFacts([{ text: "Bob prefers weekly digests.", about: "work" }], { agent, memoryMode: "private", channelId: scout.dmChannelId, runId: null, tainted: false, quiet: true });
+      await saveFacts([{ text: "Restate is our main competitor.", about: "work" }], { agent, memoryMode: "private", channelId: marketing.id, runId: null, tainted: false, quiet: true });
+    });
+    const owners = await withActor(A, () => db().select().from(schema.memories).where(inWs(schema.memories, eq(schema.memories.agentId, scout.id))));
+    expect(owners.map((m) => [m.text, m.userId]).sort()).toEqual([
+      ["Bob prefers weekly digests.", "usr_bob"],
+      ["Restate is our main competitor.", "team"],
+    ]);
+  });
+
+  it("has one Positioning brief", async () => {
+    const [da, db_] = [await withActor(A, () => getDocRow("positioning-brief")), await withActor(B, () => getDocRow("positioning-brief"))];
+    expect(da!.id).toBe(db_!.id);
+  });
+});
+
+describe("folding per-person copies", () => {
+  const C: Actor = { orgId: "ws_old", userId: "usr_carol", role: "owner" };
+  const D: Actor = { orgId: "ws_old", userId: "usr_dan", role: "member" };
+
+  it("keeps the earliest copy as the team's and re-points the others' DMs to it", async () => {
+    const carol = await withActor(C, () => createAgent({ name: "Scout", slug: "scout", starter: "social-listener" }));
+    const dan = await withActor(D, () => createAgent({ name: "Scout", slug: "scout", starter: "social-listener" }));
+    const out = await withActor(C, () => adoptTeam({ slugs: ["scout"], channelSlug: "marketing", docSlugs: [], seededRoutineNames: [] }));
+    expect(out).toEqual({ adopted: 1, folded: 1 });
+
+    const rows = await withActor(C, () => db().select().from(schema.agents).where(inWs(schema.agents, eq(schema.agents.slug, "scout"))));
+    expect(rows.find((r) => r.id === carol.id)).toMatchObject({ ownerUserId: "team", archived: false });
+    expect(rows.find((r) => r.id === dan.id)).toMatchObject({ archived: true });
+    // Dan's conversation with his copy is now his DM with the team's Scout.
+    const team = await withActor(D, () => getAgent(carol.id));
+    expect(team?.dmChannelId).toBe(dan.dmChannelId);
+    // Running it again changes nothing.
+    expect(await withActor(C, () => adoptTeam({ slugs: ["scout"], channelSlug: "marketing", docSlugs: [], seededRoutineNames: [] }))).toEqual({ adopted: 0, folded: 0 });
+  });
+});

@@ -12,7 +12,7 @@ import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { AgentConfig } from "@innbot/shared";
 import { db, schema } from "../../db/client";
-import { inWs, mine } from "../../db/scope";
+import { editable, inWs, mine } from "../../db/scope";
 import { bus } from "../../lib/bus";
 import { truncate } from "../../lib/ids";
 import { toBatch } from "../../services/map";
@@ -78,7 +78,7 @@ export const askParent: ToolSpec<{ question: string }> = {
 
     // The parent answers first, in its own voice, from the brief and what it was asked to do.
     const fromParent = await step.run("ask-parent-answers", async () => {
-      const [agent] = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, parent.agentId)));
+      const [agent] = await db().select().from(schema.agents).where(inWs(schema.agents, eq(schema.agents.id, parent.agentId)));
       const cfg = agent
         ? ((await db().select().from(schema.agentConfigVersions).where(inWs(schema.agentConfigVersions, eq(schema.agentConfigVersions.agentId, agent.id), eq(schema.agentConfigVersions.version, agent.configVersion))))[0]?.config as AgentConfig | undefined)
         : undefined;

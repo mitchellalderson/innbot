@@ -16,6 +16,7 @@ import type { schema } from "../db/client";
 import { iso } from "../lib/ids";
 import { scheduleText } from "../lib/schedule";
 import { env } from "../env";
+import { TEAM_OWNER } from "../db/scope";
 
 type Row<T extends { $inferSelect: unknown }> = T["$inferSelect"];
 
@@ -185,6 +186,7 @@ export const toRoutine = (r: Row<typeof schema.routines>): Routine => ({
 
 export const toMemory = (r: Row<typeof schema.memories>): Memory => ({
   id: r.id,
+  team: r.userId === TEAM_OWNER,
   scope: r.scope,
   agentId: r.agentId,
   text: r.text,

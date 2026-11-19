@@ -143,7 +143,7 @@ export function Sidebar({ onNavigate, phone }: { onNavigate?: () => void; /** In
               </Tooltip>
             }
             label={a.name}
-            hint={a.access === "use" ? `Shared by ${a.ownerName ?? "a teammate"}` : a.shared ? "Shared" : undefined}
+            hint={a.team ? undefined : a.access === "use" ? `Shared by ${a.ownerName ?? "a teammate"}` : a.shared ? "Shared" : undefined}
             sub={a.status === "working" || a.status === "needs_you" ? STATUS_WORD[a.status] : undefined}
             waiting={a.waitingCount}
             unread={a.unread}

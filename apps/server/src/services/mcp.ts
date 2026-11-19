@@ -17,7 +17,7 @@ import {
   type McpToolInfo,
 } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { inWs, mine, tenant } from "../db/scope";
+import { editable, inWs, mine, tenant } from "../db/scope";
 import { env } from "../env";
 import { decrypt, encrypt, sha256 } from "../lib/crypto";
 import { HttpError } from "../api/http";
@@ -219,7 +219,7 @@ const toApi = async (row: McpRow, agentIds: string[] = []): Promise<McpServer> =
 
 /** Which of my agents have each server in their current tool scope. */
 const grantsByServer = async () => {
-  const agents = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.deleted, false)));
+  const agents = await db().select().from(schema.agents).where(editable(schema.agents, eq(schema.agents.deleted, false)));
   const versions = await db().select().from(schema.agentConfigVersions).where(inWs(schema.agentConfigVersions));
   const out = new Map<string, { id: string; name: string }[]>();
   for (const a of agents) {

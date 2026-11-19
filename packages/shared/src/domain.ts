@@ -83,6 +83,8 @@ export const Agent = z.object({
   access: z.enum(["owner", "use"]).optional(),
   /** Who owns it, when it isn't you ("Shared by …"). */
   ownerName: z.string().nullable().optional(),
+  /** Additive: the workspace's team owns it. Everyone uses it; admins change it ("owner" access). */
+  team: z.boolean().optional(),
 });
 export type Agent = z.infer<typeof Agent>;
 
@@ -135,6 +137,8 @@ export const AgentSummary = Agent.pick({
   ownerName: z.string().nullable().optional(),
   /** Yours, and shared with someone. */
   shared: z.boolean().optional(),
+  /** Additive: the workspace's team owns it. */
+  team: z.boolean().optional(),
 });
 export type AgentSummary = z.infer<typeof AgentSummary>;
 
@@ -165,6 +169,10 @@ export const Channel = z.object({
   memberUserIds: z.array(Id).optional(),
   /** Accounts phase 2 (additive): the channel's creator; only they change its settings. */
   ownerUserId: Id.optional(),
+  /** Additive: the workspace's team channel. Everyone in the workspace is in it; admins change it. */
+  team: z.boolean().optional(),
+  /** Additive: the current user may change its settings (its creator, or an admin for a team channel). */
+  canEdit: z.boolean().optional(),
   /** Names and avatars of member agents you can't use yourself (another person's), for display. */
   agentDirectory: z.array(z.object({ id: Id, slug: z.string(), name: z.string(), avatar: z.object({ seed: z.string(), color: z.string() }) })).optional(),
   agentWakes: z.boolean(), // agent-to-agent wakes switch (§2.3), default false
@@ -754,6 +762,8 @@ export const Memory = z.object({
   /** Added: the weekly tidy-up thinks it contradicts a newer note or looks outdated. */
   flag: z.enum(["contradicted", "outdated"]).nullable().optional(),
   flagNote: z.string().nullable().optional(),
+  /** Added: team memory, learned in a team channel. Everyone's agents read it; admins edit it. */
+  team: z.boolean().optional(),
 });
 export type Memory = z.infer<typeof Memory>;
 

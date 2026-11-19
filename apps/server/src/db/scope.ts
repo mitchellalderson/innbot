@@ -17,7 +17,7 @@
 // without an "org_id" in it, unless it ran inside asSystem().
 import { and, eq, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { isSystem, me, ws } from "../lib/tenant";
+import { actor, isSystem, me, ws } from "../lib/tenant";
 import type { agents as agentsT, channels as channelsT } from "./schema";
 
 type Cond = SQL | undefined;
@@ -28,6 +28,26 @@ export const inWs = (t: { orgId: AnyPgColumn }, ...conds: Cond[]): SQL => and(eq
 /** The owner column of a table, whatever it's called. */
 type Owned = { orgId: AnyPgColumn } & ({ ownerUserId: AnyPgColumn } | { userId: AnyPgColumn });
 const ownerCol = (t: Owned): AnyPgColumn => ("ownerUserId" in t ? t.ownerUserId : t.userId);
+
+/**
+ * The owner of the workspace's team: the starter agents, #marketing and the living docs belong to the
+ * workspace, not to a person. Everyone uses them; admins change them. Team memory (what agents learn in
+ * team channels) is stored under this owner too.
+ */
+export const TEAM_OWNER = "team";
+
+/** Workspace owners and admins change the team. On a single-user install that is the local owner. */
+export const isAdmin = () => {
+  const r = actor().role;
+  return r === "owner" || r === "admin";
+};
+
+/** Rows the current user may change: their own, plus the team's when they are an admin. */
+export const editable = (t: Owned, ...conds: Cond[]): SQL =>
+  isAdmin() ? and(eq(t.orgId, ws()), or(eq(ownerCol(t), me()), eq(ownerCol(t), TEAM_OWNER)), ...conds)! : mine(t, ...conds);
+
+/** Rows the current user owns or the team owns (docs, memory): read and written by everyone. */
+export const ours = (t: Owned, ...conds: Cond[]): SQL => and(eq(t.orgId, ws()), or(eq(ownerCol(t), me()), eq(ownerCol(t), TEAM_OWNER)), ...conds)!;
 
 /** Rows of the current workspace that the current user owns. */
 export const mine = (t: Owned, ...conds: Cond[]): SQL => and(eq(t.orgId, ws()), eq(ownerCol(t), me()), ...conds)!;
@@ -41,6 +61,7 @@ export const usable = (t: typeof agentsT, ...conds: Cond[]): SQL =>
     eq(t.orgId, ws()),
     or(
       eq(t.ownerUserId, me()),
+      and(eq(t.ownerUserId, TEAM_OWNER), eq(t.deleted, false)),
       and(
         eq(t.archived, false),
         eq(t.deleted, false),
@@ -50,12 +71,13 @@ export const usable = (t: typeof agentsT, ...conds: Cond[]): SQL =>
     ...conds,
   )!;
 
-/** Channels the current user can see: their own (Home, DMs, topics they made) and topics they are a person in. */
+/** Channels the current user can see: their own (Home, DMs, topics they made), the team's, and topics they are a person in. */
 export const visible = (t: typeof channelsT, ...conds: Cond[]): SQL =>
   and(
     eq(t.orgId, ws()),
     or(
       eq(t.ownerUserId, me()),
+      eq(t.ownerUserId, TEAM_OWNER),
       sql`exists (select 1 from "channel_people" cp where cp."org_id" = ${t.orgId} and cp."channel_id" = ${t.id} and cp."user_id" = ${me()})`,
     ),
     ...conds,

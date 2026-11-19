@@ -9,7 +9,7 @@ import { newId } from "../lib/ids";
 import { decideRecipients, type RelevancePick, type RoutingPost } from "../lib/routing";
 import { send } from "../inngest/client";
 import { defaultAgentRow, dmChannelFor, getAgentRow } from "./agents";
-import { getChannelRow, joinChannel, memberIds, peopleIn, systemNote } from "./channels";
+import { getChannelRow, isTeamChannel, joinChannel, memberIds, peopleIn, systemNote } from "./channels";
 import { channelConversation, createRun, finishRun, getRunRow, taintRun } from "./runs";
 import { modelReady } from "../inngest/models";
 import { channelRoster, pickRelevant } from "./router";
@@ -124,7 +124,8 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
   if (!ch || !home) return { queuedFor: [], startedRuns: [] };
   const members = await memberIds(ch.id);
   const from = fromOf(post);
-  const people = ch.kind === "topic" ? ((await peopleIn([ch])).get(ch.id) ?? []).length : 1;
+  // A team channel holds everyone, but its agents are the team's: they still reply when relevant.
+  const people = ch.kind === "topic" && !isTeamChannel(ch) ? ((await peopleIn([ch])).get(ch.id) ?? []).length : 1;
 
   const d = db();
   const [{ n: wakesLastHour } = { n: 0 }] = await d

@@ -358,6 +358,7 @@ const replyWhereAsked = async (ctx: RunCtx, post: { id: string; tainted: boolean
 
 /** Self-written role (§2.1): from what the user says only, refined over the first 3 messages, then fixed. */
 const maybeInferRole = async (ctx: RunCtx) => {
+  // Only an agent of your own writes its role from what you say; the team's roles are set by admins.
   const [agent] = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, ctx.agent.id)));
   if (!agent || agent.isDefault || agent.roleMessages >= 3) return;
   const cfg = (await db().select().from(schema.agentConfigVersions).where(inWs(schema.agentConfigVersions, eq(schema.agentConfigVersions.agentId, agent.id), eq(schema.agentConfigVersions.version, agent.configVersion))))[0]?.config as AgentConfig | undefined;

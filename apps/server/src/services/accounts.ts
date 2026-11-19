@@ -133,6 +133,17 @@ export const workspaceInfo = (orgId: string) =>
     return { name: row?.name ?? "Personal", personal: !!row?.personalUserId || !row };
   });
 
+/**
+ * Who acts for the team when nobody started the work (its agents' heartbeat, its docs' weekly review):
+ * the workspace's earliest owner or admin, else its earliest member. A local install: its owner.
+ */
+export const teamKeeper = (orgId: string) =>
+  asSystem(async (): Promise<Actor> => {
+    const rows = await db().select().from(m).where(and(eq(m.workspaceId, orgId), isNull(m.leftAt))).orderBy(m.createdAt);
+    const k = rows.find((r) => r.role === "owner" || r.role === "admin") ?? rows[0];
+    return k ? { orgId, userId: k.userId, role: k.role } : { orgId, userId: LOCAL_USER_ID, role: "owner" };
+  });
+
 /** Every member who has been onboarded, for boot-time seed upgrades. */
 export const seededMembers = () =>
   asSystem(async () => {

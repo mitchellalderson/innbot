@@ -18,6 +18,9 @@ function useMemories() {
 }
 
 function NoteRow({ note, onSaved, onDeleted }: { note: Memory; onSaved: (m: Memory) => void; onDeleted: (id: string) => void }) {
+  // Team notes are everyone's to read; admins change them.
+  const role = useApp((s) => s.boot?.account?.role);
+  const readOnly = !!note.team && role !== "owner" && role !== "admin";
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(note.text);
   const [busy, setBusy] = useState(false);
@@ -58,7 +61,7 @@ function NoteRow({ note, onSaved, onDeleted }: { note: Memory; onSaved: (m: Memo
         </div>
       ) : (
         <div className="flex items-start gap-2">
-          <button type="button" onClick={() => setEditing(true)} className="min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-surface-1">
+          <button type="button" disabled={readOnly} onClick={() => setEditing(true)} className="min-w-0 flex-1 rounded-md px-2 py-1 text-left enabled:hover:bg-surface-1">
             <span className="block text-base text-text">{note.text}</span>
             {note.flag && (
               <span className="mt-1 flex items-start gap-1.5 text-sm text-muted">
@@ -76,12 +79,12 @@ function NoteRow({ note, onSaved, onDeleted }: { note: Memory; onSaved: (m: Memo
               </Tooltip>
             )}
           </button>
-          <IconButton label={note.pinned ? "Stop keeping" : "Keep (never tidied away)"} className={note.pinned ? "mt-1" : "mt-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 touch:opacity-100"} onClick={() => void pin()}>
+          {!readOnly && <IconButton label={note.pinned ? "Stop keeping" : "Keep (never tidied away)"} className={note.pinned ? "mt-1" : "mt-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 touch:opacity-100"} onClick={() => void pin()}>
             <Pin size={16} strokeWidth={1.5} className={note.pinned ? "text-accent-text" : undefined} />
-          </IconButton>
-          <IconButton label="Delete note" className="mt-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 touch:opacity-100" onClick={() => setConfirm(true)}>
+          </IconButton>}
+          {!readOnly && <IconButton label="Delete note" className="mt-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 touch:opacity-100" onClick={() => setConfirm(true)}>
             <Trash2 size={16} strokeWidth={1.5} />
-          </IconButton>
+          </IconButton>}
         </div>
       )}
       {confirm && (
@@ -111,11 +114,12 @@ function NoteRow({ note, onSaved, onDeleted }: { note: Memory; onSaved: (m: Memo
   );
 }
 
-function Group({ title, notes, onSaved, onDeleted }: { title: string; notes: Memory[]; onSaved: (m: Memory) => void; onDeleted: (id: string) => void }) {
+function Group({ title, hint, notes, onSaved, onDeleted }: { title: string; hint?: string; notes: Memory[]; onSaved: (m: Memory) => void; onDeleted: (id: string) => void }) {
   if (notes.length === 0) return null;
   return (
     <section className="mb-8 last:mb-0">
       <h2 className="mb-1 text-md font-medium text-text">{title}</h2>
+      {hint && <p className="mb-1 text-sm text-muted">{hint}</p>}
       <ul>{notes.map((n) => <NoteRow key={n.id} note={n} onSaved={onSaved} onDeleted={onDeleted} />)}</ul>
     </section>
   );
@@ -125,19 +129,22 @@ function Groups({ items, agentId, replace, remove }: { items: Memory[]; agentId?
   const agents = useApp((s) => s.agents);
   const order = useApp((s) => s.agentOrder);
   const groups = useMemo(() => {
-    const about = items.filter((m) => m.scope === "user_profile");
-    const shared = items.filter((m) => m.scope === "shared");
-    const per = (id: string) => items.filter((m) => (m.scope === "agent_profile" || m.scope === "agent_private") && m.agentId === id);
+    const team = items.filter((m) => m.team);
+    const mine = items.filter((m) => !m.team);
+    const about = mine.filter((m) => m.scope === "user_profile");
+    const shared = mine.filter((m) => m.scope === "shared");
+    const per = (id: string) => mine.filter((m) => (m.scope === "agent_profile" || m.scope === "agent_private") && m.agentId === id);
     const ids = agentId ? [agentId] : [...new Set([...order, ...items.map((m) => m.agentId).filter((x): x is string => !!x)])];
-    return { about, shared, agents: ids.map((id) => ({ id, name: agents[id]?.name ?? "Unknown agent", notes: per(id) })) };
+    return { team, about, shared, agents: ids.map((id) => ({ id, name: agents[id]?.name ?? "Unknown agent", notes: per(id) })) };
   }, [items, agentId, agents, order]);
 
-  const total = groups.about.length + groups.shared.length + groups.agents.reduce((n, g) => n + g.notes.length, 0);
+  const total = groups.team.length + groups.about.length + groups.shared.length + groups.agents.reduce((n, g) => n + g.notes.length, 0);
   if (total === 0) return <EmptyState title="No notes yet">Agents save what they learn here. You can edit or delete any note.</EmptyState>;
   return (
     <>
       <Group title="About you" notes={groups.about} onSaved={replace} onDeleted={remove} />
       <Group title="Shared" notes={groups.shared} onSaved={replace} onDeleted={remove} />
+      <Group title="Team" hint="Learned in team channels. Everyone's agents use these." notes={groups.team} onSaved={replace} onDeleted={remove} />
       {groups.agents.map((g) => <Group key={g.id} title={g.name} notes={g.notes} onSaved={replace} onDeleted={remove} />)}
     </>
   );

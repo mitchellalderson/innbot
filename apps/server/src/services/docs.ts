@@ -1,9 +1,9 @@
 // Living docs: workspace markdown documents the agents maintain section by section.
 // Every save writes a version row (body after the save, author, note) and a ledger entry.
-import { desc, eq, isNull, or } from "drizzle-orm";
+import { desc, eq, isNull, or, sql } from "drizzle-orm";
 import type { Doc, DocVersion } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { inWs, mine, owned, tenant } from "../db/scope";
+import { editable, inWs, mine, ours, owned, TEAM_OWNER, tenant } from "../db/scope";
 import { bus } from "../lib/bus";
 import { newId } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
@@ -105,11 +105,13 @@ export const getDocRow = async (ref: string) => {
   const [row] = await db()
     .select()
     .from(schema.docs)
-    .where(mine(schema.docs, or(eq(schema.docs.id, ref), eq(schema.docs.slug, ref.replace(/^\//, "").toLowerCase())), isNull(schema.docs.deletedAt)));
+    .where(ours(schema.docs, or(eq(schema.docs.id, ref), eq(schema.docs.slug, ref.replace(/^\//, "").toLowerCase())), isNull(schema.docs.deletedAt)))
+    // The team's doc wins over a personal one with the same slug.
+    .orderBy(sql`${schema.docs.ownerUserId} = ${TEAM_OWNER} desc`);
   return row ?? null;
 };
 
-export const listDocRows = () => db().select().from(schema.docs).where(mine(schema.docs, isNull(schema.docs.deletedAt))).orderBy(schema.docs.title);
+export const listDocRows = () => db().select().from(schema.docs).where(ours(schema.docs, isNull(schema.docs.deletedAt))).orderBy(schema.docs.title);
 
 /** What deleting a doc affects (shown before the user confirms). */
 export const docDeleteImpact = async (doc: typeof schema.docs.$inferSelect) => {
@@ -123,7 +125,7 @@ export const docDeleteImpact = async (doc: typeof schema.docs.$inferSelect) => {
 export const deleteDoc = async (doc: typeof schema.docs.$inferSelect) => {
   await db().transaction(async (tx) => {
     await tx.delete(schema.docVersions).where(inWs(schema.docVersions, eq(schema.docVersions.docId, doc.id)));
-    await tx.update(schema.docs).set({ deletedAt: new Date(), body: "" }).where(mine(schema.docs, eq(schema.docs.id, doc.id)));
+    await tx.update(schema.docs).set({ deletedAt: new Date(), body: "" }).where(editable(schema.docs, eq(schema.docs.id, doc.id)));
   });
   await appendLedger({ kind: "doc", summary: `Deleted doc ${doc.title}`, actor: "user", ref: { type: "doc", id: doc.id } });
 };
@@ -147,7 +149,7 @@ let chain: Promise<unknown> = Promise.resolve();
 export const saveDoc = (input: SaveInput): Promise<{ doc: Doc; version: DocVersion }> => {
   const p = chain.then(async () => {
     const out = await db().transaction(async (tx) => {
-      const [cur] = await tx.select().from(schema.docs).where(mine(schema.docs, eq(schema.docs.id, input.docId)));
+      const [cur] = await tx.select().from(schema.docs).where(ours(schema.docs, eq(schema.docs.id, input.docId)));
       if (!cur) throw new Error("Doc not found");
       const version = cur.version + 1;
       const now = new Date();
@@ -171,7 +173,7 @@ export const saveDoc = (input: SaveInput): Promise<{ doc: Doc; version: DocVersi
       const [d] = await tx
         .update(schema.docs)
         .set({ body: input.body, version, updatedAt: now, updatedBy: input.author, tainted: !!input.unverified })
-        .where(mine(schema.docs, eq(schema.docs.id, cur.id)))
+        .where(ours(schema.docs, eq(schema.docs.id, cur.id)))
         .returning();
       return { doc: toDoc(d!), version: toDocVersion(v!) };
     });
@@ -191,11 +193,11 @@ export const saveDoc = (input: SaveInput): Promise<{ doc: Doc; version: DocVersi
 };
 
 /** Creates a doc with its first version, if the slug is free. Returns null when it already exists. */
-export const createDoc = async (input: { slug: string; title: string; body: string; ownerAgentId: string | null; author: string; note: string }) => {
+export const createDoc = async (input: { slug: string; title: string; body: string; ownerAgentId: string | null; author: string; note: string; team?: boolean }) => {
   if (await getDocRow(input.slug)) return null;
   const id = newId("doc");
   await db().transaction(async (tx) => {
-    await tx.insert(schema.docs).values({ ...owned(), id, slug: input.slug, title: input.title, body: input.body, ownerAgentId: input.ownerAgentId, version: 1, updatedBy: input.author });
+    await tx.insert(schema.docs).values({ ...owned(), ...(input.team ? { ownerUserId: TEAM_OWNER } : {}), id, slug: input.slug, title: input.title, body: input.body, ownerAgentId: input.ownerAgentId, version: 1, updatedBy: input.author });
     await tx.insert(schema.docVersions).values({ ...tenant(), id: newId("dv"), docId: id, version: 1, body: input.body, author: input.author, note: input.note });
   });
   await appendLedger({ kind: "doc", summary: `Created ${input.title}`, actor: input.author, ref: { type: "doc", id } });

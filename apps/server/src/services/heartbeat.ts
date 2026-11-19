@@ -7,7 +7,8 @@ import { createHash } from "node:crypto";
 import { and, eq, gt, inArray, isNull, lt } from "drizzle-orm";
 import type { ConnectorManifest, EventActor } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { inWs, mine, tenant } from "../db/scope";
+import { inWs, mine, ours, TEAM_OWNER, tenant } from "../db/scope";
+import { teamKeeper } from "./accounts";
 import { asSystem, withActor } from "../lib/tenant";
 import { inQuietHours, localDay, localMinutes } from "../lib/schedule";
 import { configAt, dmChannelFor, getOwnAgentRow } from "./agents";
@@ -34,8 +35,11 @@ export const dueHeartbeats = async (now = new Date()): Promise<{ agentId: string
   const owners = new Map<string, typeof agents>();
   for (const a of agents) owners.set(`${a.orgId}\u0000${a.ownerUserId}`, [...(owners.get(`${a.orgId}\u0000${a.ownerUserId}`) ?? []), a]);
   for (const list of owners.values()) {
-    const { orgId, ownerUserId } = list[0]!;
-    await withActor({ orgId, userId: ownerUserId, role: "member" }, async () => {
+    const { orgId, ownerUserId: owner } = list[0]!;
+    // The team's agents check in as the team's keeper (an admin), in the keeper's morning.
+    const keeper = owner === TEAM_OWNER ? await teamKeeper(orgId) : { orgId, userId: owner, role: "member" as const };
+    const ownerUserId = keeper.userId;
+    await withActor(keeper, async () => {
       const s = await getSettings();
       const hour = Math.floor(localMinutes(now, s.timezone) / 60);
       if (s.vacation || hour < MORNING[0] || hour >= MORNING[1] || inQuietHours(now, s.timezone, s.quietHours)) return;
@@ -79,7 +83,7 @@ export const heartbeatFindings = async (agentId: string, now = new Date()): Prom
   const stale = await d
     .select()
     .from(schema.docs)
-    .where(mine(schema.docs, eq(schema.docs.ownerAgentId, agentId), isNull(schema.docs.deletedAt), lt(schema.docs.updatedAt, new Date(now.getTime() - STALE_DOC_DAYS * 86_400_000))));
+    .where(ours(schema.docs, eq(schema.docs.ownerAgentId, agentId), isNull(schema.docs.deletedAt), lt(schema.docs.updatedAt, new Date(now.getTime() - STALE_DOC_DAYS * 86_400_000))));
   for (const doc of stale) {
     const days = Math.floor((now.getTime() - doc.updatedAt.getTime()) / 86_400_000);
     out.push({ key: `doc-stale:${doc.id}`, text: `Doc "${doc.title}" hasn't been updated in ${days} days.` });

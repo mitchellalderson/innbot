@@ -3,7 +3,7 @@ import { and, desc, eq, gte, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import { CreateChannelBody, SendMessageBody, UpdateChannelBody } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { inWs, mine, owned, tenant } from "../db/scope";
+import { editable, inWs, mine, ours, owned, tenant } from "../db/scope";
 import { newId } from "../lib/ids";
 import { parseMentions } from "../lib/routing";
 import { defaultAgentRow, getAgentRow, mentionableAgents } from "../services/agents";
@@ -15,6 +15,7 @@ import {
   getChannel,
   getChannelRow,
   getOwnChannelRow,
+  isTeamChannel,
   joinChannel,
   listChannels,
   peopleIn,
@@ -43,7 +44,7 @@ const checkAgents = async (ids: (string | null | undefined)[]) => {
 };
 
 const ensureUniqueSlug = async (slug: string, except?: string) => {
-  const [row] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.slug, slug)));
+  const [row] = await db().select().from(schema.channels).where(ours(schema.channels, eq(schema.channels.slug, slug)));
   if (row && row.id !== except) throw conflict(`#${slug} already exists.`);
 };
 
@@ -88,7 +89,7 @@ export const channelsApi = new Hono()
         ...(b.archived !== undefined ? { archived: b.archived } : {}),
         ...(b.workingFolder !== undefined ? { workingFolder: b.workingFolder } : {}),
       })
-      .where(mine(schema.channels, eq(schema.channels.id, id)));
+      .where(editable(schema.channels, eq(schema.channels.id, id)));
     // Making an agent lead makes it join.
     if (b.leadAgentId) await joinChannel(id, b.leadAgentId);
     for (const m of b.memberAgentIds ?? []) if (await getAgentRow(m)) await joinChannel(id, m);
@@ -120,6 +121,7 @@ export const channelsApi = new Hono()
     const userId = c.req.param("userId");
     const ch = await getChannelRow(id);
     if (!ch || ch.kind !== "topic") throw notFound("Channel");
+    if (isTeamChannel(ch)) throw bad("Everyone in the workspace is in a team channel.");
     if (userId === ch.ownerUserId) throw bad("The person who made a channel can't leave it. Archive it instead.");
     if (userId !== me() && ch.ownerUserId !== me()) throw new HttpError(403, "forbidden", "Only the channel's creator can remove someone else.");
     // Tell them before they lose sight of it.
@@ -238,7 +240,7 @@ export const channelsApi = new Hono()
       return c.json({ channel: null });
     }
     let slug = s.slug;
-    for (let i = 2; (await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.slug, slug)))).length; i++) slug = `${s.slug}-${i}`;
+    for (let i = 2; (await db().select().from(schema.channels).where(ours(schema.channels, eq(schema.channels.slug, slug)))).length; i++) slug = `${s.slug}-${i}`;
     const home = await defaultAgentRow();
     const id = newId("chn");
     await db().insert(schema.channels).values({ ...owned(), id, kind: "topic", slug, title: s.title, leadAgentId: s.agentId });

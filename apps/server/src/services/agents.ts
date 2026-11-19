@@ -2,8 +2,8 @@ import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { Agent, AgentConfig, AgentSharing, AgentSummary, FleetStatus } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { readMarkers } from "./channelReads";
-import { inWs, mine, owned, tenant, usable } from "../db/scope";
-import { me } from "../lib/tenant";
+import { editable, inWs, mine, owned, TEAM_OWNER, tenant, usable } from "../db/scope";
+import { actor, me } from "../lib/tenant";
 import { namesOf } from "./people";
 import { bus } from "../lib/bus";
 import { newId, slugify } from "../lib/ids";
@@ -42,37 +42,49 @@ export const avatarFor = (seed: string) => {
 
 type AgentRow = typeof schema.agents.$inferSelect;
 
-/** An agent the current user may use: their own, or shared with them (accounts phase 2). */
-export const getAgentRow = async (id: string) => {
-  const [row] = await db().select().from(schema.agents).where(usable(schema.agents, eq(schema.agents.id, id)));
-  return row ?? null;
-};
+/** The workspace's team owns it (the starter agents): everyone uses it, admins change it. */
+export const isTeam = (row: Pick<AgentRow, "ownerUserId">) => row.ownerUserId === TEAM_OWNER;
 
-/** An agent the current user owns: for config, sharing, archive and delete. */
-export const getOwnAgentRow = async (id: string) => {
-  const [row] = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, id)));
-  return row ?? null;
-};
+/** The current user may change it: their own agent, or a team agent when they are an admin. */
+export const canEdit = (row: Pick<AgentRow, "ownerUserId">) =>
+  row.ownerUserId === me() || (isTeam(row) && ["owner", "admin"].includes(actor().role));
 
 /**
- * The current user's DM with an agent. The owner's is on the agent row; anyone it is shared with gets
- * their own private one, made the first time it's needed (a DM is keyed by agent and user, §5).
+ * The current user's DM with an agent. The owner's is on the agent row; everyone else (a team agent's
+ * users, or someone it is shared with) gets their own private one, made the first time it's needed
+ * (a DM is keyed by agent and user, §5). The team's Chief of Staff is each person's Home.
  */
 export const dmChannelFor = async (row: AgentRow): Promise<string> => {
   if (row.ownerUserId === me()) return row.dmChannelId;
   const c = schema.channels;
+  const kind = row.isDefault && isTeam(row) ? ("home" as const) : ("dm" as const);
   const find = async () =>
-    (await db().select({ id: c.id }).from(c).where(mine(c, eq(c.kind, "dm"), eq(c.agentId, row.id))))[0]?.id ?? null;
+    (await db().select({ id: c.id }).from(c).where(mine(c, eq(c.kind, kind), eq(c.agentId, row.id))).orderBy(c.createdAt))[0]?.id ?? null;
   const found = await find();
   if (found) return found;
   const id = newId("chn");
   await db()
     .insert(c)
-    .values({ ...owned(), id, kind: "dm", title: row.name, agentId: row.id, leadAgentId: row.id })
+    .values({ ...owned(), id, kind, title: kind === "home" ? "Home" : row.name, agentId: row.id, leadAgentId: row.id })
     .onConflictDoNothing();
   const made = await find();
   if (made === id) await db().insert(schema.channelMembers).values({ ...tenant(), channelId: id, agentId: row.id }).onConflictDoNothing();
   return made ?? id;
+};
+
+/** The row with `dmChannelId` set to the current user's own DM with it (a team agent has one per person). */
+export const withMyDm = async (row: AgentRow): Promise<AgentRow> => (row.ownerUserId === me() ? row : { ...row, dmChannelId: await dmChannelFor(row) });
+
+/** An agent the current user may use: their own, the team's, or shared with them (accounts phase 2). */
+export const getAgentRow = async (id: string) => {
+  const [row] = await db().select().from(schema.agents).where(usable(schema.agents, eq(schema.agents.id, id)));
+  return row ? withMyDm(row) : null;
+};
+
+/** An agent the current user may change: for config, archive and delete. Team agents: admins only. */
+export const getOwnAgentRow = async (id: string) => {
+  const [row] = await db().select().from(schema.agents).where(editable(schema.agents, eq(schema.agents.id, id)));
+  return row ? withMyDm(row) : null;
 };
 
 /** Config as someone with use access sees it: nothing (§13). */
@@ -100,7 +112,7 @@ export const configAt = async (agentId: string, version: number): Promise<AgentC
 };
 
 export const toAgent = async (row: AgentRow): Promise<Agent> => {
-  const own = row.ownerUserId === me();
+  const own = canEdit(row);
   const config = own ? (await configAt(row.id, row.configVersion))! : HIDDEN_CONFIG;
   return {
     id: row.id,
@@ -118,7 +130,8 @@ export const toAgent = async (row: AgentRow): Promise<Agent> => {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     access: own ? "owner" : "use",
-    ownerName: own ? null : (await namesOf([row.ownerUserId])).get(row.ownerUserId) ?? null,
+    ownerName: own || isTeam(row) ? null : (await namesOf([row.ownerUserId])).get(row.ownerUserId) ?? null,
+    team: isTeam(row),
   };
 };
 
@@ -127,28 +140,38 @@ export const getAgent = async (id: string) => {
   return row ? toAgent(row) : null;
 };
 
-/** Agents the current user may use (their own first-class, plus shared ones). */
+/** Agents the current user may use (the team's, their own, plus shared ones), each with their own DM. */
 export const listAgentRows = async (includeDeleted = false) => {
   const rows = await db().select().from(schema.agents).where(usable(schema.agents)).orderBy(schema.agents.createdAt);
-  return includeDeleted ? rows : rows.filter((r) => !r.deleted);
+  return Promise.all((includeDeleted ? rows : rows.filter((r) => !r.deleted)).map(withMyDm));
 };
 
-/** Only the current user's own agents. */
+/** The agents the current user may change: their own, plus the team's for an admin. */
 export const listOwnAgentRows = async () =>
-  (await db().select().from(schema.agents).where(mine(schema.agents)).orderBy(schema.agents.createdAt)).filter((r) => !r.deleted);
+  (await db().select().from(schema.agents).where(editable(schema.agents)).orderBy(schema.agents.createdAt)).filter((r) => !r.deleted);
+
+/** The team's agents (the workspace's starter team). */
+export const listTeamAgentRows = async () =>
+  (await db().select().from(schema.agents).where(inWs(schema.agents, eq(schema.agents.ownerUserId, TEAM_OWNER), eq(schema.agents.deleted, false))).orderBy(schema.agents.createdAt));
 
 /**
- * Agents for resolving @mentions: the current user's own first, then shared ones, so `@scout` means
- * your own Scout even when a teammate's Scout is shared with you.
+ * Agents for resolving @mentions: the team's first (a personal agent can't take a team handle), then
+ * the current user's own, then shared ones, so `@scout` means the team's Scout.
  */
 export const mentionableAgents = async () => {
-  const rows = await listAgentRows();
-  return [...rows.filter((r) => r.ownerUserId === me()), ...rows.filter((r) => r.ownerUserId !== me())].map((r) => ({ id: r.id, slug: r.slug }));
+  const rows = (await listAgentRows()).filter((r) => !r.archived || r.ownerUserId === me());
+  const rank = (r: AgentRow) => (isTeam(r) ? 0 : r.ownerUserId === me() ? 1 : 2);
+  return [...rows].sort((a, b) => rank(a) - rank(b)).map((r) => ({ id: r.id, slug: r.slug }));
 };
 
+/** The Chief of Staff: the team's (each person's Home is their DM with it), else the user's own. */
 export const defaultAgentRow = async () => {
-  const [row] = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.isDefault, true)));
-  return row ?? null;
+  const rows = await db()
+    .select()
+    .from(schema.agents)
+    .where(inWs(schema.agents, eq(schema.agents.isDefault, true), eq(schema.agents.deleted, false), sql`${schema.agents.ownerUserId} in (${me()}, ${TEAM_OWNER})`));
+  const row = rows.find((r) => isTeam(r) && !r.archived) ?? rows.find((r) => !r.archived) ?? rows[0];
+  return row ? withMyDm(row) : null;
 };
 
 /** Fleet status, first match wins (§9). The server is online by definition. */
@@ -181,7 +204,7 @@ export const agentSummaries = async (): Promise<AgentSummary[]> => {
   const dms = new Map<string, string>();
   for (const r of rows) dms.set(r.id, await dmChannelFor(r));
   const unreadSet = await unreadChannels([...dms.values()]);
-  const owners = await namesOf(rows.filter((r) => r.ownerUserId !== me()).map((r) => r.ownerUserId));
+  const owners = await namesOf(rows.filter((r) => r.ownerUserId !== me() && !isTeam(r)).map((r) => r.ownerUserId));
   const sharedIds = new Set(
     (await d.select({ id: schema.agentAccess.agentId }).from(schema.agentAccess).where(inWs(schema.agentAccess, eq(schema.agentAccess.grantedByUserId, me())))).map((x) => x.id),
   );
@@ -209,9 +232,10 @@ export const agentSummaries = async (): Promise<AgentSummary[]> => {
       status,
       waitingCount: w,
       unread: unreadSet.has(dms.get(r.id)!),
-      access: r.ownerUserId === me() ? ("owner" as const) : ("use" as const),
-      ownerName: r.ownerUserId === me() ? null : owners.get(r.ownerUserId) ?? null,
+      access: canEdit(r) ? ("owner" as const) : ("use" as const),
+      ownerName: r.ownerUserId === me() || isTeam(r) ? null : owners.get(r.ownerUserId) ?? null,
       shared: r.ownerUserId === me() && sharedIds.has(r.id),
+      team: isTeam(r),
     };
   });
 };
@@ -240,8 +264,12 @@ export const unreadChannels = async (channelIds: string[]) => {
   return out;
 };
 
+/** A handle nobody on the team and none of my agents has: a personal agent can't shadow a team agent. */
 const uniqueSlug = async (base: string) => {
-  const rows = await db().select({ slug: schema.agents.slug }).from(schema.agents).where(mine(schema.agents));
+  const rows = await db()
+    .select({ slug: schema.agents.slug })
+    .from(schema.agents)
+    .where(inWs(schema.agents, sql`${schema.agents.ownerUserId} in (${me()}, ${TEAM_OWNER})`));
   const taken = new Set(rows.map((r) => r.slug));
   let slug = base;
   for (let i = 2; taken.has(slug); i++) slug = `${base}-${i}`;
@@ -276,6 +304,8 @@ export const createAgent = async (input: {
   isDefault?: boolean;
   slug?: string;
   actor?: string;
+  /** Owned by the workspace's team (the seed). The creator gets the DM. */
+  team?: boolean;
 }): Promise<Agent> => {
   const d = db();
   const starter = starterById(input.starter);
@@ -286,7 +316,7 @@ export const createAgent = async (input: {
   // Starters reach each other (§2.4).
   let canHandTo: string[] = [];
   if (starter) {
-    const others = (await listOwnAgentRows()).filter((a) => a.starter && !a.archived);
+    const others = (input.team ? await listTeamAgentRows() : await listOwnAgentRows()).filter((a) => a.starter && !a.archived);
     canHandTo = others.map((a) => a.id);
   }
   const config = await defaultConfig({
@@ -300,6 +330,7 @@ export const createAgent = async (input: {
   await d.transaction(async (tx) => {
     await tx.insert(schema.agents).values({
       ...owned(),
+      ...(input.team ? { ownerUserId: TEAM_OWNER } : {}),
       id,
       slug,
       name: input.name,
@@ -323,7 +354,7 @@ export const createAgent = async (input: {
     // Other starter agents can now hand work to this one too.
     if (starter) {
       for (const otherId of canHandTo) {
-        const other = await tx.select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.id, otherId)));
+        const other = await tx.select().from(schema.agents).where(inWs(schema.agents, eq(schema.agents.id, otherId)));
         const o = other[0];
         if (!o) continue;
         const [cv] = await tx
@@ -333,7 +364,7 @@ export const createAgent = async (input: {
         if (!cv || cv.config.canHandTo.includes(id)) continue;
         const next = { ...cv.config, canHandTo: [...cv.config.canHandTo, id] };
         await tx.insert(schema.agentConfigVersions).values({ ...tenant(), agentId: otherId, version: o.configVersion + 1, config: next });
-        await tx.update(schema.agents).set({ configVersion: o.configVersion + 1, updatedAt: new Date() }).where(mine(schema.agents, eq(schema.agents.id, otherId)));
+        await tx.update(schema.agents).set({ configVersion: o.configVersion + 1, updatedAt: new Date() }).where(inWs(schema.agents, eq(schema.agents.id, otherId)));
       }
     }
   });
@@ -363,7 +394,7 @@ export const updateAgentConfig = async (id: string, patch: Partial<AgentConfig>,
         ...(meta.description !== undefined ? { description: meta.description } : {}),
         ...(meta.avatar ? { avatar: meta.avatar } : {}),
       })
-      .where(mine(schema.agents, eq(schema.agents.id, id)));
+      .where(editable(schema.agents, eq(schema.agents.id, id)));
     if (meta.name !== undefined && !row.isDefault) {
       await tx.update(schema.channels).set({ title: meta.name }).where(mine(schema.channels, eq(schema.channels.id, row.dmChannelId)));
     }

@@ -14,7 +14,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { AUTONOMY_ORDER, Autonomy, minAutonomy, type AgentConfig } from "@innbot/shared";
 import { db, schema } from "../../db/client";
-import { inWs, mine } from "../../db/scope";
+import { editable, inWs, mine } from "../../db/scope";
 import { isValidCron } from "../../lib/schedule";
 import { ALWAYS_TOOLS, BUILTIN_TOOLS, updateAgentConfig } from "../../services/agents";
 import { appendLedger } from "../../lib/ledger";
@@ -46,7 +46,8 @@ function refuse(message: string): never {
 
 const agentBySlug = async (ref: string) => {
   const slug = ref.replace(/^@/, "").toLowerCase();
-  const [a] = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.slug, slug), eq(schema.agents.deleted, false)));
+  // Agents the person may change: their own, plus the team's for an admin.
+  const [a] = await db().select().from(schema.agents).where(editable(schema.agents, eq(schema.agents.slug, slug), eq(schema.agents.deleted, false)));
   return a ?? null;
 };
 
@@ -54,7 +55,7 @@ const channelByRef = async (ref: string, run: RunCtx) => {
   const r = ref.trim().toLowerCase();
   if (r === "here") return run.channel;
   const slug = r.replace(/^#/, "");
-  const [ch] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.slug, slug), eq(schema.channels.kind, "topic")));
+  const [ch] = await db().select().from(schema.channels).where(editable(schema.channels, eq(schema.channels.slug, slug), eq(schema.channels.kind, "topic")));
   return ch ?? null;
 };
 
@@ -387,9 +388,9 @@ export const listWorkspaceTool: ToolSpec<Record<string, never>> = {
   summary: () => "List agents, channels and routines",
   run: async () => {
     const d = db();
-    const agents = await d.select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.deleted, false)));
+    const agents = await d.select().from(schema.agents).where(editable(schema.agents, eq(schema.agents.deleted, false)));
     const slug = new Map(agents.map((a) => [a.id, a.slug]));
-    const channels = await d.select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.kind, "topic"), eq(schema.channels.archived, false)));
+    const channels = await d.select().from(schema.channels).where(editable(schema.channels, eq(schema.channels.kind, "topic"), eq(schema.channels.archived, false)));
     const members = await d.select().from(schema.channelMembers).where(inWs(schema.channelMembers));
     const routines = await d.select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.deleted, false)));
     return {

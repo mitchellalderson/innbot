@@ -97,12 +97,14 @@ export function SharedAgentView({ agent }: { agent: Agent }) {
         <Avatar name={agent.name} avatar={agent.avatar} size={32} />
         <div className="min-w-0">
           <p className="text-md font-medium text-text">{agent.name}</p>
-          <p className="text-sm text-muted">@{agent.slug} · Shared by {agent.ownerName ?? "a teammate"}</p>
+          <p className="text-sm text-muted">@{agent.slug} · {agent.team ? "Team agent" : `Shared by ${agent.ownerName ?? "a teammate"}`}</p>
         </div>
       </div>
       {agent.description && <p className="text-base text-text">{agent.description}</p>}
       <p className="text-sm text-muted">
-        You can talk to it and @mention it. Its setup is private to {agent.ownerName ?? "its owner"}. It works with your own keys and accounts, and what it learns about you stays yours.
+        {agent.team
+          ? "Everyone in the workspace uses it, and admins change its setup. It works with your own keys and accounts. What you tell it in your own chat stays yours; what it learns in team channels is shared with the team."
+          : `You can talk to it and @mention it. Its setup is private to ${agent.ownerName ?? "its owner"}. It works with your own keys and accounts, and what it learns about you stays yours.`}
       </p>
       <div>
         <Button

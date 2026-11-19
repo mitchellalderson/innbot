@@ -110,7 +110,7 @@ export const maybeOfferRoutine = async (runId: string, now = new Date()): Promis
   const team = await d
     .select({ id: schema.agents.id, slug: schema.agents.slug, name: schema.agents.name, description: schema.agents.description })
     .from(schema.agents)
-    .where(mine(schema.agents, eq(schema.agents.archived, false), eq(schema.agents.deleted, false)));
+    .where(usable(schema.agents, eq(schema.agents.archived, false), eq(schema.agents.deleted, false)));
   const fmt = (t: Date) => new Intl.DateTimeFormat("en-US", { timeZone: settings.timezone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(t);
 
   const idea = await oneShot({

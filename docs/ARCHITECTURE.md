@@ -609,9 +609,22 @@ Clerk sign-in with organisations as workspaces. Every record carries its workspa
 goes through a tenant-scoped layer, so nothing reads across workspaces. Without Clerk keys it runs
 as a single-user local app.
 
-- **You own your agents.** Share one with teammates **for use only**: they get their own chat with
-  it and it acts for them, with their keys and their spend. Only you can change it. `@scout` always
-  means your own Scout first.
+- **One team per workspace.** The starter team (Chief of Staff, Scout, Researcher, Strategist,
+  Analyst), #marketing, its routines and the living docs belong to the workspace, not a person. The
+  first member in seeds them; everyone after joins the same team. Each person gets their own Home and
+  DMs with the team's agents, and every run uses the keys and spend of whoever started it. Admins
+  change the team's agents and #marketing; everyone uses them. A personal agent can't take a team
+  handle, so `@researcher` always means the team's. The team's routines run on the keys of the admin
+  who owns them; the team's heartbeat and doc reviews run as the workspace's earliest admin.
+- **Team memory vs. yours.** What agents learn about the work in a team channel is team memory:
+  everyone's runs recall it, and admins edit it on the Memory page. What you tell an agent in your
+  own DM or Home stays yours, and notes about you are always yours.
+- **Upgrading from per-person teams.** Installs that seeded a copy per member fold them at boot: the
+  earliest copy becomes the team's, later copies are archived, and their owners' DMs, Home and
+  private notes are re-pointed to the team agent, so nobody loses history.
+- **Your own agents.** Agents you create are yours. Share one with teammates **for use only**: they
+  get their own chat with it and it acts for them, with their keys and their spend. Only you can
+  change it. Invite it to a channel to work alongside the team.
 - **Channels hold people and agents.** The creator sets the channel up; members invite people and
   agents they can use. Members can leave; the creator archives the channel instead. When someone
   leaves the organisation, their agents and channels are archived, not deleted.

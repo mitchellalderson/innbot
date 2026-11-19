@@ -763,7 +763,7 @@ function AgentForm({ agentId }: { agentId: string | null }) {
               )}
             </div>
 
-            {editing && agent && <SharePanel agent={agent} />}
+            {editing && agent && !agent.team && <SharePanel agent={agent} />}
 
             {editing && agent && (
               <div className="mt-2 flex flex-col gap-2 border-t border-subtle pt-5">

@@ -6,7 +6,7 @@
 import { and, asc, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../db/client";
-import { mine, tenant } from "../db/scope";
+import { mine, ours, tenant } from "../db/scope";
 import { newId, truncate } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
 import { oneShot } from "../inngest/models";
@@ -86,7 +86,7 @@ export interface DocPlan {
  */
 export const reviewDoc = async (docId: string, week: string, now: Date): Promise<DocPlan | null> => {
   const d = db();
-  const [doc] = await d.select().from(schema.docs).where(mine(schema.docs, eq(schema.docs.id, docId), isNull(schema.docs.deletedAt)));
+  const [doc] = await d.select().from(schema.docs).where(ours(schema.docs, eq(schema.docs.id, docId), isNull(schema.docs.deletedAt)));
   if (!doc?.ownerAgentId) return null;
   const [done] = await d.select({ id: schema.docReviews.id }).from(schema.docReviews).where(mine2(docId, week));
   if (done) return null;

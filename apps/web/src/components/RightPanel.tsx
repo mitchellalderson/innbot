@@ -141,7 +141,7 @@ function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void
           <div className="min-w-0 flex-1">
             <p className="font-medium text-text">{a.name}</p>
             <p className="font-mono text-xs text-subtle">@{a.slug}</p>
-            {!own && <p className="text-sm text-muted">Shared by {a.ownerName ?? "a teammate"}</p>}
+            {a.team ? <p className="text-sm text-muted">Team agent</p> : !own && <p className="text-sm text-muted">Shared by {a.ownerName ?? "a teammate"}</p>}
             <Status status={a.status} className="mt-1 text-sm" />
           </div>
           <Button size="sm" variant="secondary" icon={own ? <Pencil size={14} strokeWidth={1.75} /> : undefined} onClick={() => useUI.setState({ agentSheet: { mode: "edit", agentId } })}>

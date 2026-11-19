@@ -5,7 +5,7 @@ import { listConsolidations, undoConsolidation } from "../services/memoryTidy";
 import { ConnectorDraftBody, ConnectorTestBody, ModelProvider, Settings, type TaskItem } from "@innbot/shared";
 import { z } from "zod";
 import { db, schema } from "../db/client";
-import { inWs, mine, tenant } from "../db/scope";
+import { editable, inWs, mine, ours, tenant } from "../db/scope";
 import { slugify } from "../lib/ids";
 import { actor, me } from "../lib/tenant";
 import { appendLedger, readLedger } from "../lib/ledger";
@@ -124,7 +124,8 @@ export const connectorsApi = new Hono()
   });
 
 export const memoryApi = new Hono()
-  .get("/memory", async (c) => c.json((await db().select().from(schema.memories).where(mine(schema.memories, isNull(schema.memories.deletedAt))).orderBy(desc(schema.memories.updatedAt))).map(toMemory)))
+  // Yours, plus the team's (learned in team channels).
+  .get("/memory", async (c) => c.json((await db().select().from(schema.memories).where(ours(schema.memories, isNull(schema.memories.deletedAt))).orderBy(desc(schema.memories.updatedAt))).map(toMemory)))
   .get("/memory/consolidations", async (c) => c.json(await listConsolidations()))
   .post("/memory/consolidations/:id/undo", async (c) => {
     const out = await undoConsolidation(c.req.param("id"));
@@ -137,7 +138,7 @@ export const memoryApi = new Hono()
     const [row] = await db()
       .update(schema.memories)
       .set(b.pinned ? { pinned: true, flag: null, flagNote: null } : { pinned: false })
-      .where(mine(schema.memories, eq(schema.memories.id, c.req.param("id")), isNull(schema.memories.deletedAt)))
+      .where(editable(schema.memories, eq(schema.memories.id, c.req.param("id")), isNull(schema.memories.deletedAt)))
       .returning();
     if (!row) throw notFound("Memory");
     await appendLedger({ kind: "memory_write", summary: b.pinned ? "Kept a memory" : "Stopped keeping a memory", actor: "user", ref: { type: "memory", id: row.id } });
@@ -146,13 +147,13 @@ export const memoryApi = new Hono()
   .patch("/memory/:id", async (c) => {
     const b = await body(c, z.object({ text: z.string() }));
     // The user's edit is verified by definition.
-    const [row] = await db().update(schema.memories).set({ text: b.text, unverified: false, flag: null, flagNote: null, updatedAt: new Date() }).where(mine(schema.memories, eq(schema.memories.id, c.req.param("id")))).returning();
+    const [row] = await db().update(schema.memories).set({ text: b.text, unverified: false, flag: null, flagNote: null, updatedAt: new Date() }).where(editable(schema.memories, eq(schema.memories.id, c.req.param("id")))).returning();
     if (!row) throw notFound("Memory");
     await appendLedger({ kind: "memory_write", summary: "Edited a memory", actor: "user", ref: { type: "memory", id: row.id } });
     return c.json(toMemory(row));
   })
   .delete("/memory/:id", async (c) => {
-    const rows = await db().delete(schema.memories).where(mine(schema.memories, eq(schema.memories.id, c.req.param("id")))).returning();
+    const rows = await db().delete(schema.memories).where(editable(schema.memories, eq(schema.memories.id, c.req.param("id")))).returning();
     if (rows.length) await appendLedger({ kind: "memory_write", summary: "Deleted a memory", actor: "user", ref: { type: "memory", id: c.req.param("id") } });
     return c.json({ ok: rows.length > 0 });
   });
@@ -162,7 +163,7 @@ export const buildTasks = async (): Promise<TaskItem[]> => {
   const out: TaskItem[] = [];
   const dayAgo = new Date(Date.now() - 24 * 3600_000);
   // Waits and channel suggestions have no initiator column: they're this user's when their agent is.
-  const myAgents = (await d.select({ id: schema.agents.id }).from(schema.agents).where(mine(schema.agents))).map((a) => a.id);
+  const myAgents = (await d.select({ id: schema.agents.id }).from(schema.agents).where(ours(schema.agents))).map((a) => a.id);
   for (const a of await d.select().from(schema.approvals).where(inWs(schema.approvals, eq(schema.approvals.initiatorUserId, me()), eq(schema.approvals.status, "pending"))))
     out.push({ id: `apr:${a.id}`, group: "needs_you", title: `${a.askingLabel} wants to run ${a.tool}`, agentId: a.askingAgentId, channelId: a.channelId, ref: { type: "approval", id: a.id }, at: a.createdAt.toISOString() });
   for (const s of await d.select().from(schema.secretRequests).where(inWs(schema.secretRequests, eq(schema.secretRequests.initiatorUserId, me()), eq(schema.secretRequests.status, "pending"))))

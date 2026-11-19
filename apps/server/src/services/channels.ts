@@ -1,8 +1,8 @@
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { Channel, Post, PostAttachment, Run } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { readMarkers } from "./channelReads";
-import { inWs, mine, tenant, usable, visible } from "../db/scope";
+import { editable, inWs, isAdmin, mine, TEAM_OWNER, tenant, usable, visible } from "../db/scope";
 import { bus } from "../lib/bus";
 import { newId } from "../lib/ids";
 import { actor, me, withActor } from "../lib/tenant";
@@ -19,21 +19,34 @@ export const getChannelRow = async (id: string) => {
   return row ?? null;
 };
 
-/** A channel the current user created: only they change its settings. */
+/** A channel the current user may change: one they created, or a team channel for an admin. */
 export const getOwnChannelRow = async (id: string) => {
-  const [row] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.id, id)));
+  const [row] = await db().select().from(schema.channels).where(editable(schema.channels, eq(schema.channels.id, id)));
   return row ?? null;
 };
 
+/** The workspace's team channel (#marketing): everyone in the workspace is in it. */
+export const isTeamChannel = (row: Pick<ChannelRow, "ownerUserId">) => row.ownerUserId === TEAM_OWNER;
+export const canEditChannel = (row: Pick<ChannelRow, "ownerUserId">) => row.ownerUserId === me() || (isTeamChannel(row) && isAdmin());
+
 // ---------- People in channels (accounts phase 2) ----------
 
-/** The people in each channel: its creator first, then whoever was invited. */
+/** Everyone still in the current workspace, earliest first. A local install has just its owner. */
+export const workspaceMemberIds = async (): Promise<string[]> => {
+  const m = schema.memberships;
+  const rows = await db().select({ userId: m.userId }).from(m).where(and(eq(m.workspaceId, actor().orgId), isNull(m.leftAt))).orderBy(m.createdAt);
+  const ids = rows.map((r) => r.userId);
+  return ids.length ? ids : [me()];
+};
+
+/** The people in each channel: its creator first, then whoever was invited. A team channel holds everyone. */
 export const peopleIn = async (rows: Pick<ChannelRow, "id" | "ownerUserId" | "kind">[]): Promise<Map<string, string[]>> => {
   const topics = rows.filter((r) => r.kind === "topic").map((r) => r.id);
   const extra = topics.length
     ? await db().select().from(schema.channelPeople).where(inWs(schema.channelPeople, inArray(schema.channelPeople.channelId, topics))).orderBy(schema.channelPeople.joinedAt)
     : [];
-  return new Map(rows.map((r) => [r.id, [...new Set([r.ownerUserId, ...extra.filter((p) => p.channelId === r.id).map((p) => p.userId)])]]));
+  const everyone = rows.some(isTeamChannel) ? await workspaceMemberIds() : [];
+  return new Map(rows.map((r) => [r.id, isTeamChannel(r) ? everyone : [...new Set([r.ownerUserId, ...extra.filter((p) => p.channelId === r.id).map((p) => p.userId)])]]));
 };
 
 const AUDIENCE_MS = 5_000;
@@ -138,6 +151,8 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
       memberAgentIds: ordered,
       memberUserIds: people.get(r.id) ?? [r.ownerUserId],
       ownerUserId: r.ownerUserId,
+      team: isTeamChannel(r),
+      canEdit: canEditChannel(r),
       ...(r.kind === "topic" ? { agentDirectory: directory.filter((a) => ordered.includes(a.id)) } : {}),
       agentWakes: r.agentWakes,
       letAgentsDecide: r.letAgentsDecide,

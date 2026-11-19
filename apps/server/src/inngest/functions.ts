@@ -1,13 +1,14 @@
 // Plain Inngest functions beside the worker agent: routine scheduler and firing, waits, outbox,
 // stop, and housekeeping.
-import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, ne, or } from "drizzle-orm";
 import { getSettings } from "../services/settings";
 import { isoWeek, memoryGroups, postTidyNote, tidyGroup } from "../services/memoryTidy";
 import { recordAndWake, reviewDoc } from "../services/docRefresh";
 import { safeFetch } from "../lib/egress";
 import { EV, type MessageEventData } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { inWs, mine } from "../db/scope";
+import { inWs, mine, TEAM_OWNER } from "../db/scope";
+import { teamKeeper } from "../services/accounts";
 import { bus } from "../lib/bus";
 import { sha256 } from "../lib/crypto";
 import { truncate } from "../lib/ids";
@@ -494,7 +495,8 @@ export const memoryTidyScheduler = inngest.createFunction(
   async ({ step }) => {
     const week = isoWeek(new Date());
     const people = await step.run("scan", () =>
-      asSystem(() => db().selectDistinct({ orgId: schema.memories.orgId, userId: schema.memories.userId }).from(schema.memories).where(isNull(schema.memories.deletedAt))),
+      // Team memory isn't tidied by any one person's run.
+      asSystem(() => db().selectDistinct({ orgId: schema.memories.orgId, userId: schema.memories.userId }).from(schema.memories).where(and(isNull(schema.memories.deletedAt), ne(schema.memories.userId, TEAM_OWNER)))),
     );
     if (people.length) {
       await step.sendEvent(
@@ -545,9 +547,13 @@ export const docReviewScheduler = inngest.createFunction(
       ),
     );
     if (docs.length) {
+      // The team's docs are reviewed as the team's keeper.
+      const owners = await step.run("owners", async () =>
+        Promise.all(docs.map(async (d) => (d.ownerUserId === TEAM_OWNER ? (await teamKeeper(d.orgId)).userId : d.ownerUserId))),
+      );
       await step.sendEvent(
         "review",
-        docs.map((d) => ({ name: DOC_REVIEW, id: `docreview:${d.id}:${week}`, data: { actor: { orgId: d.orgId, initiatorUserId: d.ownerUserId }, docId: d.id, week } })),
+        docs.map((d, i) => ({ name: DOC_REVIEW, id: `docreview:${d.id}:${week}`, data: { actor: { orgId: d.orgId, initiatorUserId: owners[i]! }, docId: d.id, week } })),
       );
     }
     return { docs: docs.length, week };

@@ -4,8 +4,8 @@ import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { AgentSharing, CreateAgentBody, DeleteAgentBody, UpdateAgentBody } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { inWs, mine } from "../db/scope";
-import { eventActor } from "../lib/tenant";
+import { editable, inWs, mine, ours } from "../db/scope";
+import { eventActor, me } from "../lib/tenant";
 import { appendLedger } from "../lib/ledger";
 import { oneShot } from "../inngest/models";
 import { toolSpecsFor } from "../inngest/tools";
@@ -74,7 +74,7 @@ export const agentsApi = new Hono()
     const row = await getOwnAgentRow(c.req.param("id"));
     if (!row) throw notFound("Agent");
     if (row.isDefault) throw bad("The default agent can't be archived.");
-    await db().update(schema.agents).set({ archived: true, updatedAt: new Date() }).where(mine(schema.agents, eq(schema.agents.id, row.id)));
+    await db().update(schema.agents).set({ archived: true, updatedAt: new Date() }).where(editable(schema.agents, eq(schema.agents.id, row.id)));
     // Archive pauses its routines.
     const paused = await db().update(schema.routines).set({ paused: true, pausedReason: "archived" }).where(mine(schema.routines, eq(schema.routines.agentId, row.id), eq(schema.routines.paused, false))).returning();
     paused.forEach(publishRoutine);
@@ -85,7 +85,7 @@ export const agentsApi = new Hono()
   .post("/agents/:id/unarchive", async (c) => {
     const row = await getOwnAgentRow(c.req.param("id"));
     if (!row) throw notFound("Agent");
-    await db().update(schema.agents).set({ archived: false, updatedAt: new Date() }).where(mine(schema.agents, eq(schema.agents.id, row.id)));
+    await db().update(schema.agents).set({ archived: false, updatedAt: new Date() }).where(editable(schema.agents, eq(schema.agents.id, row.id)));
     await appendLedger({ kind: "agent", summary: `Restored ${row.name}`, actor: "user", ref: { type: "agent", id: row.id } });
     await publishAgent(row.id);
     return c.json(await getAgent(row.id));
@@ -110,7 +110,7 @@ export const agentsApi = new Hono()
       }
     }
     // History keeps showing a deleted agent's name.
-    await db().update(schema.agents).set({ deleted: true, archived: true, updatedAt: new Date() }).where(mine(schema.agents, eq(schema.agents.id, id)));
+    await db().update(schema.agents).set({ deleted: true, archived: true, updatedAt: new Date() }).where(editable(schema.agents, eq(schema.agents.id, id)));
     await db().delete(schema.channelMembers).where(inWs(schema.channelMembers, eq(schema.channelMembers.agentId, id)));
     await db().delete(schema.agentAccess).where(inWs(schema.agentAccess, eq(schema.agentAccess.agentId, id)));
     await appendLedger({ kind: "agent", summary: `Deleted ${row.name}`, actor: "user", ref: { type: "agent", id } });
@@ -157,7 +157,13 @@ export const agentsApi = new Hono()
     const rows = await db()
       .select()
       .from(schema.memories)
-      .where(mine(schema.memories, isNull(schema.memories.deletedAt), or(and(inArray(schema.memories.scope, ["agent_private", "agent_profile", "shared"]), eq(schema.memories.agentId, id)), eq(schema.memories.scope, "user_profile"))))
+      .where(
+        ours(
+          schema.memories,
+          isNull(schema.memories.deletedAt),
+          or(and(inArray(schema.memories.scope, ["agent_private", "agent_profile", "shared"]), eq(schema.memories.agentId, id)), and(eq(schema.memories.scope, "user_profile"), eq(schema.memories.userId, me()))),
+        ),
+      )
       .orderBy(desc(schema.memories.updatedAt));
     return c.json(rows.map(toMemory));
   })

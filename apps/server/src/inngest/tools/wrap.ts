@@ -18,7 +18,7 @@ import { toApproval, toOutbox, toToolCall } from "../../services/map";
 import { createPost, publishChannel } from "../../services/channels";
 import { getRunRow, setPhase, taintRun, updateRun } from "../../services/runs";
 import { getSettings } from "../../services/settings";
-import { publishAgent } from "../../services/agents";
+import { defaultAgentRow, publishAgent } from "../../services/agents";
 import type { RunCtx } from "../context";
 
 export const APPROVAL_TIMEOUT = "2m";
@@ -218,7 +218,8 @@ const runGate = async <I>(spec: ToolSpec<I>, input: I, c: ToolRunCtx): Promise<G
         runId: c.runId,
       });
       let pointer: string | null = null;
-      const [home] = await db().select().from(schema.channels).where(mine(schema.channels, eq(schema.channels.kind, "home")));
+      const chief = await defaultAgentRow();
+      const home = chief ? { id: chief.dmChannelId } : null;
       if (home && home.id !== channelId) {
         pointer = (
           await createPost({

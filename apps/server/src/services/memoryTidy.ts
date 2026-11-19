@@ -16,6 +16,7 @@ import { appendLedger } from "../lib/ledger";
 import { me, ws } from "../lib/tenant";
 import { oneShot } from "../inngest/models";
 import { createPost } from "./channels";
+import { defaultAgentRow } from "./agents";
 
 type MemRow = typeof schema.memories.$inferSelect;
 type ConsRow = typeof schema.memoryConsolidations.$inferSelect;
@@ -209,7 +210,7 @@ export const countText = (merged: number, flagged: number) => [merged ? `merged 
 /** Posts one quiet line in the user's Home, linking to the Memory page. Nothing when nothing changed. */
 export const postTidyNote = async (merged: number, flagged: number) => {
   if (!merged && !flagged) return null;
-  const [home] = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.isDefault, true)));
+  const home = await defaultAgentRow();
   if (!home) return null;
   const text = `Tidied memory: ${countText(merged, flagged)}`;
   return createPost({ channelId: home.dmChannelId, kind: "system", text, attachments: [{ type: "page_link", page: "memory", label: text }] });

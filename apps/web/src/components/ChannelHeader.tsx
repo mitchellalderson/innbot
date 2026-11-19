@@ -115,9 +115,12 @@ export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boole
         )}
       </div>
       <div className={cx("flex items-center gap-1", "lg:ml-0", "ml-auto")}>
-        <IconButton label="Channel settings" onClick={() => setSettings(true)}>
-          <Settings2 size={16} strokeWidth={1.5} />
-        </IconButton>
+        {/* A team channel's settings are for admins; older servers don't send canEdit. */}
+        {channel.canEdit !== false && (
+          <IconButton label="Channel settings" onClick={() => setSettings(true)}>
+            <Settings2 size={16} strokeWidth={1.5} />
+          </IconButton>
+        )}
         <IconButton label={phone ? "Details" : "Side panel (⌘⌥I)"} onClick={togglePanel}>
           <PanelRight size={16} strokeWidth={1.5} />
         </IconButton>

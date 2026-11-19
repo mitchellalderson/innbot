@@ -9,7 +9,7 @@ import type { SkillSource } from "inngest/experimental/agents";
 import { z } from "zod";
 import { parseSkillMd, renderSkillMd, type Skill, type SkillOffer } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { inWs, mine, tenant } from "../db/scope";
+import { editable, inWs, mine, tenant } from "../db/scope";
 import { HttpError } from "../api/http";
 import { newId, truncate } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
@@ -101,7 +101,7 @@ export const setSkillStatus = async (id: string, status: Row["status"]) => {
 export const skillDeleteImpact = async (id: string) => {
   const row = await getSkillRow(id);
   if (!row) throw new HttpError(404, "not_found", "Skill not found.");
-  const agents = await db().select().from(schema.agents).where(mine(schema.agents, eq(schema.agents.deleted, false)));
+  const agents = await db().select().from(schema.agents).where(editable(schema.agents, eq(schema.agents.deleted, false)));
   const versions = await db().select().from(schema.agentConfigVersions).where(inWs(schema.agentConfigVersions));
   const named: { id: string; name: string }[] = [];
   let all = 0;

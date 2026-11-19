@@ -72,7 +72,8 @@ export function ChannelPeople({ channel }: { channel: Channel }) {
           {here.length > 5 && <span className="pl-2 text-xs text-subtle">+{here.length - 5}</span>}
         </div>
       )}
-      <button
+      {/* A team channel holds everyone: nobody to invite. */}
+      {!channel.team && <button
         ref={btn}
         type="button"
         className="btn btn-ghost btn-sm"
@@ -85,8 +86,8 @@ export function ChannelPeople({ channel }: { channel: Channel }) {
         }}
       >
         <UserPlus size={14} strokeWidth={1.75} /> People
-      </button>
-      {open &&
+      </button>}
+      {open && !channel.team &&
         createPortal(
           <div
             ref={pop}
