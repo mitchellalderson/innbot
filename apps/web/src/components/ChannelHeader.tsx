@@ -307,7 +307,7 @@ function ChannelSettings({ channel, onClose }: { channel: Channel; onClose: () =
             onChange={(e) => setRule(e.target.value)}
           />
         </Field>
-        <Field label="Lead" help={rule.trim() ? "Wins ties. With a rule, nobody replies to messages outside it." : "Replies when no one else fits, and wins ties."}>
+        <Field label="Lead" help={rule.trim() ? "Wins ties. With a rule, nobody replies to messages outside it." : "Wins ties, and answers if choosing who replies fails."}>
           <Select
             value={lead}
             onChange={setLead}
