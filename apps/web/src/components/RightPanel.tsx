@@ -268,6 +268,17 @@ function MembersSection({ channel, members }: { channel: Channel; members: strin
     setSelecting(false);
     setPicked([]);
   };
+  // The lead wins ties and answers when choosing who replies fails. Only the channel's editors change it.
+  const canLead = channel.kind === "topic" && channel.canEdit !== false;
+  const makeLead = async (id: string) => {
+    try {
+      const c = await api.updateChannel({ params: { id: channel.id }, body: { leadAgentId: id } });
+      useApp.setState((s) => ({ channels: { ...s.channels, [c.id]: c } }));
+      toast({ kind: "done", text: `${agents[id]?.name ?? "The agent"} now leads #${channel.slug}` });
+    } catch (e) {
+      toast({ kind: "error", text: e instanceof ApiError ? e.message : "Couldn't change the lead." });
+    }
+  };
   const remove = async () => {
     setBusy(true);
     try {
@@ -327,9 +338,16 @@ function MembersSection({ channel, members }: { channel: Channel; members: strin
                   {inner}
                 </label>
               ) : (
-                <button type="button" onClick={() => openChannel(a.dmChannelId)} className="flex h-row w-full items-center gap-2 rounded-md px-1 text-left text-sm hover:bg-surface-1 touch:h-[44px]">
-                  {inner}
-                </button>
+                <div className="group flex items-center rounded-md hover:bg-surface-1">
+                  <button type="button" onClick={() => openChannel(a.dmChannelId)} className="flex h-row min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-sm touch:h-[44px]">
+                    {inner}
+                  </button>
+                  {canLead && id !== channel.leadAgentId && (
+                    <Button size="sm" variant="ghost" className="shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 touch:opacity-100" onClick={() => void makeLead(id)}>
+                      Make lead
+                    </Button>
+                  )}
+                </div>
               )}
             </li>
           );
