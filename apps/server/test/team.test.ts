@@ -5,7 +5,8 @@
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { db, initDb, schema } from "../src/db/client";
-import { inWs } from "../src/db/scope";
+import { inWs, seenRoutines } from "../src/db/scope";
+import { getRoutineRow } from "../src/services/routines";
 import { withActor, type Actor } from "../src/lib/tenant";
 import { createAgent, defaultAgentRow, getAgent, listAgentRows, updateAgentConfig } from "../src/services/agents";
 import { getChannel, listChannels } from "../src/services/channels";
@@ -73,6 +74,14 @@ describe("the team", () => {
       ["Bob prefers weekly digests.", "usr_bob"],
       ["Restate is our main competitor.", "team"],
     ]);
+  });
+
+  it("shows the team's routines to everyone; only the owner changes them", async () => {
+    const own = await withActor(A, () => db().select().from(schema.routines).where(seenRoutines(schema.routines)));
+    const seenByBob = await withActor(B, () => db().select().from(schema.routines).where(seenRoutines(schema.routines)));
+    expect(own.length).toBeGreaterThan(0);
+    expect(seenByBob.map((r) => r.id).sort()).toEqual(own.map((r) => r.id).sort());
+    expect(await withActor(B, () => getRoutineRow(own[0]!.id))).toBeNull();
   });
 
   it("has one Positioning brief", async () => {

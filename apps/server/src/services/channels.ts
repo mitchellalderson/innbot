@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import type { Channel, Post, PostAttachment, Run } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { readMarkers } from "./channelReads";
-import { editable, inWs, isAdmin, mine, TEAM_OWNER, tenant, usable, visible } from "../db/scope";
+import { editable, inWs, isAdmin, mine, seenRoutines, TEAM_OWNER, tenant, usable, visible } from "../db/scope";
 import { bus } from "../lib/bus";
 import { newId } from "../lib/ids";
 import { actor, me, withActor } from "../lib/tenant";
@@ -117,7 +117,7 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
   const routines = await d
     .select({ channelId: schema.routines.postToChannelId, n: sql<number>`count(*)::int` })
     .from(schema.routines)
-    .where(mine(schema.routines, inArray(schema.routines.postToChannelId, ids), eq(schema.routines.deleted, false)))
+    .where(seenRoutines(schema.routines, inArray(schema.routines.postToChannelId, ids), eq(schema.routines.deleted, false)))
     .groupBy(schema.routines.postToChannelId);
   // The current topic's conversation per channel: the owner's (Home, DMs) or the lead's (topics).
   const convs = await d

@@ -11,6 +11,9 @@ function openEditor(routineId: string) {
   useUI.setState({ routineEditor: { routineId } });
 }
 
+/** A team agent's routine someone else owns: shown to everyone, changed only by its owner (it runs on their keys). */
+const readOnly = (r: Routine) => r.canEdit === false;
+
 function stateLine(r: Routine) {
   if (r.paused) {
     const parts = ["Paused"];
@@ -133,10 +136,10 @@ function Content({ routine, compact }: { routine: Routine; compact?: boolean }) 
         <Repeat size={14} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden />
         <span className="min-w-0 flex-1 truncate text-base text-text">{routine.name}</span>
         {!compact && agent && <Avatar name={agent.name} avatar={agent.avatar} size={16} />}
-        <RoutineMenu routine={routine} />
+        {!readOnly(routine) && <RoutineMenu routine={routine} />}
       </div>
       <div className="flex min-w-0 items-center gap-1.5 pl-[22px] text-sm text-muted">
-        <span className="truncate">{[routine.scheduleText, next].filter(Boolean).join(" · ")}</span>
+        <span className="truncate">{[routine.scheduleText, next, readOnly(routine) ? `Run by ${routine.ownerName ?? "a teammate"}` : null].filter(Boolean).join(" · ")}</span>
         {state && (
           <>
             <span aria-hidden>·</span>
@@ -151,17 +154,22 @@ function Content({ routine, compact }: { routine: Routine; compact?: boolean }) 
 export function RoutineRow({ routine }: { routine: Routine }) {
   return (
     <div
-      role="button"
-      tabIndex={0}
-      onClick={() => openEditor(routine.id)}
-      onKeyDown={(e) => {
-        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          openEditor(routine.id);
-        }
-      }}
+      {...(readOnly(routine)
+        ? {}
+        : {
+            role: "button",
+            tabIndex: 0,
+            onClick: () => openEditor(routine.id),
+            onKeyDown: (e: React.KeyboardEvent) => {
+              if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                openEditor(routine.id);
+              }
+            },
+          })}
       className={cx(
-        "group flex h-[48px] cursor-pointer flex-col justify-center rounded-md px-2 outline-none hover:bg-surface-1 focus-visible:ring-1 focus-visible:ring-focus touch:h-[56px]",
+        "group flex h-[48px] flex-col justify-center rounded-md px-2 outline-none focus-visible:ring-1 focus-visible:ring-focus touch:h-[56px]",
+        !readOnly(routine) && "cursor-pointer hover:bg-surface-1",
       )}
     >
       <Content routine={routine} />
@@ -178,16 +186,20 @@ export function RoutineCard({ routineId }: { routineId: string }) {
   if (!routine) return null;
   return (
     <div
-      role="button"
-      tabIndex={0}
-      onClick={() => openEditor(routine.id)}
-      onKeyDown={(e) => {
-        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          openEditor(routine.id);
-        }
-      }}
-      className="card group flex cursor-pointer flex-col gap-1 p-3 outline-none hover:bg-surface-1 focus-visible:ring-1 focus-visible:ring-focus"
+      {...(readOnly(routine)
+        ? {}
+        : {
+            role: "button",
+            tabIndex: 0,
+            onClick: () => openEditor(routine.id),
+            onKeyDown: (e: React.KeyboardEvent) => {
+              if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                openEditor(routine.id);
+              }
+            },
+          })}
+      className={cx("card group flex flex-col gap-1 p-3 outline-none focus-visible:ring-1 focus-visible:ring-focus", !readOnly(routine) && "cursor-pointer hover:bg-surface-1")}
     >
       <Content routine={routine} />
     </div>

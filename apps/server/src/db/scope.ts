@@ -49,6 +49,20 @@ export const editable = (t: Owned, ...conds: Cond[]): SQL =>
 /** Rows the current user owns or the team owns (docs, memory): read and written by everyone. */
 export const ours = (t: Owned, ...conds: Cond[]): SQL => and(eq(t.orgId, ws()), or(eq(ownerCol(t), me()), eq(ownerCol(t), TEAM_OWNER)), ...conds)!;
 
+/**
+ * Routines the current user may see: their own, plus every routine on a team agent (read-only unless
+ * theirs: a routine runs on its owner's keys, so only its owner changes it).
+ */
+export const seenRoutines = (t: { orgId: AnyPgColumn; ownerUserId: AnyPgColumn; agentId: AnyPgColumn }, ...conds: Cond[]): SQL =>
+  and(
+    eq(t.orgId, ws()),
+    or(
+      eq(t.ownerUserId, me()),
+      sql`exists (select 1 from "agents" ta where ta."org_id" = ${t.orgId} and ta."id" = ${t.agentId} and ta."owner_user_id" = ${TEAM_OWNER})`,
+    ),
+    ...conds,
+  )!;
+
 /** Rows of the current workspace that the current user owns. */
 export const mine = (t: Owned, ...conds: Cond[]): SQL => and(eq(t.orgId, ws()), eq(ownerCol(t), me()), ...conds)!;
 

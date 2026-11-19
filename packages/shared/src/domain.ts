@@ -555,6 +555,10 @@ export const Routine = z.object({
   webhook: z.object({ url: z.string() }).nullable(), // secret is shown once at creation
   scheduleText: z.string(), // "Weekdays at 8:00 AM"
   createdAt: IsoDate,
+  /** Additive: false for a team agent's routine someone else owns (it runs on their keys). Missing means yours. */
+  canEdit: z.boolean().optional(),
+  /** Additive: who owns it, when it isn't you. */
+  ownerName: z.string().nullable().optional(),
 });
 export type Routine = z.infer<typeof Routine>;
 

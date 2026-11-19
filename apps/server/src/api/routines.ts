@@ -4,7 +4,9 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { EV, Trigger, UpsertRoutineBody } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { inWs, mine } from "../db/scope";
+import { inWs, mine, seenRoutines } from "../db/scope";
+import { namesOf } from "../services/people";
+import { me } from "../lib/tenant";
 import { MAX_BODY_BYTES, RATE, openWebhookSecret, rateLimiter, sealWebhookSecret, verifyHook } from "../lib/webhooks";
 import { appendLedger } from "../lib/ledger";
 import { asSystem, eventActor, withActor } from "../lib/tenant";
@@ -39,8 +41,12 @@ export const routinesApi = new Hono()
   .get("/routines", async (c) => {
     const agentId = c.req.query("agentId");
     const channelId = c.req.query("channelId");
-    const rows = await db().select().from(schema.routines).where(mine(schema.routines, eq(schema.routines.deleted, false))).orderBy(schema.routines.createdAt);
-    return c.json(rows.filter((r) => (!agentId || r.agentId === agentId) && (!channelId || r.postToChannelId === channelId)).map(toRoutine));
+    // Yours, plus the team agents' routines (read-only: they run on their owner's keys).
+    const rows = (await db().select().from(schema.routines).where(seenRoutines(schema.routines, eq(schema.routines.deleted, false))).orderBy(schema.routines.createdAt)).filter(
+      (r) => (!agentId || r.agentId === agentId) && (!channelId || r.postToChannelId === channelId),
+    );
+    const names = await namesOf([...new Set(rows.filter((r) => r.ownerUserId !== me()).map((r) => r.ownerUserId))]);
+    return c.json(rows.map((r) => (r.ownerUserId === me() ? toRoutine(r) : { ...toRoutine(r), canEdit: false, ownerName: names.get(r.ownerUserId) ?? null })));
   })
   .post("/routines", async (c) => {
     const b = await body(c, UpsertRoutineBody);
