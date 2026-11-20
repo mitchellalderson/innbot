@@ -91,7 +91,15 @@ export const connectorCall = (allowedPackages: string[], catalog: ConnectorCatal
       }
       // A stored key the service rejects: the user replaces it in a card, not in settings.
       const creds = r.v.manifest.credentials.map((x) => x.name);
-      if (creds.length && /invalid (api )?key|invalid token|unauthori[sz]ed|\b401\b|expired (key|token)|revoked/i.test(msg)) {
+      const rejected = /invalid (api )?key|invalid token|unauthori[sz]ed|\b401\b|expired (key|token)|revoked/i.test(msg);
+      // A sign-in the service rejects: signing in again fixes it, a pasted key never does.
+      const signIns = r.v.manifest.credentials.filter((x) => x.attach.type === "oauth" && x.attach.grant !== "client_credentials");
+      if (rejected && signIns.length === creds.length && signIns.length > 0) {
+        return toolError(
+          `${msg} The service rejected the sign-in. Call connector_sign_in for ${r.pkg.name} so the user signs in again. If it still fails after a fresh sign-in, the sign-in may lack a scope this call needs: tell the user which one rather than retrying.`,
+        );
+      }
+      if (creds.length && rejected) {
         const which = creds.length === 1 ? creds[0] : `the right one of ${creds.join(", ")}`;
         return toolError(`${msg} The stored key looks wrong. Ask the user for a new ${which} with request_secret and replace: true (a private card), then try again.`);
       }
@@ -151,7 +159,8 @@ export const connectorDraft: ToolSpec<{ manifest: Record<string, unknown>; files
     "Save a draft connector: a manifest (name, hosts, credentials and how they attach, rate limit, limits, tools with effect/untrusted/idempotent/movesMoney/input schema) and Lua files at tools/<tool>.lua. A draft does nothing until the user activates it. Never put credentials in source. A tool that gives the user a link to sign in or authorise should return sign_in = { url, label, expires_at }: the user gets a card with a button (only for links on the connector's own domain). " +
     "Auth, best first: an API the user signs in to should use OAuth sign-in: credential attach { type: 'oauth', grant: 'authorization_code', authorizeUrl, tokenUrl (on a declared host), scopes, clientIdSecret, clientSecretSecret }, " +
     "then connector_sign_in (the user registers their own OAuth app with the redirect URL the tool gives you; add authorizeParams like { access_type: 'offline', prompt: 'consent' } where the provider needs them for refresh tokens). " +
-    "App-only APIs: grant 'client_credentials'. Plain API keys only when the service has no OAuth. Never ask the user to paste a short-lived access token.",
+    "App-only APIs: grant 'client_credentials'. Plain API keys only when the service has no OAuth. Never ask the user to paste a short-lived access token. " +
+    "In Lua, name the credential on each request: innbot.http.request({ ..., credential = 'NAME' }); the host attaches it. With a single credential it's attached by default; pass credential = false for public calls.",
   input: z.object({ manifest: z.record(z.string(), z.unknown()), files: z.record(z.string(), z.string()) }),
   effect: "read",
   summary: (i) => `Draft connector ${String(i.manifest.name ?? "")}`,

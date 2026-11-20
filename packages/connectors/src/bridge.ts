@@ -134,7 +134,7 @@ export function requestKey(req: BridgeRequest): string {
     url: new URL(req.url).toString(),
     headers,
     body: req.body ?? null,
-    credential: req.credential ?? null,
+    credential: req.credential || null,
     account: req.account ?? null,
   });
   return createHash("sha256").update(body).digest("hex");
@@ -390,13 +390,19 @@ export function createHttpBridge(options: BridgeOptions & CreateBridgeExtras): H
     }
 
     // ---- Credential lookup (by name; the value stays here)
-    const cred = req.credential ? credByName.get(req.credential) : undefined;
-    if (req.credential && !cred) fail("credential_unknown", `Credential ${req.credential} is not declared by this connector.`);
+    // A connector with one credential uses it on that credential's hosts unless the tool says
+    // `credential = false`: agent-written tools often forget to name it, and the approved manifest
+    // already says where it may go.
+    const sole = manifest.credentials.length === 1 ? manifest.credentials[0] : undefined;
+    const implicit = req.credential === undefined && sole && matchHost(url, sole.hosts ?? manifest.hosts) ? sole : undefined;
+    const cred = typeof req.credential === "string" ? credByName.get(req.credential) : implicit;
+    if (typeof req.credential === "string" && !cred) fail("credential_unknown", `Credential ${req.credential} is not declared by this connector.`);
     const credHosts = cred?.hosts ?? manifest.hosts;
     if (cred && !matchHost(url, credHosts)) fail("credential_host", `Credential ${cred.name} is not sent to ${url.host}.`);
 
     // ---- Replay
-    const key = requestKey({ ...req, method: method as BridgeRequest["method"] });
+    // Keyed by the credential actually sent, so a reply recorded without one is never replayed for one.
+    const key = requestKey({ ...req, credential: cred?.name ?? req.credential, method: method as BridgeRequest["method"] });
     const rec = options.recorder;
     if (rec && rec.mode !== "off") {
       const hit = await rec.get(key);
@@ -524,7 +530,8 @@ export function createHttpBridge(options: BridgeOptions & CreateBridgeExtras): H
 
     options.onCall?.({ method, url: `${url.origin}${url.pathname}`, status: out.status, replayed: false, credential: cred?.name ?? null, durationMs: now() - started });
 
-    if (rec && rec.mode === "record" && out.status < 500 && out.status !== 429) {
+    // Only successes are recorded: a replayed 401 or 404 would keep failing after the cause is fixed.
+    if (rec && rec.mode === "record" && out.status < 400) {
       pendingRequests.set(key, { ...req, method: method as BridgeRequest["method"] });
       await rec.put(key, out);
       pendingRequests.delete(key);

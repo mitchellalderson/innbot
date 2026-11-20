@@ -19,7 +19,7 @@ export function luaTransport(bridge: HttpBridge) {
         url: raw.url,
         headers: raw.headers && typeof raw.headers === "object" && !Array.isArray(raw.headers) ? raw.headers : undefined,
         body: typeof raw.body === "string" ? raw.body : undefined,
-        credential: typeof raw.credential === "string" ? raw.credential : undefined,
+        credential: typeof raw.credential === "string" ? raw.credential : raw.credential === false ? false : undefined,
         account: typeof raw.account === "string" ? raw.account : undefined,
       };
     } catch {

@@ -661,7 +661,15 @@ function SettingsBody() {
               <ul className="flex flex-col">
                 {secrets.map((s) => (
                   <li key={s.name} className="flex h-[36px] items-center gap-2 border-b border-subtle last:border-0">
-                    <span className="min-w-0 flex-1 truncate font-mono text-base text-text">{s.name}</span>
+                    {/* A connector sign-in is kept as <CREDENTIAL>__OAUTH: show it the way the connector does. */}
+                    {s.name.endsWith("__OAUTH") ? (
+                      <span className="min-w-0 flex-1 truncate text-base text-text">
+                        <span className="font-mono">{s.name.slice(0, -"__OAUTH".length)}</span>
+                        <span className="text-sm text-muted"> · Sign-in</span>
+                      </span>
+                    ) : (
+                      <span className="min-w-0 flex-1 truncate font-mono text-base text-text">{s.name}</span>
+                    )}
                     <span className="text-sm text-subtle">Updated {new Date(s.updatedAt).toLocaleDateString()}</span>
                     <Button size="sm" variant="ghost" icon={<Trash2 size={14} strokeWidth={1.75} />} aria-label={`Delete ${s.name}`} onClick={() => setDeleteSecret(s.name)}>Delete</Button>
                   </li>

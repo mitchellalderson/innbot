@@ -8,8 +8,11 @@ export interface BridgeRequest {
   url: string;
   headers?: Record<string, string>;
   body?: string;
-  /** Name of a declared credential to attach host-side. */
-  credential?: string;
+  /**
+   * Name of a declared credential to attach host-side. Left out, a connector with exactly one
+   * credential attaches it to requests on that credential's hosts; `false` sends none.
+   */
+  credential?: string | false;
   /** Connection label for multi-account packages; reads default, writes must name it. */
   account?: string;
 }

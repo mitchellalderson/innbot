@@ -294,6 +294,13 @@ const recorder = (packageId: string, mode: "record" | "replay" | "off") => ({
   },
 });
 
+/** Recorded failures from before only successes were recorded: replaying them hid fixes. Boot-time, once per row. */
+export const dropFailedRecordings = async () => {
+  const t = schema.connectorRecordings;
+  const gone = await db().delete(t).where(sql`coalesce((${t.response}->>'status')::int, 0) >= 400`).returning({ key: t.key });
+  return gone.length;
+};
+
 const TEST_OUTPUT_MAX = 20_000;
 const redactDeep = (x: unknown, secrets: { name: string; value: string }[]) => JSON.parse(redact(JSON.stringify(x ?? null), secrets));
 

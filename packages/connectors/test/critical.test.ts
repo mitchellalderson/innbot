@@ -66,6 +66,29 @@ describe("critical path", () => {
     expect(res.body).toContain("[redacted]");
   });
 
+  it("a connector's only credential is attached when the tool doesn't name it; false sends none", async () => {
+    const f = fakeFetch({ "https://api.example.org/me": (c) => ok({ auth: !!c.headers.authorization }) });
+    const bridge = createHttpBridge({
+      manifest: manifest({ credentials: [{ name: "TOKEN", attach: { type: "bearer" } }] }),
+      getSecret: async () => SECRET,
+      rateLimiter: createTokenBucketLimiter(),
+      fetchImpl: f.impl,
+    });
+    await bridge({ method: "GET", url: "https://api.example.org/me" });
+    expect(f.calls[0]!.headers.authorization).toBe(`Bearer ${SECRET}`);
+    await bridge({ method: "GET", url: "https://api.example.org/me", credential: false });
+    expect(f.calls[1]!.headers.authorization).toBeUndefined();
+  });
+
+  it("test recordings keep successes only, so a fixed sign-in isn't hidden by a replayed 401", async () => {
+    const f = fakeFetch({ "https://api.example.org/no": () => new Response("{}", { status: 401 }), "https://api.example.org/me": () => ok({ hi: 1 }) });
+    const rec = memoryRecorder("record");
+    const bridge = createHttpBridge({ manifest: manifest(), getSecret: async () => null, recorder: rec, rateLimiter: createTokenBucketLimiter(), fetchImpl: f.impl });
+    await bridge({ method: "GET", url: "https://api.example.org/no" });
+    await bridge({ method: "GET", url: "https://api.example.org/me" });
+    expect(rec.entries()).toHaveLength(1);
+  });
+
   it("reddit: app-only OAuth token is fetched once, reused, attached host-side and never shown to Lua", async () => {
     const reddit = seedPackages().find((p) => p.manifest.name === "reddit")!;
     const TOKEN = "app-token-abcdef123456";
