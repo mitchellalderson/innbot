@@ -771,9 +771,9 @@ export const Memory = z.object({
   unverified: z.boolean(),
   createdAt: IsoDate,
   updatedAt: IsoDate,
-  /** Added: kept by the user; the weekly tidy-up never removes, rewrites or flags it. */
+  /** Added: kept by the user; the nightly tidy-up never removes, rewrites or flags it. */
   pinned: z.boolean().optional(),
-  /** Added: the weekly tidy-up thinks it contradicts a newer note or looks outdated. */
+  /** Added: the nightly tidy-up thinks it contradicts a newer note or looks outdated. */
   flag: z.enum(["contradicted", "outdated"]).nullable().optional(),
   flagNote: z.string().nullable().optional(),
   /** Added: team memory, learned in a team channel. Everyone's agents read it; admins edit it. */

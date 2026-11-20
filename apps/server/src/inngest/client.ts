@@ -50,7 +50,11 @@ export const childAnswered = eventType(CHILD_ANSWERED, { schema: z.object({ acto
 
 /** Weekly housekeeping (server-internal): tidy one person's memory; check one doc for stale sections. */
 export const MEMORY_TIDY = "innbot/memory.tidy";
+/** `week` is the tidy-up's period: a UTC day ("2026-11-20") since tidy-ups run nightly. */
 export const memoryTidy = eventType(MEMORY_TIDY, { schema: z.object({ actor, week: z.string() }) });
+/** Team memory's nightly tidy-up, run as the workspace's keeper (an admin, for their model keys). */
+export const MEMORY_TIDY_TEAM = "innbot/memory.tidy-team";
+export const memoryTidyTeam = eventType(MEMORY_TIDY_TEAM, { schema: z.object({ actor, week: z.string() }) });
 export const DOC_REVIEW = "innbot/doc.review";
 export const docReview = eventType(DOC_REVIEW, { schema: z.object({ actor, docId: z.string(), week: z.string() }) });
 

@@ -5,12 +5,13 @@
 // - kept notes (pinned by the user) are never removed, rewritten or flagged;
 // - an unverified note never overwrites or outranks a verified one;
 // - a group with nothing new since its last tidy-up gets no model call.
-import { desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, type SQL } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type { MemoryConsolidation } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import type { ConsolidationAction } from "../db/schema";
-import { mine } from "../db/scope";
+import { editable, mine } from "../db/scope";
 import { newId, truncate } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
 import { me, ws } from "../lib/tenant";
@@ -23,7 +24,7 @@ type ConsRow = typeof schema.memoryConsolidations.$inferSelect;
 
 const MAX_ITEMS = 150;
 
-/** ISO week of a date, e.g. "2026-W47" (UTC). One tidy-up per group per week. */
+/** ISO week of a date, e.g. "2026-W47" (UTC). Still used by the weekly doc review; memory tidy-ups now run per UTC day. */
 export const isoWeek = (d: Date): string => {
   const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
   const day = t.getUTCDay() || 7;
@@ -71,7 +72,12 @@ const promptFor = (items: Item[]) =>
     .join("\n")}`;
 
 /** Which notes a group holds: the user's profile note, their shared notes, or one agent's private notes. */
-const groupRows = async (groupKey: string): Promise<MemRow[]> => {
+/** Notes of one owner: a person, or the team (TEAM_OWNER) when the keeper tidies team memory. */
+const of = (owner: string) => <T extends { orgId: AnyPgColumn; userId: AnyPgColumn }>(t: T, ...conds: (SQL | undefined)[]) =>
+  and(eq(t.orgId, ws()), eq(t.userId, owner), ...conds)!;
+
+const groupRows = async (groupKey: string, owner: string = me()): Promise<MemRow[]> => {
+  const mine = of(owner);
   const m = schema.memories;
   const live = isNull(m.deletedAt);
   if (groupKey === "user_profile") return db().select().from(m).where(mine(m, live, eq(m.scope, "user_profile")));
@@ -81,7 +87,8 @@ const groupRows = async (groupKey: string): Promise<MemRow[]> => {
 };
 
 /** The current user's groups that hold anything. */
-export const memoryGroups = async (): Promise<string[]> => {
+export const memoryGroups = async (owner: string = me()): Promise<string[]> => {
+  const mine = of(owner);
   const m = schema.memories;
   const rows = await db().selectDistinct({ scope: m.scope, agentId: m.agentId }).from(m).where(mine(m, isNull(m.deletedAt)));
   const keys = new Set<string>();
@@ -136,12 +143,13 @@ export const planActions = (items: Item[], answer: TidyAnswer): { merges: { keep
  * Tidies one group for this week. Returns null when there was nothing to do (no model call), or
  * the counts. Safe to call twice in a week: the second call finds this week's record and stops.
  */
-export const tidyGroup = async (groupKey: string, week: string): Promise<{ merged: number; flagged: number; id: string } | null> => {
+export const tidyGroup = async (groupKey: string, week: string, owner: string = me()): Promise<{ merged: number; flagged: number; id: string } | null> => {
+  const mine = of(owner);
   const d = db();
   const c = schema.memoryConsolidations;
   const [last] = await d.select().from(c).where(mine(c, eq(c.groupKey, groupKey))).orderBy(desc(c.createdAt)).limit(1);
   if (last?.week === week) return null;
-  const rows = await groupRows(groupKey);
+  const rows = await groupRows(groupKey, owner);
   const profile = groupKey === "user_profile" ? rows[0] : undefined;
   if (profile?.pinned) return null;
   let items: Item[] = profile
@@ -162,7 +170,7 @@ export const tidyGroup = async (groupKey: string, week: string): Promise<{ merge
   const done = await d.transaction(async (tx) => {
     // Claim the week first: a second run for the same group and week changes nothing.
     // The record is kept even when nothing changed, so next week can skip an unchanged group.
-    const claimed = await tx.insert(c).values({ orgId: ws(), userId: me(), id, groupKey, week, createdAt: now }).onConflictDoNothing().returning({ id: c.id });
+    const claimed = await tx.insert(c).values({ orgId: ws(), userId: owner, id, groupKey, week, createdAt: now }).onConflictDoNothing().returning({ id: c.id });
     if (!claimed.length) return false;
     const m = schema.memories;
     if (profile) {
@@ -241,14 +249,14 @@ const flagTexts = async (rows: ConsRow[]) => {
   const ids = rows.flatMap((r) => r.actions.flatMap((a) => (a.kind === "flag" ? [a.id] : [])));
   if (!ids.length) return new Map<string, string>();
   const m = schema.memories;
-  const found = await db().select({ id: m.id, text: m.text }).from(m).where(mine(m, inArray(m.id, ids)));
+  const found = await db().select({ id: m.id, text: m.text }).from(m).where(editable(m, inArray(m.id, ids)));
   return new Map(found.map((f) => [f.id, f.text]));
 };
 
 /** Tidy-ups that changed something, newest first (the last 30). */
 export const listConsolidations = async (): Promise<MemoryConsolidation[]> => {
   const c = schema.memoryConsolidations;
-  const rows = (await db().select().from(c).where(mine(c)).orderBy(desc(c.createdAt)).limit(60)).filter((r) => r.actions.length).slice(0, 30);
+  const rows = (await db().select().from(c).where(editable(c)).orderBy(desc(c.createdAt)).limit(60)).filter((r) => r.actions.length).slice(0, 30);
   const texts = await flagTexts(rows);
   return rows.map((r) => toConsolidation(r, texts));
 };
@@ -261,25 +269,25 @@ export const undoConsolidation = async (id: string): Promise<MemoryConsolidation
   const d = db();
   const c = schema.memoryConsolidations;
   const m = schema.memories;
-  const [row] = await d.select().from(c).where(mine(c, eq(c.id, id)));
+  const [row] = await d.select().from(c).where(editable(c, eq(c.id, id)));
   if (!row) return null;
   if (!row.undoneAt) {
     await d.transaction(async (tx) => {
       for (const a of row.actions) {
         if (a.kind === "merge") {
-          await tx.update(m).set({ deletedAt: null, consolidatedInto: null }).where(mine(m, inArray(m.id, a.removedIds), eq(m.consolidatedInto, a.keepId)));
-          if (a.textBefore !== a.textAfter) await tx.update(m).set({ text: a.textBefore }).where(mine(m, eq(m.id, a.keepId), eq(m.text, a.textAfter)));
+          await tx.update(m).set({ deletedAt: null, consolidatedInto: null }).where(editable(m, inArray(m.id, a.removedIds), eq(m.consolidatedInto, a.keepId)));
+          if (a.textBefore !== a.textAfter) await tx.update(m).set({ text: a.textBefore }).where(editable(m, eq(m.id, a.keepId), eq(m.text, a.textAfter)));
         } else if (a.kind === "flag") {
-          await tx.update(m).set({ flag: null, flagNote: null }).where(mine(m, eq(m.id, a.id), eq(m.flag, a.flag)));
+          await tx.update(m).set({ flag: null, flagNote: null }).where(editable(m, eq(m.id, a.id), eq(m.flag, a.flag)));
         } else {
-          await tx.update(m).set({ text: a.textBefore }).where(mine(m, eq(m.id, a.id), eq(m.text, a.textAfter)));
+          await tx.update(m).set({ text: a.textBefore }).where(editable(m, eq(m.id, a.id), eq(m.text, a.textAfter)));
         }
       }
-      await tx.update(c).set({ undoneAt: new Date() }).where(mine(c, eq(c.id, id)));
+      await tx.update(c).set({ undoneAt: new Date() }).where(editable(c, eq(c.id, id)));
     });
     await appendLedger({ kind: "memory_write", summary: "Undid a memory tidy-up", actor: "user", ref: { type: "memory_consolidation", id } });
   }
-  const [after] = await d.select().from(c).where(mine(c, eq(c.id, id)));
+  const [after] = await d.select().from(c).where(editable(c, eq(c.id, id)));
   return toConsolidation(after!, await flagTexts([after!]));
 };
 

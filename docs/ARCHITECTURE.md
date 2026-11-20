@@ -490,9 +490,11 @@ when to stay quiet, the agent decides what to say, and you decide what changes.
   Agents update one section at a time, citing sources; every save is a version you can revert.
 - **Memory before compaction.** Just before older turns are summarised, the agent gets one silent
   turn to save anything worth keeping, so nothing important is lost to the summary.
-- **Housekeeping that runs itself.** Two weekly Inngest functions, each with a switch in
-  Settings › General (on by default), each idempotent per ISO week:
-  - **Memory tidy-up** (`memory-tidy`, Mondays 03:00 UTC, one run per person). Per group (the
+- **Housekeeping that runs itself.** Two Inngest functions, each with a switch in
+  Settings › General (on by default), each idempotent per period:
+  - **Memory tidy-up** (`memory-tidy`, nightly 03:00 UTC, one run per person, plus `memory-tidy-team`
+    for team memory, run as the workspace's keeper). A group with nothing new since its last
+    tidy-up costs no model call. Per group (the
     "about you" note, shared notes, and each agent's private notes), one fast-model call finds
     duplicates and notes a newer one contradicts or that look outdated. The host decides what
     happens (`services/memoryTidy.ts`):

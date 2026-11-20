@@ -25,7 +25,7 @@ import { finishRun, getConversation, getRunRow } from "../services/runs";
 
 const STALE_RUN_MS = 3 * 3600_000;
 const STALE_WAITING_MS = 12 * 3600_000;
-import { awayBrief, connectorTestEvent, DOC_REVIEW, docReview, fileUploaded, heartbeatEvent, inngest, MEMORY_TIDY, memoryTidy, messageSent, outboxApproved, routineFire, runStop, topicCheck, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
+import { awayBrief, connectorTestEvent, DOC_REVIEW, docReview, fileUploaded, heartbeatEvent, inngest, MEMORY_TIDY, MEMORY_TIDY_TEAM, memoryTidy, memoryTidyTeam, messageSent, outboxApproved, routineFire, runStop, topicCheck, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
 import { driverKind, runConnectorTool, runConnectorWatch } from "../services/connectors";
 import { dueWatchPolls, planWatchPoll, recordWatchPoll } from "../services/watches";
 import { extractAndStore, markFailed } from "../services/files";
@@ -489,11 +489,14 @@ export const connectorTestRun = inngest.createFunction(
 
 // ---------- Weekly housekeeping ----------
 
-/** Mondays 03:00 UTC: one tidy-up per person per week (the event id makes a second send a no-op). */
+/**
+ * Nightly at 03:00 UTC: one tidy-up per person per night, plus one per workspace for team memory (the
+ * event ids make a second send a no-op). A group with nothing new since its last tidy-up costs no model call.
+ */
 export const memoryTidyScheduler = inngest.createFunction(
-  { id: "memory-tidy-scheduler", name: "Memory tidy-up scheduler", triggers: [{ cron: "0 3 * * 1" }], concurrency: { limit: 1 } },
+  { id: "memory-tidy-scheduler", name: "Memory tidy-up scheduler", triggers: [{ cron: "0 3 * * *" }], concurrency: { limit: 1 } },
   async ({ step }) => {
-    const week = isoWeek(new Date());
+    const week = new Date().toISOString().slice(0, 10);
     const people = await step.run("scan", () =>
       // Team memory isn't tidied by any one person's run.
       asSystem(() => db().selectDistinct({ orgId: schema.memories.orgId, userId: schema.memories.userId }).from(schema.memories).where(and(isNull(schema.memories.deletedAt), ne(schema.memories.userId, TEAM_OWNER)))),
@@ -504,7 +507,36 @@ export const memoryTidyScheduler = inngest.createFunction(
         people.map((p) => ({ name: MEMORY_TIDY, id: `memtidy:${p.orgId}:${p.userId}:${week}`, data: { actor: { orgId: p.orgId, initiatorUserId: p.userId }, week } })),
       );
     }
-    return { people: people.length, week };
+    // Team memory: tidied as each workspace's keeper.
+    const teams = await step.run("scan-team", async () => {
+      const orgs = await asSystem(() => db().selectDistinct({ orgId: schema.memories.orgId }).from(schema.memories).where(and(isNull(schema.memories.deletedAt), eq(schema.memories.userId, TEAM_OWNER))));
+      return Promise.all(orgs.map(async (o) => ({ orgId: o.orgId, keeper: (await teamKeeper(o.orgId)).userId })));
+    });
+    if (teams.length) {
+      await step.sendEvent(
+        "tidy-team",
+        teams.map((t) => ({ name: MEMORY_TIDY_TEAM, id: `memtidy-team:${t.orgId}:${week}`, data: { actor: { orgId: t.orgId, initiatorUserId: t.keeper, role: "owner" }, week } })),
+      );
+    }
+    return { people: people.length, teams: teams.length, week };
+  },
+);
+
+/** Team memory's tidy-up: the same rules as a person's, on the team's notes, with no note in anyone's Home. */
+export const memoryTidyTeamRun = inngest.createFunction(
+  { id: "memory-tidy-team", name: "Team memory tidy-up", triggers: [memoryTidyTeam], idempotency: "event.data.actor.orgId + ':' + event.data.week", retries: 2 },
+  async ({ event, step }) => {
+    const { week } = event.data;
+    const groups = await step.run("groups", async () => ((await getSettings()).memoryTidy === false ? null : memoryGroups(TEAM_OWNER)));
+    if (!groups) return { skipped: "off" };
+    let merged = 0;
+    let flagged = 0;
+    for (const g of groups) {
+      const r = await step.run(`tidy-${g}`, () => tidyGroup(g, week, TEAM_OWNER));
+      merged += r?.merged ?? 0;
+      flagged += r?.flagged ?? 0;
+    }
+    return { merged, flagged };
   },
 );
 
@@ -572,6 +604,6 @@ export const docReviewRun = inngest.createFunction(
   },
 );
 
-export const functions = [memoryTidyScheduler, memoryTidyRun, docReviewScheduler, docReviewRun, connectorTestRun, routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog, topicShiftCheck, awayBriefRun, heartbeatScheduler, heartbeatRun];
+export const functions = [memoryTidyScheduler, memoryTidyRun, memoryTidyTeamRun, docReviewScheduler, docReviewRun, connectorTestRun, routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog, topicShiftCheck, awayBriefRun, heartbeatScheduler, heartbeatRun];
 
 

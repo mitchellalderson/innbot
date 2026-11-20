@@ -1,12 +1,12 @@
-// Weekly housekeeping: memory tidy-up (merge, undo, trust rules) and stale doc sections (no model
+// Housekeeping: nightly memory tidy-up (personal and team) (merge, undo, trust rules) and stale doc sections (no model
 // call when nothing needs attention, one wake per doc per week). Model, time and Inngest are mocked.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { db, initDb, schema } from "../src/db/client";
-import { tenant } from "../src/db/scope";
+import { TEAM_OWNER, tenant } from "../src/db/scope";
 import { createAgent } from "../src/services/agents";
 import { createDoc } from "../src/services/docs";
-import { isoWeek, listConsolidations, tidyAllFor, undoConsolidation } from "../src/services/memoryTidy";
+import { isoWeek, listConsolidations, memoryGroups, tidyAllFor, tidyGroup, undoConsolidation } from "../src/services/memoryTidy";
 import { recordAndWake, reviewDoc } from "../src/services/docRefresh";
 
 const oneShot = vi.hoisted(() => vi.fn());
@@ -91,6 +91,23 @@ describe("memory tidy-up", () => {
     expect(await tidyAllFor(isoWeek(day(30)))).toEqual({ merged: 1, flagged: 1 });
     expect(await row("p4")).toMatchObject({ text: "Competitor X is the cheapest" });
     expect(await row("p1")).toMatchObject({ flag: "contradicted", flagNote: "launch moved to May" });
+  });
+});
+
+describe("team memory tidy-up", () => {
+  it("merges the team's duplicates as the keeper, and admins see it to undo", async () => {
+    const team = async (id: string, text: string, at: Date) =>
+      db().insert(schema.memories).values({ ...tenant(), userId: TEAM_OWNER, id, scope: "shared", agentId: null, text, unverified: false, createdAt: at, updatedAt: at });
+    await team("t_a", "Restate is a competitor", day(1));
+    await team("t_b", "We compete with Restate", day(2));
+    oneShot.mockResolvedValueOnce({ merges: [{ ids: [0, 1], text: "Restate is a competitor" }], flags: [] });
+    expect(await memoryGroups(TEAM_OWNER)).toEqual(["shared"]);
+    expect(await tidyGroup("shared", "2026-11-16", TEAM_OWNER)).toMatchObject({ merged: 1 });
+    expect((await row("t_a")).consolidatedInto).toBe("t_b"); // the newer of two verified notes survives
+    // A second run the same night changes nothing and costs nothing.
+    expect(await tidyGroup("shared", "2026-11-16", TEAM_OWNER)).toBeNull();
+    expect(oneShot).toHaveBeenCalledTimes(1);
+    expect((await listConsolidations()).some((c) => c.lines.some((l) => l.includes("Restate")))).toBe(true);
   });
 });
 

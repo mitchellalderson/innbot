@@ -444,11 +444,11 @@ function SettingsBody() {
       ),
     },
     {
-      id: "memoryTidy", section: "general", label: "Tidy memory weekly", keywords: "memory housekeeping duplicates merge consolidate clean",
+      id: "memoryTidy", section: "general", label: "Tidy memory nightly", keywords: "memory housekeeping duplicates merge consolidate clean",
       node: (
         <ToggleRow
-          label="Tidy memory weekly"
-          note="Merges duplicate notes and flags ones that look out of date. You can undo it on the Memory page."
+          label="Tidy memory nightly"
+          note="Each night, merges duplicate notes and flags ones that look out of date, including the team's. You can undo it on the Memory page."
           checked={settings.memoryTidy !== false}
           onChange={(v) => void save({ memoryTidy: v })}
           changed={changed("memoryTidy")}
