@@ -15,6 +15,7 @@ import { seedSkills } from "../services/skills";
 import { createDoc } from "../services/docs";
 import { createRoutineRow } from "../services/routines";
 import { getSettings, updateSettings } from "../services/settings";
+import { shareAppCredentials } from "../services/secrets";
 
 const TEAM = [
   {
@@ -163,7 +164,11 @@ const teamAgent = async (slug: string | null) => {
  * boot). It writes the team's rows, so it runs with admin rights whoever the member is.
  * Built-in connectors are per workspace and pre-approved.
  */
-export const seed = () => withActor({ ...actor(), role: "owner" }, seedTeam);
+export const seed = async () => {
+  await withActor({ ...actor(), role: "owner" }, seedTeam);
+  // With the member's real role: only an admin's copies of a connector's OAuth app become the workspace's.
+  await shareAppCredentials();
+};
 
 const seedTeam = async () => {
   const d = db();

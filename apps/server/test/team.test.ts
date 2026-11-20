@@ -15,6 +15,9 @@ import { getDocRow } from "../src/services/docs";
 import { adoptTeam } from "../src/seed/adoptTeam";
 import { seed } from "../src/seed/seed";
 import { createApp } from "../src/app";
+import { activate, saveDraft } from "../src/services/connectors";
+import { readSecret, setSecret } from "../src/services/secrets";
+import { getWorkspaceContext, setWorkspaceContext } from "../src/services/workspaceContext";
 
 const app = createApp({
   authMode: "clerk",
@@ -146,5 +149,30 @@ describe("folding per-person copies", () => {
     expect(team?.dmChannelId).toBe(dan.dmChannelId);
     // Running it again changes nothing.
     expect(await withActor(C, () => adoptTeam({ slugs: ["scout"], channelSlug: "marketing", docSlugs: [], seededRoutineNames: [] }))).toEqual({ adopted: 0, folded: 0 });
+  });
+});
+
+describe("the workspace", () => {
+  it("has one note about what it's for: admins write it, everyone reads it", async () => {
+    await expect(withActor(B, () => setWorkspaceContext("Bob's take"))).rejects.toThrow(/owner or admin/);
+    await withActor(A, () => setWorkspaceContext("We work at Inngest. This workspace markets Inngest."));
+    expect((await withActor(B, getWorkspaceContext))?.text).toBe("We work at Inngest. This workspace markets Inngest.");
+  });
+
+  it("shares a connector's OAuth app; each person's sign-in stays theirs", async () => {
+    const manifest = {
+      name: "xdemo", title: "X demo", description: "", hosts: ["api.x.com"],
+      credentials: [{ name: "X_OAUTH", attach: { type: "oauth", grant: "authorization_code", authorizeUrl: "https://x.com/i/oauth2/authorize", tokenUrl: "https://api.x.com/2/oauth2/token", scopes: [], clientIdSecret: "X_CLIENT_ID", clientSecretSecret: "X_CLIENT_SECRET" } }],
+      rateLimit: { requests: 10, perSeconds: 1 }, limits: { timeoutMs: 5000, memoryMb: 32, maxResponseBytes: 100000 },
+      tools: [{ name: "me", description: "", effect: "read", untrusted: true, idempotent: true, movesMoney: false, input: {} }], watches: [],
+    };
+    await withActor(A, async () => {
+      const { packageId, validation } = await saveDraft("new", manifest as never, { "tools/me.lua": "return function() return {} end" }, null);
+      await activate(packageId!, validation.hash!);
+      await setSecret("X_CLIENT_ID", "client-123");
+      await setSecret("X_OAUTH__OAUTH", JSON.stringify({ access_token: "alice-token" }));
+    });
+    expect(await withActor(B, () => readSecret("X_CLIENT_ID"))).toBe("client-123");
+    expect(await withActor(B, () => readSecret("X_OAUTH__OAUTH"))).toBeNull();
   });
 });

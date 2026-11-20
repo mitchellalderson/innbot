@@ -762,6 +762,19 @@ export const wakeLog = pgTable("wake_log", {
   createdAt: createdAt(),
 });
 
+// ---------- Workspace context ----------
+
+/**
+ * What the organisation does, in the owner's words ("We work at Inngest; this workspace markets
+ * Inngest"). One per workspace, read by every agent's prompt; admins change it. Not memory: never tidied.
+ */
+export const workspaceContext = pgTable("workspace_context", {
+  orgId: orgCol().primaryKey(),
+  text: text("text").notNull(),
+  updatedByUserId: text("updated_by_user_id").notNull(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
 // ---------- Living docs ----------
 
 /** Workspace documents the agents maintain. `body` is markdown split into `## ` sections. */

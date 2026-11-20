@@ -5,8 +5,9 @@ import { sharedComposioOn } from "../services/sharedComposio";
 import type { AgentConfig, MessageEventData } from "@innbot/shared";
 import { MessageEventData as MessageEventSchema } from "@innbot/shared";
 import { db, schema } from "../db/client";
-import { inWs, mine, ours, TEAM_OWNER, usable, visible } from "../db/scope";
+import { inWs, isAdmin, mine, ours, TEAM_OWNER, usable, visible } from "../db/scope";
 import { configAt, dmChannelFor } from "../services/agents";
+import { workspaceContextSection } from "../services/workspaceContext";
 import { connectorIds } from "../services/toolReach";
 import { isTeamChannel, peopleIn, memberIds } from "../services/channels";
 import { namesOf } from "../services/people";
@@ -23,6 +24,8 @@ export interface RunCtx {
   isRoutine: boolean;
   /** Active connectors this agent may call, with their tools: the catalog in connector_call's description. */
   connectors: ConnectorCatalogEntry[];
+  /** Ids of the connectors it may call: its list, or every active one when its scope says "all". */
+  connectorIds?: string[];
 }
 
 export interface ConnectorCatalogEntry {
@@ -76,8 +79,9 @@ export const loadRunCtx = async (event: unknown): Promise<RunCtx> => {
   const [channel] = await d.select().from(schema.channels).where(visible(schema.channels, eq(schema.channels.id, data.channelId)));
   const [conv] = await d.select().from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.id, data.conversationId)));
   if (!channel || !conv) throw new Error("Channel or conversation not found");
-  const connectors = await loadConnectorCatalog(await connectorIds(config.toolScope));
-  return { data, agent, config, channel, conv, isChild: !!data.parent, isRoutine: !!data.routineId, connectors };
+  const ids = await connectorIds(config.toolScope);
+  const connectors = await loadConnectorCatalog(ids);
+  return { data, agent, config, channel, conv, isChild: !!data.parent, isRoutine: !!data.routineId, connectors, connectorIds: ids };
 };
 
 /** Agents this agent may hand work to: the default agent reaches everyone; never itself (§2.4). */
@@ -166,6 +170,15 @@ export const buildSystem = async (ctx: RunCtx): Promise<string> => {
   const { agent, config, channel, data } = ctx;
   const parts: string[] = [];
   parts.push(`You are ${agent.name} (@${agent.slug}), an agent in innbot, a workspace where a user works with a team of AI agents.`);
+  // The same for every agent and run in the workspace, so it sits early (prompt cache).
+  const about = await workspaceContextSection();
+  if (about) parts.push(about);
+  // Nobody has said what the workspace is for: the Chief of Staff asks an owner or admin once.
+  else if (agent.isDefault && isAdmin() && !ctx.isRoutine && !ctx.isChild) {
+    parts.push(
+      "## About this workspace\nNobody has said what this organisation does or what this workspace is for. When it fits, ask the user in one line; when they tell you, save it in their words with set_workspace_context so every agent knows.",
+    );
+  }
   if (config.persona.trim()) parts.push(`## Persona\n${config.persona.trim()}`);
   if (config.role) parts.push(`## Your role\n${config.role}`);
   parts.push(SYSTEM_RULES);

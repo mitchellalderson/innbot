@@ -5,7 +5,7 @@ import { listConsolidations, undoConsolidation } from "../services/memoryTidy";
 import { ConnectorDraftBody, ConnectorTestBody, ModelProvider, Settings, type TaskItem } from "@innbot/shared";
 import { z } from "zod";
 import { db, schema } from "../db/client";
-import { editable, inWs, mine, ours, tenant } from "../db/scope";
+import { editable, inWs, isAdmin, mine, ours, tenant } from "../db/scope";
 import { slugify } from "../lib/ids";
 import { actor, me } from "../lib/tenant";
 import { appendLedger, readLedger } from "../lib/ledger";
@@ -21,7 +21,8 @@ import { toMemory } from "../services/map";
 import { setSecret } from "../services/secrets";
 import { sharedComposioOn } from "../services/sharedComposio";
 import { getSettings, updateSettings } from "../services/settings";
-import { bad, body, notFound } from "./http";
+import { bad, body, HttpError, notFound } from "./http";
+import { getWorkspaceContext, setWorkspaceContext, WORKSPACE_CONTEXT_MAX, WorkspaceContextError } from "../services/workspaceContext";
 
 export const bootstrapApi = new Hono().get("/bootstrap", async (c) => {
   const [agents, channels, settings, home] = await Promise.all([agentSummaries(), listChannels(), getSettings(), defaultAgentRow()]);
@@ -183,8 +184,25 @@ export const buildTasks = async (): Promise<TaskItem[]> => {
   return out;
 };
 
+const contextOut = async () => {
+  const c = await getWorkspaceContext();
+  return { text: c?.text ?? "", updatedAt: c?.updatedAt ?? null, canEdit: isAdmin() };
+};
+
 export const miscApi = new Hono()
   .get("/tasks", async (c) => c.json(await buildTasks()))
+  // What the organisation does: every agent reads it; owners and admins change it.
+  .get("/workspace/context", async (c) => c.json(await contextOut()))
+  .put("/workspace/context", async (c) => {
+    const b = await body(c, z.object({ text: z.string().max(WORKSPACE_CONTEXT_MAX) }));
+    try {
+      await setWorkspaceContext(b.text);
+    } catch (err) {
+      if (err instanceof WorkspaceContextError) throw new HttpError(403, "forbidden", err.message);
+      throw err;
+    }
+    return c.json(await contextOut());
+  })
   .get("/usage", async (c) => {
     const settings = await getSettings();
     const rows = await db().select().from(schema.spend).where(mine(schema.spend, eq(schema.spend.day, localDay(new Date(), settings.timezone))));

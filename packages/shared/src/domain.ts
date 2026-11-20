@@ -507,7 +507,13 @@ export const SecretRequest = z.object({
 export type SecretRequest = z.infer<typeof SecretRequest>;
 
 /** Write-only: the value never comes back. */
-export const SecretMeta = z.object({ name: z.string(), createdAt: IsoDate, updatedAt: IsoDate });
+export const SecretMeta = z.object({
+  name: z.string(),
+  createdAt: IsoDate,
+  updatedAt: IsoDate,
+  /** Additive: the workspace's, shared by everyone (a connector's OAuth app). Admins change it. */
+  shared: z.boolean().optional(),
+});
 export type SecretMeta = z.infer<typeof SecretMeta>;
 
 // ---------- Routines and waits (§4) ----------

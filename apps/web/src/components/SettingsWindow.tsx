@@ -9,8 +9,9 @@ import { AutonomyScale, ModelPicker } from "./AgentSheet";
 import { ModelSetup, SecretInput } from "./ModelSetup";
 import { Button, Dialog, Field, Spinner, Toggle, cx } from "./ui";
 
-type SectionId = "general" | "safety" | "spend" | "models" | "secrets" | "tools" | "about";
+type SectionId = "workspace" | "general" | "safety" | "spend" | "models" | "secrets" | "tools" | "about";
 const SECTIONS: { id: SectionId; label: string }[] = [
+  { id: "workspace", label: "Workspace" },
   { id: "general", label: "General" },
   { id: "safety", label: "Autonomy & safety" },
   { id: "spend", label: "Spend" },
@@ -136,6 +137,73 @@ function timeZones(): string[] {
   }
 }
 
+/**
+ * What the organisation does: every agent's prompt starts with it. Owners and admins write it (or tell
+ * the Chief of Staff); everyone else reads it. Saved on its own, not with the rest of Settings.
+ */
+function WorkspaceContextField() {
+  const [text, setText] = useState("");
+  const [saved, setSaved] = useState<string | null>(null);
+  const [canEdit, setCanEdit] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api
+      .getWorkspaceContext()
+      .then((c) => {
+        setText(c.text);
+        setSaved(c.text);
+        setCanEdit(c.canEdit);
+      })
+      .catch(() => setSaved(""));
+  }, []);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const c = await api.setWorkspaceContext({ body: { text } });
+      setText(c.text);
+      setSaved(c.text);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't save it.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (saved === null) return <Spinner />;
+  return (
+    <div>
+      <label htmlFor="ws-context" className="mb-1.5 block text-sm font-medium text-text">
+        What this workspace is for
+      </label>
+      {canEdit ? (
+        <>
+          <textarea
+            id="ws-context"
+            className="input min-h-[120px]"
+            maxLength={2000}
+            placeholder="We work at Inngest. This workspace markets Inngest: positioning, audience research and launches."
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+          {error && <p className="mt-1.5 text-sm text-danger-text">{error}</p>}
+          <div className="mt-2 flex items-center gap-2">
+            <Button size="sm" variant="primary" disabled={text.trim() === saved.trim()} loading={busy} onClick={() => void save()}>
+              Save
+            </Button>
+            <span className="text-sm text-subtle">{text.trim().length} / 2000</span>
+          </div>
+        </>
+      ) : (
+        <p className="whitespace-pre-wrap text-base text-text">{saved || "Nobody has written this yet."}</p>
+      )}
+      <p className="mt-1.5 text-sm text-muted">
+        Every agent reads this at the start of every run: the team's and everyone's own. {canEdit ? "You can also tell the Chief of Staff." : "Owners and admins change it."}
+      </p>
+    </div>
+  );
+}
+
 export function SettingsWindow() {
   const open = useUI((s) => s.settingsOpen);
   if (!open) return null;
@@ -147,6 +215,8 @@ function SettingsBody() {
   const theme = useUI((s) => s.theme);
   const boot = useApp((s) => s.boot);
   const [section, setSection] = useState<SectionId>("general");
+  const role = useApp((st) => st.boot?.account?.role);
+  const isAdmin = role === "owner" || role === "admin";
   const [error, setError] = useState<string | null>(null);
 
   // Values as they were when the window opened, for the changed marks.
@@ -272,6 +342,10 @@ function SettingsBody() {
   // ---- Entries: one per setting so search can filter across sections ----
   type Entry = { id: string; section: SectionId; label: string; keywords: string; node: ReactNode };
   const entries: Entry[] = [
+    {
+      id: "workspaceContext", section: "workspace", label: "What this workspace is for", keywords: "organisation organization company about context purpose org prompt",
+      node: <WorkspaceContextField />,
+    },
     {
       id: "theme", section: "general", label: "Theme", keywords: "appearance dark light system colour mode",
       node: (
@@ -668,10 +742,15 @@ function SettingsBody() {
                         <span className="text-sm text-muted"> · Sign-in</span>
                       </span>
                     ) : (
-                      <span className="min-w-0 flex-1 truncate font-mono text-base text-text">{s.name}</span>
+                      <span className="min-w-0 flex-1 truncate text-base text-text">
+                        <span className="font-mono">{s.name}</span>
+                        {s.shared && <span className="text-sm text-muted"> · Shared with the workspace</span>}
+                      </span>
                     )}
                     <span className="text-sm text-subtle">Updated {new Date(s.updatedAt).toLocaleDateString()}</span>
-                    <Button size="sm" variant="ghost" icon={<Trash2 size={14} strokeWidth={1.75} />} aria-label={`Delete ${s.name}`} onClick={() => setDeleteSecret(s.name)}>Delete</Button>
+                    {(!s.shared || isAdmin) && (
+                      <Button size="sm" variant="ghost" icon={<Trash2 size={14} strokeWidth={1.75} />} aria-label={`Delete ${s.name}`} onClick={() => setDeleteSecret(s.name)}>Delete</Button>
+                    )}
                   </li>
                 ))}
               </ul>

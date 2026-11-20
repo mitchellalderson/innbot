@@ -281,6 +281,9 @@ export const routes = {
   listGrants: { method: "GET", path: "/grants", res: z.array(Grant) },
   revokeGrant: { method: "POST", path: "/grants/:id/revoke", res: z.object({ ok: z.boolean() }) },
   listSecrets: { method: "GET", path: "/secrets", res: z.array(SecretMeta) },
+  /** Additive: what the organisation does, read by every agent. Admins change it. */
+  getWorkspaceContext: { method: "GET", path: "/workspace/context", res: z.object({ text: z.string(), updatedAt: z.string().nullable(), canEdit: z.boolean() }) },
+  setWorkspaceContext: { method: "PUT", path: "/workspace/context", body: z.object({ text: z.string().max(2000) }), res: z.object({ text: z.string(), updatedAt: z.string().nullable(), canEdit: z.boolean() }) },
   setSecret: { method: "POST", path: "/secrets", body: SetSecretBody, res: SecretMeta },
   deleteSecret: { method: "DELETE", path: "/secrets/:name", res: z.object({ ok: z.boolean() }) },
 

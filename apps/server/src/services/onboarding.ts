@@ -19,6 +19,7 @@ const WELCOME = [
   "In a few short paragraphs: who you are as their Chief of Staff and how you work with them (they tell you what they want; you plan it, hand parts to the team and bring back one answer).",
   "Then introduce each agent you can hand work to, one line each: what they're for and one example of something to ask them.",
   "Mention the #marketing channel and the two living docs (Positioning brief, Audience insights), and that work keeps going when the window is closed.",
+  "If nobody has said what the organisation does yet, ask in one line what it does and what this workspace is for, so you can tell every agent.",
   "End with one concrete first thing to try. Keep it warm, plain and short. Don't use tools for this.",
 ].join(" ");
 

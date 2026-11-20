@@ -11,15 +11,18 @@ import { proposeRoutineFix } from "./heal";
 import { briefTeam } from "./brief";
 import { askParent } from "./ask";
 import { offerConnectionTool } from "./offer";
+import { setWorkspaceContextTool } from "./workspace";
 import { makeTool, type ToolSpec } from "./wrap";
 import { mcpSpecsFor } from "./mcp";
 import { MCP_TOOL_NAMES, mcpManageToolsFor } from "./mcpManage";
 
 /** Children can never manage routines, set waits, build or activate tools, or hand work on. */
-const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draft", "connector_test", "connector_sign_in", "delegate", "delegate_team", "spawn_subagents", "read_report", "propose_channel", "brief_team", "offer_connection", "propose_routine_fix", ...MANAGE_TOOL_NAMES, ...MCP_TOOL_NAMES]);
+const CHILD_FORBIDDEN = new Set(["create_routine", "wait_until", "connector_draft", "connector_test", "connector_sign_in", "delegate", "delegate_team", "spawn_subagents", "read_report", "propose_channel", "brief_team", "offer_connection", "propose_routine_fix", "set_workspace_context", ...MANAGE_TOOL_NAMES, ...MCP_TOOL_NAMES]);
 
 export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
   const scope = ctx.config.toolScope;
+  // The connectors it reaches, resolved when the run loaded ("all" means every active one).
+  const pkgs = ctx.connectorIds ?? scope.packages;
   // File tools are always on: an agent can always read what the user sends it.
   const enabled = new Set([...scope.builtins, ...ALWAYS_TOOLS, ...FILE_TOOLS]);
   if (enabled.has("web_read")) enabled.add("web_read_text");
@@ -36,22 +39,23 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
     brief_team: briefTeam as unknown as ToolSpec<never>,
     ask_parent: askParent as unknown as ToolSpec<never>,
     offer_connection: offerConnectionTool as unknown as ToolSpec<never>,
+    set_workspace_context: setWorkspaceContextTool as unknown as ToolSpec<never>,
     ...Object.fromEntries(manageToolsFor(ctx).map((t) => [t.name, t])),
     ...Object.fromEntries(mcpManageToolsFor(ctx).map((t) => [t.name, t])),
     connector_draft: connectorDraft as unknown as ToolSpec<never>,
     connector_test: connectorTest as unknown as ToolSpec<never>,
-    connector_sign_in: connectorSignIn(scope.packages) as unknown as ToolSpec<never>,
-    ...(scope.packages.length
-      ? { connector_call: connectorCall(scope.packages, ctx.connectors ?? [], !!ctx.data.parent?.readOnly) as unknown as ToolSpec<never> }
+    connector_sign_in: connectorSignIn(pkgs) as unknown as ToolSpec<never>,
+    ...(pkgs.length
+      ? { connector_call: connectorCall(pkgs, ctx.connectors ?? [], !!ctx.data.parent?.readOnly) as unknown as ToolSpec<never> }
       : {}),
   };
 
   let names = Object.keys(all).filter(
     (n) =>
       enabled.has(n) ||
-      (n === "connector_call" && scope.packages.length > 0) ||
+      (n === "connector_call" && pkgs.length > 0) ||
       // Whoever can call or build connectors can have the user sign in to one.
-      (n === "connector_sign_in" && (scope.packages.length > 0 || enabled.has("connector_draft"))) ||
+      (n === "connector_sign_in" && (pkgs.length > 0 || enabled.has("connector_draft"))) ||
       // Whoever can hand work out can read the rest of a cut report.
       (n === "read_report" && (enabled.has("delegate") || enabled.has("spawn_subagents"))) ||
       // Whoever can hand work to one teammate can split a question across several.
@@ -63,6 +67,8 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
       // Every agent can look at its own work, and offer to connect a service it can't reach.
       n === "inspect_work" ||
       n === "offer_connection" ||
+      // The Chief of Staff keeps what the workspace is about.
+      (n === "set_workspace_context" && ctx.agent.isDefault) ||
       // Every agent can propose a fix for its own routine (only while the host has a diagnosis open).
       n === "propose_routine_fix" ||
       // Children can ask the agent that started them (§2.5).
