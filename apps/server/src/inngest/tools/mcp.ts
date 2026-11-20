@@ -16,6 +16,7 @@ import { createPost } from "../../services/channels";
 import { internals, sdkServer, serversForScope, type Listing, type McpRow } from "../../services/mcp";
 import type { RunCtx } from "../context";
 import type { ToolRunCtx, ToolSpec } from "./wrap";
+import { mcpServerIds } from "../../services/toolReach";
 
 const sanitise = (name: string) => name.replace(/[^A-Za-z0-9_]/g, "_");
 const anyInput = z.record(z.string(), z.unknown());
@@ -92,7 +93,7 @@ const buildServerSpecs = (ctx: RunCtx, row: McpRow, listing: Listing & { error?:
 
 /** The MCP tools this run gets. Lists each granted, enabled server's tools in a step. */
 export const mcpSpecsFor = async (ctx: RunCtx): Promise<ToolSpec<never>[]> => {
-  const rows = await serversForScope(ctx.config.toolScope.mcpServers);
+  const rows = await serversForScope(await mcpServerIds(ctx.config.toolScope));
   const out: ToolSpec<never>[] = [];
   for (const row of rows) {
     const listing = await step.run({ id: `mcp:${row.name}:list`, name: `List ${row.name} tools` }, async (): Promise<Listing & { error?: string }> => {
@@ -115,7 +116,7 @@ export const mcpSpecsFor = async (ctx: RunCtx): Promise<ToolSpec<never>[]> => {
  * still in the agent's scope and still at the same host the approval showed.
  */
 export const mcpExecutorFor = async (toolName: string, ctx: RunCtx, approvedHost: string | null) => {
-  const rows = (await serversForScope(ctx.config.toolScope.mcpServers)).filter((r) => toolName.startsWith(`${r.name}_`)).sort((a, b) => b.name.length - a.name.length);
+  const rows = (await serversForScope(await mcpServerIds(ctx.config.toolScope))).filter((r) => toolName.startsWith(`${r.name}_`)).sort((a, b) => b.name.length - a.name.length);
   const row = rows[0];
   if (!row) return null;
   if (approvedHost && new URL(row.url).host !== approvedHost) return null;

@@ -25,6 +25,7 @@ import { newId } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
 import { actor, asSystem, me, withActor, type Actor } from "../lib/tenant";
 import { readSecret } from "./secrets";
+import { mcpServerIds } from "./toolReach";
 
 const t = schema.mcpServers;
 export type McpRow = typeof t.$inferSelect;
@@ -224,7 +225,7 @@ const grantsByServer = async () => {
   const out = new Map<string, { id: string; name: string }[]>();
   for (const a of agents) {
     const cfg = versions.find((v) => v.agentId === a.id && v.version === a.configVersion)?.config;
-    for (const sid of cfg?.toolScope.mcpServers ?? []) out.set(sid, [...(out.get(sid) ?? []), { id: a.id, name: a.name }]);
+    for (const sid of cfg ? await mcpServerIds(cfg.toolScope) : []) out.set(sid, [...(out.get(sid) ?? []), { id: a.id, name: a.name }]);
   }
   return out;
 };

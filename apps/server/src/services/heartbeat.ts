@@ -17,6 +17,7 @@ import { startAgentWork } from "./dispatch";
 import { overdueLoops } from "./openLoops";
 import { getSettings } from "./settings";
 import { COMPOSIO_KEY_NAME, sharedComposioOn } from "./sharedComposio";
+import { connectorIds } from "./toolReach";
 
 /** The local morning window, as [from, to) hours. Checked hourly, so a quiet-hours morning still gets one. */
 export const MORNING = [8, 12] as const;
@@ -90,7 +91,7 @@ export const heartbeatFindings = async (agentId: string, now = new Date()): Prom
   }
 
   // Connectors in its scope: keys never set, or rejected by the service and still waiting for a new one.
-  const pkgIds = config?.toolScope.packages ?? [];
+  const pkgIds = config ? await connectorIds(config.toolScope) : [];
   if (pkgIds.length) {
     const pkgs = await d.select().from(schema.connectorPackages).where(inWs(schema.connectorPackages, inArray(schema.connectorPackages.id, pkgIds), eq(schema.connectorPackages.status, "active")));
     const have = new Set((await d.select({ name: schema.secrets.name }).from(schema.secrets).where(mine(schema.secrets))).map((s) => s.name));

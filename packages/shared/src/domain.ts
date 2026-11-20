@@ -28,9 +28,13 @@ export const MemoryMode = z.enum(["private", "shared"]);
 export const ToolScope = z.object({
   /** Built-in tool names enabled. Default: every built-in except shell. */
   builtins: z.array(z.string()),
-  /** Connector (tool package) ids the agent may use. New agents get none. */
+  /** Connector (tool package) ids the agent may use, when `allConnectors` isn't set. */
   packages: z.array(Id),
   mcpServers: z.array(Id),
+  /** Additive: every active connector, including ones added later (then `packages` is ignored). New agents get it. */
+  allConnectors: z.boolean().optional(),
+  /** Additive: every enabled MCP server, including ones added later (then `mcpServers` is ignored). New agents get it. */
+  allMcpServers: z.boolean().optional(),
   /** null = all skills */
   skills: z.array(Id).nullable(),
 });

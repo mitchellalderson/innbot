@@ -7,6 +7,7 @@ import { MessageEventData as MessageEventSchema } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { inWs, mine, ours, TEAM_OWNER, usable, visible } from "../db/scope";
 import { configAt, dmChannelFor } from "../services/agents";
+import { connectorIds } from "../services/toolReach";
 import { isTeamChannel, peopleIn, memberIds } from "../services/channels";
 import { namesOf } from "../services/people";
 import { me } from "../lib/tenant";
@@ -75,7 +76,7 @@ export const loadRunCtx = async (event: unknown): Promise<RunCtx> => {
   const [channel] = await d.select().from(schema.channels).where(visible(schema.channels, eq(schema.channels.id, data.channelId)));
   const [conv] = await d.select().from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.id, data.conversationId)));
   if (!channel || !conv) throw new Error("Channel or conversation not found");
-  const connectors = await loadConnectorCatalog(config.toolScope.packages);
+  const connectors = await loadConnectorCatalog(await connectorIds(config.toolScope));
   return { data, agent, config, channel, conv, isChild: !!data.parent, isRoutine: !!data.routineId, connectors };
 };
 

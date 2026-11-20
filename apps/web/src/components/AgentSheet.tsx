@@ -1,7 +1,7 @@
 // Agent create and edit sheet (spec §12), plus the delete flow (§2.1).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronRight, ChevronsUpDown, Search, TriangleAlert, X } from "lucide-react";
-import { AUTONOMY_ORDER, type Agent, type Autonomy, type McpServer, type ModelProvider, type Skill, type Starter } from "@innbot/shared";
+import { AUTONOMY_ORDER, type Agent, type Autonomy, type ConnectorPackage, type McpServer, type ModelProvider, type Skill, type Starter } from "@innbot/shared";
 import { api, ApiError, type RouteRes } from "../lib/api";
 import { loadBootstrap, useApp } from "../store/app";
 import { go, openChannel, useUI } from "../store/ui";
@@ -247,8 +247,10 @@ type Form = {
   heartbeat: boolean;
   /** Tracks follow-ups it promises in replies. */
   openLoops: boolean;
-  /** MCP server ids the agent may use (the user grants them here, §3.5). */
-  mcpServers: string[];
+  /** MCP server ids the agent may use (the user grants them here, §3.5); null = every enabled server. */
+  mcpServers: string[] | null;
+  /** Connector ids it may use; null = every active connector, including ones added later. */
+  connectors: string[] | null;
   /** Skill ids it may read; null = all published skills. */
   skills: string[] | null;
 };
@@ -269,7 +271,8 @@ const BLANK: Form = {
   replyWhenRelevant: true,
   heartbeat: true,
   openLoops: true,
-  mcpServers: [],
+  mcpServers: null,
+  connectors: null,
   skills: null,
 };
 
@@ -290,7 +293,8 @@ function formFromAgent(a: Agent): Form {
     replyWhenRelevant: a.config.replyWhenRelevant !== false,
     heartbeat: a.config.heartbeat !== false,
     openLoops: a.config.openLoops !== false,
-    mcpServers: a.config.toolScope.mcpServers,
+    mcpServers: a.config.toolScope.allMcpServers ? null : a.config.toolScope.mcpServers,
+    connectors: a.config.toolScope.allConnectors ? null : a.config.toolScope.packages,
     skills: a.config.toolScope.skills,
   };
 }
@@ -337,6 +341,7 @@ function AgentForm({ agentId }: { agentId: string | null }) {
   const [archiving, setArchiving] = useState(false);
   const [mcpList, setMcpList] = useState<McpServer[]>([]);
   const [skillList, setSkillList] = useState<Skill[]>([]);
+  const [connectorList, setConnectorList] = useState<ConnectorPackage[]>([]);
 
   const patch = (p: Partial<Form>) => setForm((f) => ({ ...f, ...p }));
 
@@ -346,6 +351,7 @@ function AgentForm({ agentId }: { agentId: string | null }) {
     if (editing) {
       api.listMcpServers().then((l) => live && setMcpList(l)).catch(() => {});
       api.listSkills().then((l) => live && setSkillList(l)).catch(() => {});
+      api.listConnectors().then((l) => live && setConnectorList(l.filter((c) => c.status === "active"))).catch(() => {});
     }
     if (!editing) api.listStarters().then((s) => live && setStarters(s)).catch(() => {});
     if (agentId) {
@@ -385,11 +391,11 @@ function AgentForm({ agentId }: { agentId: string | null }) {
     if (s && !form.description.trim()) patch({ description: s.description });
   };
 
-  const toolCount = agent ? agent.config.toolScope.builtins.length + agent.config.toolScope.packages.length + agent.config.toolScope.mcpServers.length : null;
+  const toolCount = agent && !agent.config.toolScope.allConnectors ? agent.config.toolScope.builtins.length + agent.config.toolScope.packages.length + agent.config.toolScope.mcpServers.length : null;
   const summary = [
     `Autonomy: ${form.autonomy ? AUTONOMY_LABEL[form.autonomy] : "Use my global setting"}`,
     `Memory: ${form.memoryMode}`,
-    toolCount !== null ? `${toolCount} ${toolCount === 1 ? "tool" : "tools"}` : null,
+    agent?.config.toolScope.allConnectors ? "All connectors" : toolCount !== null ? `${toolCount} ${toolCount === 1 ? "tool" : "tools"}` : null,
   ].filter(Boolean).join(" · ");
 
   const currentModel = editing ? form.model : model;
@@ -472,8 +478,15 @@ function AgentForm({ agentId }: { agentId: string | null }) {
       if (form.replyWhenRelevant !== baseline.replyWhenRelevant) config.replyWhenRelevant = form.replyWhenRelevant;
       if (form.heartbeat !== baseline.heartbeat) config.heartbeat = form.heartbeat;
       if (form.openLoops !== baseline.openLoops) config.openLoops = form.openLoops;
-      if (!same(form.mcpServers, baseline.mcpServers) || !same(form.skills, baseline.skills)) {
-        config.toolScope = { ...agent.config.toolScope, mcpServers: form.mcpServers, skills: form.skills };
+      if (!same(form.mcpServers, baseline.mcpServers) || !same(form.skills, baseline.skills) || !same(form.connectors, baseline.connectors)) {
+        config.toolScope = {
+          ...agent.config.toolScope,
+          mcpServers: form.mcpServers ?? [],
+          allMcpServers: form.mcpServers === null,
+          packages: form.connectors ?? [],
+          allConnectors: form.connectors === null,
+          skills: form.skills,
+        };
       }
       if (roleDraft !== null && roleDraft.trim() !== (agent.config.role ?? "")) {
         config.role = roleDraft.trim();
@@ -737,7 +750,7 @@ function AgentForm({ agentId }: { agentId: string | null }) {
                     )}
                   </div>
 
-                  {editing && <ToolScopeFields form={form} patch={patch} mcpList={mcpList} skillList={skillList} />}
+                  {editing && <ToolScopeFields form={form} patch={patch} mcpList={mcpList} skillList={skillList} connectorList={connectorList} />}
 
                   <Field label="Working folder" htmlFor="ag-folder" help="Optional. Where it reads and writes files.">
                     <input id="ag-folder" className="input font-mono" value={form.workingFolder} placeholder="~/Development/project" onChange={(e) => patch({ workingFolder: e.target.value })} />
@@ -934,7 +947,19 @@ function DeleteDialog({ agent, others, onClose }: { agent: Agent; others: { id: 
 }
 
 /** MCP servers and skills the agent may use (§3.5). Granting a server is the user's, here. */
-function ToolScopeFields({ form, patch, mcpList, skillList }: { form: Form; patch: (p: Partial<Form>) => void; mcpList: McpServer[]; skillList: Skill[] }) {
+function ToolScopeFields({
+  form,
+  patch,
+  mcpList,
+  skillList,
+  connectorList,
+}: {
+  form: Form;
+  patch: (p: Partial<Form>) => void;
+  mcpList: McpServer[];
+  skillList: Skill[];
+  connectorList: ConnectorPackage[];
+}) {
   const published = skillList.filter((s) => s.status === "published");
   const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   const openLibrary = (page: "mcp" | "skills") => {
@@ -944,21 +969,59 @@ function ToolScopeFields({ form, patch, mcpList, skillList }: { form: Form; patc
   return (
     <>
       <div>
+        <span className="label">Connectors</span>
+        <Select
+          ariaLabel="Connectors"
+          value={form.connectors === null ? "all" : "some"}
+          onChange={(v) => patch({ connectors: v === "all" ? null : connectorList.map((c) => c.id) })}
+          options={[
+            { value: "all", label: "All connectors, including new ones" },
+            { value: "some", label: "Only the ones I pick" },
+          ]}
+        />
+        {form.connectors !== null && (
+          <div className="mt-2 flex flex-col gap-0.5">
+            {connectorList.length === 0 && <p className="text-sm text-muted">No active connectors yet.</p>}
+            {connectorList.map((c) => (
+              <label key={c.id} className="flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-2 touch:h-[44px]">
+                <input type="checkbox" className="accent-[var(--accent)]" checked={form.connectors!.includes(c.id)} onChange={() => patch({ connectors: toggle(form.connectors!, c.id) })} />
+                <span className="text-base text-text">{c.title}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        <p className="help">Reads run straight away; anything that changes something asks first.</p>
+      </div>
+
+      <div>
         <span className="label">MCP servers</span>
         {mcpList.length === 0 ? (
           <p className="text-sm text-muted">
             None yet. <button type="button" className="text-link hover:underline" onClick={() => openLibrary("mcp")}>Add one in the library</button>
           </p>
         ) : (
-          <div className="flex flex-col gap-0.5">
-            {mcpList.map((m) => (
-              <label key={m.id} className="flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-2 touch:h-[44px]">
-                <input type="checkbox" className="accent-[var(--accent)]" checked={form.mcpServers.includes(m.id)} onChange={() => patch({ mcpServers: toggle(form.mcpServers, m.id) })} />
-                <span className="text-base text-text">{m.name}</span>
-                <span className="truncate text-sm text-muted">{m.enabled ? (m.lastTest?.ok ? `${m.lastTest.tools.length} tools` : "Not connected") : "Off"}</span>
-              </label>
-            ))}
-          </div>
+          <>
+            <Select
+              ariaLabel="MCP servers"
+              value={form.mcpServers === null ? "all" : "some"}
+              onChange={(v) => patch({ mcpServers: v === "all" ? null : mcpList.map((m) => m.id) })}
+              options={[
+                { value: "all", label: "All MCP servers, including new ones" },
+                { value: "some", label: "Only the ones I pick" },
+              ]}
+            />
+            {form.mcpServers !== null && (
+              <div className="mt-2 flex flex-col gap-0.5">
+                {mcpList.map((m) => (
+                  <label key={m.id} className="flex h-[28px] cursor-pointer items-center gap-2 rounded-sm px-1 hover:bg-surface-2 touch:h-[44px]">
+                    <input type="checkbox" className="accent-[var(--accent)]" checked={form.mcpServers!.includes(m.id)} onChange={() => patch({ mcpServers: toggle(form.mcpServers!, m.id) })} />
+                    <span className="text-base text-text">{m.name}</span>
+                    <span className="truncate text-sm text-muted">{m.enabled ? (m.lastTest?.ok ? `${m.lastTest.tools.length} tools` : "Not connected") : "Off"}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </>
         )}
         <p className="help">Its tools are untrusted, and anything not marked read-only asks first.</p>
       </div>

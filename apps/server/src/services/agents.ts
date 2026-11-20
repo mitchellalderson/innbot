@@ -285,7 +285,8 @@ export const defaultConfig = async (over: Partial<AgentConfig> = {}): Promise<Ag
     model: settings.defaultModel,
     fallbacks: [],
     subAgentModel: null,
-    toolScope: { builtins: [...BUILTIN_TOOLS], packages: [], mcpServers: [], skills: null },
+    // Every connector and MCP server, including ones added later; each call still asks per its effect.
+    toolScope: { builtins: [...BUILTIN_TOOLS], packages: [], mcpServers: [], skills: null, allConnectors: true, allMcpServers: true },
     memoryMode: "private",
     autonomyCeiling: null,
     canHandTo: [],

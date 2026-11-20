@@ -9,7 +9,7 @@ import { inWs, TEAM_OWNER, tenant } from "../db/scope";
 import { actor, withActor } from "../lib/tenant";
 import { adoptTeam } from "./adoptTeam";
 import { newId } from "../lib/ids";
-import { configAt, createAgent, updateAgentConfig } from "../services/agents";
+import { configAt, createAgent, listOwnAgentRows, updateAgentConfig } from "../services/agents";
 import { getPackageRow, seedConnectors } from "../services/connectors";
 import { seedSkills } from "../services/skills";
 import { createDoc } from "../services/docs";
@@ -264,7 +264,16 @@ const seedTeam = async () => {
   if (newWorkspace) {
     const composio = await getPackageRow("composio");
     const cfg = composio?.activeHash ? await configAt(home.id, home.configVersion) : null;
-    if (composio && cfg && !cfg.toolScope.packages.includes(composio.id)) await updateAgentConfig(home.id, { toolScope: { ...cfg.toolScope, packages: [...cfg.toolScope.packages, composio.id] } });
+    if (composio && cfg && !cfg.toolScope.allConnectors && !cfg.toolScope.packages.includes(composio.id)) await updateAgentConfig(home.id, { toolScope: { ...cfg.toolScope, packages: [...cfg.toolScope.packages, composio.id] } });
   }
   await seedSkills().catch((err) => console.warn("[seed] skills:", (err as Error).message));
+
+  // Agents from before "all connectors" existed reach every connector and MCP server, once. An agent
+  // whose scope says either way (set in its editor, or by its maker) is left alone.
+  for (const a of await listOwnAgentRows()) {
+    const cfg = await configAt(a.id, a.configVersion);
+    if (cfg && cfg.toolScope.allConnectors === undefined) {
+      await updateAgentConfig(a.id, { toolScope: { ...cfg.toolScope, allConnectors: true, allMcpServers: true } });
+    }
+  }
 };

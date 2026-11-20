@@ -26,6 +26,7 @@ import { publishRoutine } from "../services/routines";
 import { STARTERS } from "../seed/starters";
 import { listPeople } from "../services/people";
 import { bad, body, conflict, notFound } from "./http";
+import { connectorIds, mcpServerIds } from "../services/toolReach";
 
 const effectText: Record<string, string> = { read: "Never asks.", write: "Asks unless you chose Always allow.", destructive: "Asks every time." };
 
@@ -186,14 +187,14 @@ export const agentsApi = new Hono()
         const eff = typeof s.effect === "string" ? s.effect : "read";
         return { name: s.name, source: "built-in", effect: eff, effectText: effectText[eff]! };
       });
-    for (const pid of a.config.toolScope.packages) {
+    for (const pid of await connectorIds(a.config.toolScope)) {
       const pkg = await getPackageRow(pid);
       const v = pkg?.activeHash ? await getVersion(pkg.id, pkg.activeHash) : null;
       for (const t of v?.manifest.tools ?? []) {
         out.push({ name: `${pkg!.name}.${t.name}`, source: `connector ${pkg!.name}`, effect: t.effect, effectText: t.movesMoney ? "Refused: moves money." : effectText[t.effect]! });
       }
     }
-    for (const srv of await serversForScope(a.config.toolScope.mcpServers)) {
+    for (const srv of await serversForScope(await mcpServerIds(a.config.toolScope))) {
       for (const t of srv.lastTest?.tools ?? []) out.push({ name: `${srv.name}_${t.name}`, source: `MCP ${srv.name}`, effect: t.effect, effectText: effectText[t.effect]! });
     }
     return c.json(out);

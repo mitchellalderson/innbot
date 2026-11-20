@@ -21,6 +21,7 @@ import { appendLedger } from "../../lib/ledger";
 import { createPost } from "../../services/channels";
 import { getRunRow } from "../../services/runs";
 import { getSettings } from "../../services/settings";
+import { connectorIds, inheritReach } from "../../services/toolReach";
 import { agentEventsTrigger, WatchInput } from "../../services/watches";
 import type { RunCtx } from "../context";
 import type { ToolRunCtx, ToolSpec } from "./wrap";
@@ -80,16 +81,17 @@ const narrowConfig = async (
     const allowed = new Set(mine.toolScope.builtins);
     const bad = want.tools.filter((t) => !(BUILTIN_TOOLS as readonly string[]).includes(t) || !allowed.has(t));
     if (bad.length) refuse(`You can't give tools you don't have: ${bad.join(", ")}.`);
-    out.toolScope = { ...mine.toolScope, builtins: want.tools, packages: [], mcpServers: [], skills: null };
+    out.toolScope = { ...mine.toolScope, builtins: want.tools, packages: [], mcpServers: [], skills: null, allConnectors: false, allMcpServers: false };
   }
   if (want.connectors) {
     const ids: string[] = [];
+    const reach = await connectorIds(mine.toolScope);
     for (const name of want.connectors) {
       const [pkg] = await db().select().from(schema.connectorPackages).where(inWs(schema.connectorPackages, eq(schema.connectorPackages.name, name.toLowerCase())));
-      if (!pkg || !mine.toolScope.packages.includes(pkg.id)) refuse(`You can't give the connector "${name}": you don't have it.`);
+      if (!pkg || !reach.includes(pkg.id)) refuse(`You can't give the connector "${name}": you don't have it.`);
       ids.push(pkg.id);
     }
-    out.toolScope = { ...(out.toolScope ?? { builtins: mine.toolScope.builtins, mcpServers: [], skills: null }), packages: ids } as AgentConfig["toolScope"];
+    out.toolScope = { ...(out.toolScope ?? { builtins: mine.toolScope.builtins, mcpServers: [], skills: null }), packages: ids, allConnectors: false } as AgentConfig["toolScope"];
   }
   if (want.autonomyCeiling) {
     const run = await getRunRow(c.runId);
@@ -123,6 +125,8 @@ export const createAgentTool: ToolSpec<z.infer<typeof CreateAgent>> = {
   gate: async () => ({ reason: "Adds a new agent to your workspace." }),
   execute: async (input, c) => {
     const narrowed = await narrowConfig(c, input);
+    // Unless told otherwise, it reaches what its maker reaches, never more.
+    if (!narrowed.toolScope) narrowed.toolScope = { ...c.run.config.toolScope, ...inheritReach(c.run.config.toolScope) };
     const agent = await api<{ id: string; slug: string; name: string; dmChannelId: string }>("POST", "/agents", {
       name: input.name,
       ...(input.description ? { description: input.description } : {}),

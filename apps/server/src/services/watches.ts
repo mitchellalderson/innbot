@@ -16,6 +16,7 @@ import { slotOf } from "../lib/schedule";
 import { asSystem, withActor } from "../lib/tenant";
 import { configAt, getAgentRow } from "./agents";
 import { getPackageRow, getVersion } from "./connectors";
+import { connectorIds } from "./toolReach";
 
 type EventsTrigger = Extract<Trigger, { type: "events" }>;
 
@@ -274,7 +275,7 @@ export const WatchInput = z
 export const agentEventsTrigger = async (ownerId: string, w: z.infer<typeof WatchInput>): Promise<EventsTrigger> => {
   const owner = await getAgentRow(ownerId);
   const config = owner ? await configAt(owner.id, owner.configVersion) : null;
-  return checkEventsTrigger({ type: "events", packageId: w.connector, watch: w.name, params: w.params }, { allowedPackages: config?.toolScope.packages ?? [] });
+  return checkEventsTrigger({ type: "events", packageId: w.connector, watch: w.name, params: w.params }, { allowedPackages: config ? await connectorIds(config.toolScope) : [] });
 };
 
 /** The watches an agent can use, for tool descriptions and errors. */
