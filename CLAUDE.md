@@ -13,7 +13,7 @@ spec `inngest-rebuild-feature-spec.md` for behaviour.
 - `docs/vendor/inngest/` — Inngest Agents and Sandboxes docs (markdown). Use them; the API is experimental and not in model training data.
 
 ## Rules
-- Use `inngest@4.26.3-agents.19` (`inngest/experimental/agents`, `inngest/experimental`). No hand-written agent loop: use `agents.agent()`, the handler's `loop`, `tool.step` / `tool.group`, `step.waitForEvent`, `step.sandbox`.
+- Use `inngest@4.26.3-agents.23` (`inngest/experimental/agents`, `inngest/experimental`). No hand-written agent loop: use `agents.agent()`, the handler's `loop`, `tool.step` / `tool.group`, `step.waitForEvent`, `step.sandbox`.
 - The server owns all state (Postgres via Drizzle; PGlite locally). Threads cannot be read from outside a run, so record what the UI needs as runs progress.
 - The host enforces policy (approvals, egress, reach), never the model.
 - Secrets are write-only: never returned by the API, never logged, never in tool results.

@@ -51,8 +51,8 @@ importers:
         specifier: ^4.13.18
         version: 4.13.18
       inngest:
-        specifier: 4.26.3-agents.19
-        version: 4.26.3-agents.19(@anthropic-ai/sdk@1.8.0(zod@4.6.7))(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(hono@4.13.18)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
+        specifier: 4.26.3-agents.23
+        version: 4.26.3-agents.23(@anthropic-ai/sdk@1.8.0(zod@4.6.7))(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(hono@4.13.18)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
       mammoth:
         specifier: ^1.13.0
         version: 1.13.0
@@ -103,8 +103,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shared
       inngest:
-        specifier: 4.26.3-agents.19
-        version: 4.26.3-agents.19(@anthropic-ai/sdk@1.8.0(zod@4.6.7))(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(hono@4.13.18)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
+        specifier: 4.26.3-agents.23
+        version: 4.26.3-agents.23(@anthropic-ai/sdk@1.8.0(zod@4.6.7))(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(hono@4.13.18)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
       lucide-react:
         specifier: ^1.73.0
         version: 1.73.0(@types/react@19.3.0)(react@19.3.1)
@@ -155,8 +155,8 @@ importers:
         specifier: workspace:*
         version: link:../shared
       inngest:
-        specifier: 4.26.3-agents.19
-        version: 4.26.3-agents.19(@anthropic-ai/sdk@1.8.0(zod@4.6.7))(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(hono@4.13.18)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
+        specifier: 4.26.3-agents.23
+        version: 4.26.3-agents.23(@anthropic-ai/sdk@1.8.0(zod@4.6.7))(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(hono@4.13.18)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7)
       wasmoon:
         specifier: ^1.16.0
         version: 1.16.0
@@ -2431,8 +2431,8 @@ packages:
   inherits@2.0.4:
     resolution: {integrity: sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ==}
 
-  inngest@4.26.3-agents.19:
-    resolution: {integrity: sha512-iYZBJCnZXny481UccKVWJTnp65DyOsEqibX2M9PT0VtSs77eq30sONuMiIHv3B8y9i9uOHZxx8KLUxdxuR6mUw==}
+  inngest@4.26.3-agents.23:
+    resolution: {integrity: sha512-kJ0skl5whlgKap45iEbRW/L/mwmv0B81AcpB4n4PNV6b6Q/0LjD4LDO0Z8lCh2hTQ/x/0SkkgDo5MfvR7/X/xg==}
     engines: {node: '>=20'}
     peerDependencies:
       '@anthropic-ai/sdk': '>=0.60.0'
@@ -5853,7 +5853,7 @@ snapshots:
 
   inherits@2.0.4: {}
 
-  inngest@4.26.3-agents.19(@anthropic-ai/sdk@1.8.0(zod@4.6.7))(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(hono@4.13.18)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7):
+  inngest@4.26.3-agents.23(@anthropic-ai/sdk@1.8.0(zod@4.6.7))(@opentelemetry/core@3.1.1(@opentelemetry/api@1.10.0))(hono@4.13.18)(react@19.3.1)(typescript@5.9.3)(zod@4.6.7):
     dependencies:
       '@bufbuild/protobuf': 2.17.0
       '@inngest/ai': 0.1.8

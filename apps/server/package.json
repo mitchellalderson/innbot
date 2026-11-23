@@ -22,7 +22,7 @@
     "exceljs": "^4.4.0",
     "file-type": "^22.3.0",
     "hono": "^4.13.18",
-    "inngest": "4.26.3-agents.19",
+    "inngest": "4.26.3-agents.23",
     "mammoth": "^1.13.0",
     "papaparse": "^5.7.1",
     "postgres": "^4.1.1",
