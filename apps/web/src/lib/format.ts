@@ -72,3 +72,7 @@ export function expiresIn(iso: string): string {
   if (m < 60) return `Expires in ${m}m`;
   return `Expires in ${Math.round(m / 60)}h`;
 }
+
+/** Another person's agent reads as theirs ("Alice's Chief of Staff"); your own and the team's by name. */
+export const agentLabel = (a: { name: string; ownerName?: string | null; access?: string }) =>
+  a.ownerName && a.access !== "owner" ? `${a.ownerName}'s ${a.name}` : a.name;

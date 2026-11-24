@@ -6,7 +6,7 @@ import { Folder, Hash, PanelRight, Plus, Repeat, Settings2, Star } from "lucide-
 import type { Channel } from "@innbot/shared";
 import { api } from "../lib/api";
 import { useApp } from "../store/app";
-import { tokens } from "../lib/format";
+import { agentLabel, tokens } from "../lib/format";
 import { useUI } from "../store/ui";
 import { Avatar, Button, Dialog, Field, IconButton, STATUS_WORD, Select, Status, Toggle, Tooltip, cx } from "./ui";
 import { toast } from "./Toasts";
@@ -85,7 +85,7 @@ export function ChannelHeader({ channel, wide }: { channel: Channel; wide: boole
           if (!a) return null;
           const lead = id === channel.leadAgentId;
           return (
-            <Tooltip key={id} text={`${a.name}${lead ? " · lead" : ""} · ${STATUS_WORD[a.status]}`} side="bottom">
+            <Tooltip key={id} text={`${agentLabel(a)}${lead ? " · lead" : ""} · ${STATUS_WORD[a.status]}`} side="bottom">
               <span tabIndex={0} className="relative inline-flex rounded-full ring-2 ring-[var(--bg)]" aria-label={`${a.name}${lead ? ", lead" : ""}`}>
                 <Avatar name={a.name} avatar={a.avatar} size={22} />
                 {lead && (

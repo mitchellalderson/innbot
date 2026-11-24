@@ -8,7 +8,10 @@ import { db, initDb, schema } from "../src/db/client";
 import { inWs, seenRoutines } from "../src/db/scope";
 import { getRoutineRow } from "../src/services/routines";
 import { withActor, type Actor } from "../src/lib/tenant";
-import { createAgent, defaultAgentRow, getAgent, listAgentRows, updateAgentConfig } from "../src/services/agents";
+import { createAgent, defaultAgentRow, dmChannelFor, getAgent, getAgentRow, listAgentRows, mentionableAgents, updateAgentConfig } from "../src/services/agents";
+import { parseMentions } from "../src/lib/routing";
+import { personalChiefs } from "../src/seed/chiefs";
+import { createPost } from "../src/services/channels";
 import { getChannel, listChannels } from "../src/services/channels";
 import { saveFacts } from "../src/services/memorySweep";
 import { getDocRow } from "../src/services/docs";
@@ -66,11 +69,20 @@ describe("the team", () => {
     expect(ma.team).toBe(true);
     expect(ma.memberUserIds).toEqual(["usr_alice", "usr_bob"]);
 
-    // Each person's Home is their own DM with the team's Chief of Staff.
+  });
+
+  it("gives each person their own Chief of Staff: their Home, their @chief, both in #marketing", async () => {
     const [ha, hb] = [await withActor(A, defaultAgentRow), await withActor(B, defaultAgentRow)];
-    expect(ha!.id).toBe(hb!.id);
-    expect(ha!.dmChannelId).not.toBe(hb!.dmChannelId);
+    expect(ha!.id).not.toBe(hb!.id);
+    expect([ha!.ownerUserId, hb!.ownerUserId]).toEqual(["usr_alice", "usr_bob"]);
     expect((await withActor(B, () => getChannel(hb!.dmChannelId)))?.kind).toBe("home");
+    // "@chief" means your own; Bob can't wake Alice's.
+    expect(await withActor(B, async () => parseMentions("@chief plan the week", await mentionableAgents()))).toEqual([hb!.id]);
+    expect(await withActor(B, () => getAgentRow(ha!.id))).toBeNull();
+    // Both sit in #marketing; Bob sees Alice's as hers.
+    const m = await marketingOf(B);
+    expect(m.memberAgentIds).toEqual(expect.arrayContaining([ha!.id, hb!.id]));
+    expect(m.agentDirectory?.find((x) => x.id === ha!.id)?.ownerName).toBeTruthy();
   });
 
   it("only admins change a team agent; a personal agent can't take a team handle", async () => {
@@ -149,6 +161,42 @@ describe("folding per-person copies", () => {
     expect(team?.dmChannelId).toBe(dan.dmChannelId);
     // Running it again changes nothing.
     expect(await withActor(C, () => adoptTeam({ slugs: ["scout"], channelSlug: "marketing", docSlugs: [], seededRoutineNames: [] }))).toEqual({ adopted: 0, folded: 0 });
+  });
+});
+
+describe("splitting a shared Chief", () => {
+  const E: Actor = { orgId: "ws_shared", userId: "usr_erin", role: "owner" };
+  const F: Actor = { orgId: "ws_shared", userId: "usr_finn", role: "member" };
+
+  it("keeps the shared Chief for the earliest admin and gives everyone else their own, with their Home", async () => {
+    for (const [a, at] of [[E, 1], [F, 2]] as const) {
+      await db().insert(schema.memberships).values({ workspaceId: a.orgId, userId: a.userId, role: a.role, createdAt: new Date(2026, 0, at) });
+    }
+    // How it was: one team Chief; Finn's Home is his DM with it, with a post, a note, and a team note.
+    const shared = await withActor(E, () => createAgent({ team: true, name: "Chief of Staff", slug: "chief", isDefault: true }));
+    const finnHome = await withActor(F, async () => dmChannelFor((await getAgentRow(shared.id))!));
+    await withActor(F, async () => {
+      await createPost({ channelId: finnHome, kind: "agent", text: "Morning, Finn.", authorAgentId: shared.id });
+      await db().insert(schema.memories).values({ orgId: F.orgId, userId: F.userId, id: "mem_finn", scope: "agent_private", agentId: shared.id, text: "Finn runs launches." });
+      await db().insert(schema.memories).values({ orgId: F.orgId, userId: "team", id: "mem_team", scope: "agent_private", agentId: shared.id, text: "We sell to platform teams." });
+    });
+
+    expect(await withActor(E, personalChiefs)).toEqual({ split: 1 });
+    const erins = await withActor(E, defaultAgentRow);
+    const finns = await withActor(F, defaultAgentRow);
+    expect(erins!.id).toBe(shared.id);
+    expect(erins!.ownerUserId).toBe("usr_erin");
+    expect(finns!.ownerUserId).toBe("usr_finn");
+    expect(finns!.dmChannelId).toBe(finnHome);
+    const posts = await withActor(F, () => db().select().from(schema.posts).where(inWs(schema.posts, eq(schema.posts.channelId, finnHome))));
+    expect(posts.map((p) => p.authorAgentId)).toEqual([finns!.id]);
+    const notes = await withActor(F, () => db().select().from(schema.memories).where(inWs(schema.memories, eq(schema.memories.agentId, finns!.id))));
+    expect(notes.map((n) => [n.text, n.userId]).sort()).toEqual([
+      ["Finn runs launches.", "usr_finn"],
+      ["We sell to platform teams.", "usr_finn"],
+    ]);
+    // Running it again changes nothing.
+    expect(await withActor(E, personalChiefs)).toEqual({ split: 0 });
   });
 });
 

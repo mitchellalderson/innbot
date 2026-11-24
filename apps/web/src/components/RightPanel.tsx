@@ -10,7 +10,7 @@ import { useShallow } from "zustand/react/shallow";
 import { loadRoutines, useApp } from "../store/app";
 import { openChannel, openPanel, useUI } from "../store/ui";
 import type { ConversationView, RunListItem } from "../contract-gaps";
-import { dur, relTime, usd } from "../lib/format";
+import { agentLabel, dur, relTime, usd } from "../lib/format";
 import { Avatar, Button, Dot, EffectTag, IconButton, Spinner, Status, cx } from "./ui";
 import { RoutineRow } from "./RoutineRow";
 import { MemoryList } from "../screens/MemoryPage";
@@ -317,7 +317,17 @@ function MembersSection({ channel, members }: { channel: Channel; members: strin
       <ul className="-mx-1">
         {members.map((id) => {
           const a = agents[id];
-          if (!a) return null;
+          if (!a) {
+            // Another person's agent (their Chief, say): shown, but it isn't yours to open or remove.
+            const other = channel.agentDirectory?.find((x) => x.id === id);
+            if (!other) return null;
+            return (
+              <li key={id} className={cx("flex h-row items-center gap-2 px-1 text-sm touch:h-[44px]", selecting && "opacity-60")}>
+                <Avatar name={other.name} avatar={other.avatar} ring="var(--bg)" />
+                <span className="truncate text-text">{agentLabel(other)}</span>
+              </li>
+            );
+          }
           const inner = (
             <>
               <Avatar name={a.name} avatar={a.avatar} status={a.status} ring="var(--bg)" />

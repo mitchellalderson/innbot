@@ -114,7 +114,7 @@ export const saveFacts = async (
       const [dup] = await d.select({ id: schema.memories.id }).from(schema.memories).where(ours(schema.memories, isNull(schema.memories.deletedAt), eq(schema.memories.scope, scope), eq(schema.memories.text, text0)));
       if (dup) continue;
       id = newId("mem");
-      await d.insert(schema.memories).values({ ...tenant(), userId: await workMemoryOwner(opts.channelId), id, scope, agentId: opts.agent.id, text: text0, unverified: opts.tainted });
+      await d.insert(schema.memories).values({ ...tenant(), userId: await workMemoryOwner(opts.channelId, opts.agent.id), id, scope, agentId: opts.agent.id, text: text0, unverified: opts.tainted });
     }
     saved++;
     await appendLedger({

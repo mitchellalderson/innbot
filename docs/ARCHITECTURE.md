@@ -233,8 +233,8 @@ the connector checks them before running anything:
 - payment toolkits (Stripe, PayPal …) only read.
 
 Composio's hints are best effort. A tool wrongly marked read-only would run without asking, the
-same trust we give MCP servers' own hints. A new workspace's Chief of Staff starts with Composio and
-can give it to other agents.
+same trust we give MCP servers' own hints. New agents, Chiefs included, reach every connector,
+Composio among them.
 
 **A shared Composio project for hosted installs.** Set `COMPOSIO_API_KEY` on the server and nobody
 needs a Composio account: "connect my Gmail" is one sign-in card. Each person is their own Composio
@@ -611,14 +611,21 @@ Clerk sign-in with organisations as workspaces. Every record carries its workspa
 goes through a tenant-scoped layer, so nothing reads across workspaces. Without Clerk keys it runs
 as a single-user local app.
 
-- **One team per workspace.** The starter team (Chief of Staff, Scout, Researcher, Strategist,
-  Analyst), #marketing, its routines and the living docs belong to the workspace, not a person. The
-  first member in seeds them; everyone after joins the same team. Each person gets their own Home and
-  DMs with the team's agents, and every run uses the keys and spend of whoever started it. Admins
+- **One team per workspace.** The starter specialists (Scout, Researcher, Strategist, Analyst),
+  #marketing, its routines and the living docs belong to the workspace, not a person. The first
+  member in seeds them; everyone after joins the same team. Each person gets their own DMs with the
+  team's agents, and every run uses the keys and spend of whoever started it. Admins
   change the team's agents and #marketing; everyone uses them. A personal agent can't take a team
   handle, so `@researcher` always means the team's. The team's routines run on the keys of the admin
   who owns them; the team's heartbeat and doc reviews run as the workspace's earliest admin.
-- **Team memory vs. yours.** What agents learn about the work in a team channel is team memory:
+- **A Chief of Staff each.** Every person has their own Chief: their Home is its DM, its memory is
+  theirs and it works with their sign-ins. It joins team channels, and people add it to other
+  channels like any agent of theirs, so one channel can hold several people's Chiefs ("Alice's Chief
+  of Staff"). `@chief` means your own, and a person's messages only reach their own Chief: nobody can
+  wake someone else's. Installs that had one shared team Chief split it at boot: it becomes the
+  earliest admin's, everyone else gets their own with their Home, its history, notes and routines,
+  plus a copy of what the shared Chief had learned in team channels.
+- **Team memory vs. yours.** What the team's agents learn about the work in a team channel is team memory:
   everyone's runs recall it, and admins edit it on the Memory page. What you tell an agent in your
   own DM or Home stays yours, and notes about you are always yours.
 - **Upgrading from per-person teams.** Installs that seeded a copy per member fold them at boot: the

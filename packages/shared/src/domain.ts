@@ -178,7 +178,9 @@ export const Channel = z.object({
   /** Additive: the current user may change its settings (its creator, or an admin for a team channel). */
   canEdit: z.boolean().optional(),
   /** Names and avatars of member agents you can't use yourself (another person's), for display. */
-  agentDirectory: z.array(z.object({ id: Id, slug: z.string(), name: z.string(), avatar: z.object({ seed: z.string(), color: z.string() }) })).optional(),
+  agentDirectory: z
+    .array(z.object({ id: Id, slug: z.string(), name: z.string(), avatar: z.object({ seed: z.string(), color: z.string() }), ownerName: z.string().nullable().optional() }))
+    .optional(),
   agentWakes: z.boolean(), // agent-to-agent wakes switch (§2.3), default false
   /** Mirrors replyMode: true when every relevant agent replies. Kept for older clients. */
   letAgentsDecide: z.boolean(),

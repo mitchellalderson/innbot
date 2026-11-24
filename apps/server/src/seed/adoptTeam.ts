@@ -1,7 +1,7 @@
 // One team per workspace. Before this, every member was seeded their own copy of the starter team,
 // #marketing and the living docs. This folds them into one, once, and keeps everyone's history:
 //
-// - The earliest copy of each starter agent (and the Chief of Staff) becomes the team's.
+// - The earliest copy of each starter agent becomes the team's. (Each person keeps their own Chief.)
 // - Later copies are archived. Their owners' DMs and Home are re-pointed at the team agent, so each
 //   person keeps their conversation; their private notes follow; seeded routines on a copy are retired
 //   (the team's own routines remain), other routines move to the team agent.
@@ -23,8 +23,9 @@ export const adoptTeam = async (opts: { slugs: string[]; channelSlug: string; do
   let folded = 0;
   let adopted = 0;
 
-  for (const key of ["chief", ...opts.slugs]) {
-    const match = (a: AgentRow) => (key === "chief" ? a.isDefault : a.slug === key && !!a.starter && !a.isDefault);
+  // The Chief of Staff isn't folded: everyone keeps their own (chiefs.ts).
+  for (const key of opts.slugs) {
+    const match = (a: AgentRow) => a.slug === key && !!a.starter && !a.isDefault;
     let team = all.find((a) => a.ownerUserId === TEAM_OWNER && match(a));
     const copies = all.filter((a) => a.ownerUserId !== TEAM_OWNER && match(a));
     if (!copies.length) continue;

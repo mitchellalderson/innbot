@@ -156,7 +156,7 @@ export const listTeamAgentRows = async () =>
 
 /**
  * Agents for resolving @mentions: the team's first (a personal agent can't take a team handle), then
- * the current user's own, then shared ones, so `@scout` means the team's Scout.
+ * the current user's own, then shared ones, so `@scout` means the team's Scout and `@chief` your own Chief.
  */
 export const mentionableAgents = async () => {
   const rows = (await listAgentRows()).filter((r) => !r.archived || r.ownerUserId === me());
@@ -164,13 +164,13 @@ export const mentionableAgents = async () => {
   return [...rows].sort((a, b) => rank(a) - rank(b)).map((r) => ({ id: r.id, slug: r.slug }));
 };
 
-/** The Chief of Staff: the team's (each person's Home is their DM with it), else the user's own. */
+/** The current person's own Chief of Staff (their Home is its DM). A shared team Chief only before it's split. */
 export const defaultAgentRow = async () => {
   const rows = await db()
     .select()
     .from(schema.agents)
     .where(inWs(schema.agents, eq(schema.agents.isDefault, true), eq(schema.agents.deleted, false), sql`${schema.agents.ownerUserId} in (${me()}, ${TEAM_OWNER})`));
-  const row = rows.find((r) => isTeam(r) && !r.archived) ?? rows.find((r) => !r.archived) ?? rows[0];
+  const row = rows.find((r) => r.ownerUserId === me() && !r.archived) ?? rows.find((r) => !r.archived) ?? rows[0];
   return row ? withMyDm(row) : null;
 };
 

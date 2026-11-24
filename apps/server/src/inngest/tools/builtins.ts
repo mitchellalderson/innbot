@@ -157,7 +157,7 @@ export const memorySave: ToolSpec<{ text: string; about?: "user" | "work"; share
       const shared = input.shared ?? c.run.config.memoryMode === "shared";
       id = newId("mem");
       // Learned in a team channel: team memory, recalled by everyone's runs. In a DM: the person's own.
-      await d.insert(schema.memories).values({ ...tenant(), userId: await workMemoryOwner(c.run.channel.id), id, scope: shared ? "shared" : "agent_private", agentId: c.run.agent.id, text: input.text, unverified });
+      await d.insert(schema.memories).values({ ...tenant(), userId: await workMemoryOwner(c.run.channel.id, c.run.agent.id), id, scope: shared ? "shared" : "agent_private", agentId: c.run.agent.id, text: input.text, unverified });
     }
     await appendLedger({ kind: "memory_write", summary: `${c.run.agent.name} saved a memory${unverified ? " (unverified)" : ""}`, actor: c.run.agent.slug, ref: { type: "memory", id } });
     await createPost({ channelId: c.run.channel.id, kind: "system", text: `${c.run.agent.name} saved a memory`, runId: c.runId });

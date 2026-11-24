@@ -8,9 +8,10 @@ import { db, schema } from "../db/client";
 import { inWs, TEAM_OWNER, tenant } from "../db/scope";
 import { actor, withActor } from "../lib/tenant";
 import { adoptTeam } from "./adoptTeam";
+import { CHIEF, ensureMyChief, personalChiefs } from "./chiefs";
 import { newId } from "../lib/ids";
 import { configAt, createAgent, listOwnAgentRows, updateAgentConfig } from "../services/agents";
-import { getPackageRow, seedConnectors } from "../services/connectors";
+import { seedConnectors } from "../services/connectors";
 import { seedSkills } from "../services/skills";
 import { createDoc } from "../services/docs";
 import { createRoutineRow } from "../services/routines";
@@ -138,24 +139,16 @@ const routinesFor = (ids: Record<string, string>, tz: string) => [
   },
 ];
 
-/** The default agent. Its DM is Home (spec §2.1). */
-const CHIEF = {
-  name: "Chief of Staff",
-  slug: "chief",
-  description: "Your chief of staff. Plans the work, hands it to the team and keeps track of what's open.",
-  persona:
-    "You are the Chief of Staff, the user's right hand in innbot and the lead of their agent team. You turn what the user wants into a plan, hand each part to the right specialist and bring the results back as one clear answer: Scout for social listening, Researcher for competitors and websites, Strategist for positioning, Analyst for audience insight. Do quick or general tasks yourself. Keep track of what is in flight, what is waiting on the user and what is due, and mention it briefly when it matters. When a request is unclear or a plan won't work, say so, and recommend a next step rather than listing options.",
-};
 const OLD_HOME_PERSONA =
   "You are Home, the user's main agent in innbot. You help with anything, and you route specialist work to the right teammate: Scout for social listening, Researcher for competitors and websites, Strategist for positioning, Analyst for audience insight.";
 
-/** The team's agent with this slug (or the team's Chief of Staff). */
-const teamAgent = async (slug: string | null) => {
+/** The team's agent with this slug. */
+const teamAgent = async (slug: string) => {
   const A = schema.agents;
   const [row] = await db()
     .select()
     .from(A)
-    .where(inWs(A, eq(A.ownerUserId, TEAM_OWNER), eq(A.deleted, false), slug ? eq(A.slug, slug) : eq(A.isDefault, true)));
+    .where(inWs(A, eq(A.ownerUserId, TEAM_OWNER), eq(A.deleted, false), eq(A.slug, slug), eq(A.isDefault, false)));
   return row ?? null;
 };
 
@@ -182,20 +175,10 @@ const seedTeam = async () => {
     seededRoutineNames: routinesFor({}, tz0).map((r) => r.name),
   });
 
-  let home = await teamAgent(null);
-  const newWorkspace = !home;
-  if (!home) {
-    await createAgent({
-      team: true,
-      name: CHIEF.name,
-      slug: CHIEF.slug,
-      isDefault: true,
-      description: CHIEF.description,
-      config: { persona: CHIEF.persona },
-      actor: "seed",
-    });
-    home = (await teamAgent(null))!;
-  } else if (home.name === "Home" && home.slug === "home") {
+  // One Chief of Staff per person: a shared team Chief from earlier is split, then this person's is made.
+  await personalChiefs();
+  let home = await ensureMyChief();
+  if (home.name === "Home" && home.slug === "home") {
     // Earlier installs seeded the default agent as "Home". Rename it, and replace the persona only
     // if the user never edited it.
     const cfg = await configAt(home.id, home.configVersion);
@@ -205,7 +188,7 @@ const seedTeam = async () => {
       cfg?.persona === OLD_HOME_PERSONA ? { persona: CHIEF.persona } : {},
       { name: CHIEF.name, description: CHIEF.description },
     );
-    home = (await teamAgent(null))!;
+    home = await ensureMyChief();
   }
 
   const ids: Record<string, string> = {};
@@ -264,13 +247,6 @@ const seedTeam = async () => {
   }
 
   await seedConnectors().catch((err) => console.warn("[seed] connectors:", (err as Error).message));
-  // A new workspace's Chief of Staff starts with Composio, so "connect my Gmail" works from the first
-  // chat, and the Chief can give it to other agents (it only hands out connectors it has).
-  if (newWorkspace) {
-    const composio = await getPackageRow("composio");
-    const cfg = composio?.activeHash ? await configAt(home.id, home.configVersion) : null;
-    if (composio && cfg && !cfg.toolScope.allConnectors && !cfg.toolScope.packages.includes(composio.id)) await updateAgentConfig(home.id, { toolScope: { ...cfg.toolScope, packages: [...cfg.toolScope.packages, composio.id] } });
-  }
   await seedSkills().catch((err) => console.warn("[seed] skills:", (err as Error).message));
 
   // Agents from before "all connectors" existed reach every connector and MCP server, once. An agent

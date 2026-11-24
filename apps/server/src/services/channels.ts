@@ -7,6 +7,7 @@ import { bus } from "../lib/bus";
 import { newId } from "../lib/ids";
 import { actor, me, withActor } from "../lib/tenant";
 import { unreadChannels } from "./agents";
+import { namesOf } from "./people";
 import { toPost, toRun } from "./map";
 
 type ChannelRow = typeof schema.channels.$inferSelect;
@@ -98,8 +99,13 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
   );
   const others = memberAgentIds.filter((id) => !usableIds.has(id));
   const directory = others.length
-    ? await d.select({ id: schema.agents.id, slug: schema.agents.slug, name: schema.agents.name, avatar: schema.agents.avatar }).from(schema.agents).where(inWs(schema.agents, inArray(schema.agents.id, others)))
+    ? await d
+        .select({ id: schema.agents.id, slug: schema.agents.slug, name: schema.agents.name, avatar: schema.agents.avatar, ownerUserId: schema.agents.ownerUserId })
+        .from(schema.agents)
+        .where(inWs(schema.agents, inArray(schema.agents.id, others)))
     : [];
+  // Whose they are, so two people's Chiefs read as "Alice's" and "Bob's".
+  const ownerNames = await namesOf(directory.map((a) => a.ownerUserId).filter((u) => u !== TEAM_OWNER));
   const working = await d
     .selectDistinct({ channelId: schema.runs.channelId })
     .from(schema.runs)
@@ -153,7 +159,7 @@ export const toChannels = async (rows: ChannelRow[]): Promise<Channel[]> => {
       ownerUserId: r.ownerUserId,
       team: isTeamChannel(r),
       canEdit: canEditChannel(r),
-      ...(r.kind === "topic" ? { agentDirectory: directory.filter((a) => ordered.includes(a.id)) } : {}),
+      ...(r.kind === "topic" ? { agentDirectory: directory.filter((a) => ordered.includes(a.id)).map(({ ownerUserId, ...a }) => ({ ...a, ownerName: ownerNames.get(ownerUserId) ?? null })) } : {}),
       agentWakes: r.agentWakes,
       letAgentsDecide: r.letAgentsDecide,
       replyMode: r.letAgentsDecide ? ("every" as const) : ("one" as const),

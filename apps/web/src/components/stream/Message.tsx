@@ -4,7 +4,7 @@ import type { Post } from "@innbot/shared";
 import { useApp } from "../../store/app";
 import { loadPeople, usePeople } from "../../store/people";
 import { openPanel } from "../../store/ui";
-import { clockTime, dur } from "../../lib/format";
+import { agentLabel, clockTime, dur } from "../../lib/format";
 import { Avatar, Tooltip, cx } from "../ui";
 import { Markdown } from "../Markdown";
 import { useStream } from "./Stream";
@@ -27,7 +27,7 @@ export function AgentHeader({ agentId, label, at, tainted, extra }: { agentId: s
   const agent = useApp((s) =>
     agentId ? (s.agents[agentId] ?? Object.values(s.channels).flatMap((c) => c.agentDirectory ?? []).find((a) => a.id === agentId)) : undefined,
   );
-  const name = label ?? agent?.name ?? "Agent";
+  const name = label ?? (agent ? agentLabel(agent) : "Agent");
   return (
     <div className="mb-1 flex items-center gap-2">
       <Avatar name={name} avatar={agent?.avatar} />
