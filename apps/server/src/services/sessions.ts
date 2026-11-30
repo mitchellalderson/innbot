@@ -1,7 +1,7 @@
 // New topic (spec §5.1): the new session starts with a summary of the last, what is still open,
 // and the last two exchanges. The summary is written once per divider, stored on each new
 // session, and shown on the divider (first line = reason, the rest = what was carried over).
-import { and, asc, desc, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, lt, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "../db/client";
 import { inWs, mine } from "../db/scope";
@@ -126,6 +126,23 @@ export const carryOverFor = async (conv: { id: string; channelId: string; curren
     .limit(1);
   if (earlier) return null; // only the session's first run gets it; later runs have the thread's history
   return session.summary ?? (await summarizeTopic(conv.channelId, [session.id]));
+};
+
+/**
+ * An Inngest thread ends after 12 hours with nothing arriving (inngest agents.25): the next message
+ * starts it empty. We treat a conversation as lapsed an hour earlier, so a recap is at worst redundant.
+ */
+export const THREAD_LAPSE_MS = 11 * 3600_000;
+
+/** Whether the model's thread for this conversation has likely ended since its last run. */
+export const threadLapsed = async (conversationId: string, currentRunId: string, now = new Date()): Promise<boolean> => {
+  const [last] = await db()
+    .select({ endedAt: schema.runs.endedAt })
+    .from(schema.runs)
+    .where(inWs(schema.runs, eq(schema.runs.conversationId, conversationId), ne(schema.runs.id, currentRunId), isNotNull(schema.runs.endedAt)))
+    .orderBy(desc(schema.runs.endedAt))
+    .limit(1);
+  return !!last?.endedAt && now.getTime() - last.endedAt.getTime() >= THREAD_LAPSE_MS;
 };
 
 // ---------- Cutting a session (New topic, and the automatic cuts of §5.1) ----------

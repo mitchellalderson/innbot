@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@innbot/shared": "workspace:*",
-    "inngest": "4.26.3-agents.23",
+    "inngest": "4.26.3-agents.25",
     "wasmoon": "^1.16.0",
     "zod": "^4.3.5"
   },
