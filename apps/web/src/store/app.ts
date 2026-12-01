@@ -20,6 +20,7 @@ import type {
 } from "@innbot/shared";
 import type { RouteRes } from "../lib/api";
 import { api } from "../lib/api";
+import { retryTransient } from "../lib/retry";
 import type { ConnState } from "../lib/api";
 import { docUpdated } from "./docs";
 
@@ -231,7 +232,8 @@ export async function sendMessage(channelId: string, text: string, clientId: str
   });
   try {
     const fileIds = files?.length ? files.map((f) => f.fileId) : undefined;
-    const res = await api.sendMessage({ params: { id: channelId }, body: { text, clientId, fileIds } });
+    // Sends are idempotent by clientId, so a deploy or a dropped connection is retried for a minute.
+    const res = await retryTransient(() => api.sendMessage({ params: { id: channelId }, body: { text, clientId, fileIds } }));
     applyPost(res.post);
     set({ pending: get().pending.filter((p) => p.clientId !== clientId) });
     return res;

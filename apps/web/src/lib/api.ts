@@ -112,10 +112,17 @@ export function serverTransport(base = "/api", realtime: RealtimeSubscribe = loa
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const text = await res.text();
-    const json = text ? (JSON.parse(text) as unknown) : null;
+    // A proxy in front of the server (a deploy, a restart) answers with HTML, not our JSON.
+    let json: unknown = null;
+    try {
+      json = text ? (JSON.parse(text) as unknown) : null;
+    } catch {
+      if (res.ok) throw new ApiError(res.status, "bad_response", "The server sent something unexpected.");
+    }
     if (!res.ok) {
       const err = (json as { error?: { code?: string; message?: string } } | null)?.error;
-      throw new ApiError(res.status, err?.code ?? "http_error", err?.message ?? `Request failed (${res.status})`);
+      const down = res.status === 502 || res.status === 503 || res.status === 504;
+      throw new ApiError(res.status, err?.code ?? (down ? "unavailable" : "http_error"), err?.message ?? (down ? "The server is restarting." : `Request failed (${res.status})`));
     }
     return json;
   }
