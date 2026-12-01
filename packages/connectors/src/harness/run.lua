@@ -35,14 +35,25 @@ local function shim_transport(request_json)
   local f = assert(io.open(path, "wb"))
   f:write(request_json)
   f:close()
-  local p = io.popen("innbot-http < " .. shell_quote(path), "r")
+  local errpath = path .. ".err"
+  local p = io.popen("innbot-http < " .. shell_quote(path) .. " 2> " .. shell_quote(errpath), "r")
   if not p then
     os.remove(path)
     return json.encode({ error = "innbot-http is not available" })
   end
   local out = p:read("a")
-  p:close()
+  local _, _, code = p:close()
   os.remove(path)
+  local ef = io.open(errpath, "rb")
+  local err = ef and ef:read("a") or ""
+  if ef then ef:close() end
+  os.remove(errpath)
+  if out == nil or out == "" then
+    -- The shim failed before the host answered: say how, instead of an empty reply.
+    err = err:gsub("%s+$", ""):sub(-400)
+    local why = err ~= "" and err or ("innbot-http exited " .. tostring(code or "?") .. " with no output")
+    return json.encode({ error = "innbot.http: the host didn't answer (" .. why .. ")", code = "shim" })
+  end
   return out
 end
 

@@ -209,9 +209,9 @@ describe("critical path", () => {
             arg = { [0] = __arg[1], __arg[2], __arg[3], __arg[4] }
             io.stdout = { write = function(_, ...) for _, s in ipairs({...}) do __out(tostring(s)) end end, flush = function() end }
             io.popen = function(c)
-              local f = assert(io.open(c:match("< '(.-)'$"), "rb")); local stdin = f:read("a"); f:close()
+              local f = assert(io.open(c:match("< '(.-)'"), "rb")); local stdin = f:read("a"); f:close()
               local out = __shim(stdin):await()
-              return { read = function() return out end, close = function() return true end }
+              return { read = function() return out end, close = function() return true, "exit", 0 end }
             end
             local f = assert(io.open("/run.lua", "rb")); local src = f:read("a"); f:close()
             assert(load(src, "=run.lua"))()`);
