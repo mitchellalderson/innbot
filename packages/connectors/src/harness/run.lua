@@ -3,8 +3,9 @@
 --   lua5.4 run.lua --watch <watch> <input-json-file> [<storage-json-file>]   (input: { state, params })
 -- Run from the package directory (tools/ and lib/ beside it). Prints one marker line, then one line
 -- of JSON: the result envelope { ok, output, error, logs, storage, httpCalls }.
--- HTTP goes through the `innbot-http` shim: the request JSON on stdin, the response JSON on stdout.
--- The shim calls the host bridge, which checks hosts and attaches credentials outside the sandbox.
+-- HTTP goes through the host's `innbot_http` sandbox tool (`inngest-tool --stdin innbot_http`): the
+-- request JSON on stdin, the response JSON on stdout. The host bridge checks hosts and attaches
+-- credentials outside the sandbox.
 
 local MARKER = "@@INNBOT_RESULT@@"
 local script_dir = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "."
@@ -30,16 +31,16 @@ local function shell_quote(s)
   return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
 end
 
-local function shim_transport(request_json)
+local function tool_transport(request_json)
   local path = os.tmpname()
   local f = assert(io.open(path, "wb"))
   f:write(request_json)
   f:close()
   local errpath = path .. ".err"
-  local p = io.popen("innbot-http < " .. shell_quote(path) .. " 2> " .. shell_quote(errpath), "r")
+  local p = io.popen("inngest-tool --stdin innbot_http < " .. shell_quote(path) .. " 2> " .. shell_quote(errpath), "r")
   if not p then
     os.remove(path)
-    return json.encode({ error = "innbot-http is not available" })
+    return json.encode({ error = "innbot.http: inngest-tool is not available" })
   end
   local out = p:read("a")
   local _, _, code = p:close()
@@ -49,10 +50,10 @@ local function shim_transport(request_json)
   if ef then ef:close() end
   os.remove(errpath)
   if out == nil or out == "" then
-    -- The shim failed before the host answered: say how, instead of an empty reply.
+    -- The call failed before the host answered: say how, instead of an empty reply.
     err = err:gsub("%s+$", ""):sub(-400)
-    local why = err ~= "" and err or ("innbot-http exited " .. tostring(code or "?") .. " with no output")
-    return json.encode({ error = "innbot.http: the host didn't answer (" .. why .. ")", code = "shim" })
+    local why = err ~= "" and err or ("inngest-tool exited " .. tostring(code or "?") .. " with no output")
+    return json.encode({ error = "innbot.http: the host didn't answer (" .. why .. ")", code = "sandbox_tool" })
   end
   return out
 end
@@ -101,7 +102,7 @@ local env = innbot._run({
   source = source,
   input = input,
   storage = storage,
-  transport = shim_transport,
+  transport = tool_transport,
   read_lib = function(name) return read_file("lib/" .. name .. ".lua") end,
   check = deadline and function()
     if os.clock() - started > deadline then error("Tool ran out of time", 0) end

@@ -10,7 +10,7 @@
 --
 -- Credentials are passed by name (`credential = "X_BEARER_TOKEN"`). The host attaches the value; the
 -- tool never sees it. The HTTP transport is set by the driver: a JS function in WASM, or the
--- `innbot-http` shim in an Inngest Sandbox.
+-- `innbot_http` sandbox tool (called with `inngest-tool`) in an Inngest Sandbox.
 
 local json = require("json")
 

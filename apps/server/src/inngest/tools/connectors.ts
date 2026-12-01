@@ -62,7 +62,7 @@ export const connectorCall = (allowedPackages: string[], catalog: ConnectorCatal
       target: `connector:${r.pkg.name}/${input.tool}`,
     };
   },
-  // With Inngest Sandboxes, the driver's own steps (create, setup, the call with its HTTP shim) are
+  // With Inngest Sandboxes, the driver's own steps (create, setup, the call with its innbot_http tool) are
   // the durable record, so the body runs at the group level. The WASM driver stays in one step.
   durableExecute: () => driverKind() === "inngest-sandbox",
   execute: async (input, c, durable) => {

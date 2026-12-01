@@ -6,7 +6,6 @@ import { failure, luaTransport, preflight, readOnlyBridge, toRunResult, toWatchR
 
 /** The SDK pieces this driver needs. Defaults to `inngest/experimental`; tests may pass their own. */
 export interface SandboxSdk {
-  tool: { shim: (name: string, options: { handle: (call: any) => any; stdin?: boolean; description?: string }) => unknown };
   image: { inngest: (name: string) => unknown };
 }
 
@@ -19,7 +18,13 @@ export interface InngestSandboxDriverOptions {
   root?: string;
 }
 
-export const SHIM_NAME = "innbot-http";
+/**
+ * The sandbox tool every connector HTTP request goes through: `inngest-tool --stdin innbot_http`,
+ * request JSON in, response JSON out. A plain tool, not a `tool.shim` program: the published SDK
+ * (through 4.26.3-agents.25) symlinks shims to an `inngest-tool` binary it never uploads, so a shim
+ * is "not found" in the sandbox. The `inngest-tool` shell client is written by the SDK itself.
+ */
+export const HTTP_TOOL = "innbot_http";
 
 const INSTALL_LUA = [
   "set -e",
@@ -35,14 +40,14 @@ const shortHash = (s: string, n = 12) => createHash("sha256").update(s).digest("
 
 async function loadSdk(): Promise<SandboxSdk> {
   const mod: any = await import("inngest/experimental");
-  return { tool: mod.tool, image: mod.image };
+  return { image: mod.image };
 }
 
 /**
  * Runs a tool in an Inngest Sandbox. One sandbox per package hash (`innbot-<name>-<hash>`), reused
  * across calls: lua5.4 is installed once (apt-get), the harness and package files are written once,
- * and each call runs `lua5.4 run.lua <tool> <input> <storage>` with the `innbot-http` shim on PATH.
- * The shim hands each request to the host bridge, so credentials never enter the sandbox.
+ * and each call runs `lua5.4 run.lua <tool> <input> <storage>` with the `innbot_http` tool available.
+ * The tool hands each request to the host bridge, so credentials never enter the sandbox.
  */
 export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {}): ConnectorDriver {
   const root = opts.root ?? "/tmp/innbot";
@@ -110,19 +115,14 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
           `code=$?; rm -f ${inPath} ${stPath}; exit $code`,
         ].join("\n");
 
-        const shim = sdk.tool.shim(SHIM_NAME, {
-          stdin: true,
-          description: "Sends one connector HTTP request (JSON on stdin) through the host. Credentials are attached outside the sandbox.",
-          handle: async ({ stdin, reply }: { stdin: string; reply: (code: number, out?: { stdout?: string; stderr?: string }) => unknown }) => {
-            return reply(0, { stdout: await transport.call(stdin) });
-          },
-        });
+        // Answers with the bridge's envelope as an object (errors included), so it never throws.
+        const httpTool = async (requestJson: unknown) => JSON.parse(await transport.call(String(requestJson ?? ""))) as unknown;
 
         const res = await sb.commands.run(id(`${watch ? "watch" : "call"}-${req.tool}-${callId}`), ["sh", "-c", script], {
           cwd: dir,
           timeout: `${timeoutS + 10}s`,
           environment: { INNBOT_INPUT: inputJson, INNBOT_STORAGE: storageJson, INNBOT_DEADLINE_SECONDS: String(timeoutS) },
-          shims: [shim],
+          tools: { [HTTP_TOOL]: httpTool },
           toolOptions: { toolTimeout: `${Math.min(timeoutS + 5, 300)}s`, maxCalls: 60 },
         });
 
@@ -131,7 +131,7 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
           const tail = String(res?.stderr ?? "").trim().slice(-600);
           return failure(req, "inngest-sandbox", started, `The tool produced no result (exit ${res?.exitCode}).${tail ? " " + tail : ""}`, [], transport.stats);
         }
-        // On a replayed Inngest step the shim handler does not run again, so trust the envelope's count.
+        // On a replayed Inngest step the tool does not run again, so trust the envelope's count.
         const stats = { calls: Math.max(transport.stats.calls, env.httpCalls), replayed: transport.stats.replayed };
         return toRunResult(env, req, "inngest-sandbox", started, stats);
       }

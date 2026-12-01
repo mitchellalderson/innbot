@@ -341,8 +341,10 @@ connect. Moving credentials to the host closes that for good.
 ## Running in Inngest Sandboxes
 
 - Each connector call runs `lua5.4` inside an **Inngest Sandbox**: a microVM per package, created
-  once and reused. The sandbox's only way out to the network is a shim program (`innbot-http`) on
-  its `PATH`, and the shim's handler runs on our server: that's the bridge above.
+  once and reused. The sandbox's way out to the network is the `innbot_http` sandbox tool
+  (`inngest-tool --stdin innbot_http`), whose handler runs on our server: that's the bridge above.
+  It isn't a `tool.shim` program because the published SDK (through 4.26.3-agents.25) never uploads
+  the binary its shims link to, so a shim is "not found" inside the sandbox.
 - Sandbox operations are durable steps, so a retry doesn't recreate the machine or repeat a call.
 - **On Inngest Cloud, sandboxes only.** Every connector call, test and watch runs in a sandbox, and
   there is no fallback: a call that can't get one fails rather than run in-process. The Test button

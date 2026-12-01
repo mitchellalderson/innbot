@@ -9,7 +9,7 @@ import {
   inngestSandboxDriver,
   memoryRecorder,
   seedPackages,
-  SHIM_NAME,
+  HTTP_TOOL,
   validatePackage,
   wasmDriver,
 } from "../src/index";
@@ -179,7 +179,7 @@ describe("critical path", () => {
     expect(validatePackage(m, { "tools/fetch_thing.lua": files["tools/fetch_thing.lua"] }).errors.map((e) => e.code)).toContain("watch_file_missing");
   });
 
-  it("sandbox driver sets up once and runs the tool through the innbot-http shim (mocked step)", async () => {
+  it("sandbox driver sets up once and runs the tool through the innbot_http sandbox tool (mocked step)", async () => {
     // Stand-in for step.sandbox: records steps and runs the real run.lua in one shared wasmoon
     // factory, with io.popen routed to the real shim handler from inngest/experimental.
     const factory = new LuaFactory();
@@ -199,18 +199,20 @@ describe("critical path", () => {
           for (const [p, d] of fs) if (p.startsWith(dir + "/")) await factory.mountFile("/" + p.slice(dir.length + 1), d);
           await factory.mountFile(inPath!, o.environment.INNBOT_INPUT);
           await factory.mountFile(stPath!, o.environment.INNBOT_STORAGE);
-          const shim = o.shims.find((s: any) => s.name === SHIM_NAME);
+          const httpTool = o.tools[HTTP_TOOL];
           const lua = await factory.createEngine();
           let stdout = "";
           lua.global.set("__out", (s: string) => { stdout += s; });
-          lua.global.set("__shim", async (stdin: string) => (await shim.handle({ stdin, reply: (exit: number, out: any) => ({ exit, ...out }) })).stdout);
+          // What `inngest-tool --stdin innbot_http` prints: the tool's result as JSON.
+          lua.global.set("__tool", async (stdin: string) => JSON.stringify(await httpTool(stdin)));
           lua.global.set("__arg", ["/run.lua", tool, inPath, stPath]);
           await lua.doString(`
             arg = { [0] = __arg[1], __arg[2], __arg[3], __arg[4] }
             io.stdout = { write = function(_, ...) for _, s in ipairs({...}) do __out(tostring(s)) end end, flush = function() end }
             io.popen = function(c)
               local f = assert(io.open(c:match("< '(.-)'"), "rb")); local stdin = f:read("a"); f:close()
-              local out = __shim(stdin):await()
+              assert(c:find("inngest-tool --stdin innbot_http", 1, true))
+              local out = __tool(stdin):await()
               return { read = function() return out end, close = function() return true, "exit", 0 end }
             end
             local f = assert(io.open("/run.lua", "rb")); local src = f:read("a"); f:close()
@@ -231,6 +233,7 @@ describe("critical path", () => {
     expect(steps.some((s) => s.id.includes("install-lua"))).toBe(true);
     expect(steps.filter((s) => s.op === "write").length).toBe(6); // 3 harness + 2 tools + 1 watch
     const call = steps.find((s) => s.id.includes("-call-"))!;
-    expect(call.opts.shims[0]).toMatchObject({ name: SHIM_NAME, stdin: true });
+    expect(Object.keys(call.opts.tools)).toEqual([HTTP_TOOL]);
+    expect(call.opts.shims).toBeUndefined();
   });
 });
