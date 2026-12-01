@@ -37,6 +37,7 @@ const INSTALL_LUA = [
 ].join("\n");
 
 const shortHash = (s: string, n = 12) => createHash("sha256").update(s).digest("hex").slice(0, n);
+const HARNESS_HASH = shortHash(JSON.stringify(Object.entries(harnessFiles()).sort(([x], [y]) => x.localeCompare(y))), 16);
 
 async function loadSdk(): Promise<SandboxSdk> {
   const mod: any = await import("inngest/experimental");
@@ -65,8 +66,9 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
 
       const sdk = await (sdkPromise ??= loadSdk());
       const transport = luaTransport(bridge);
+      // The harness is part of the name: a sandbox set up with an older run.lua is never reused.
       const pkgHash = hashPackage(req.manifest, req.files).replace(/^sha256:/, "");
-      const h = pkgHash.slice(0, 16);
+      const h = shortHash(`${pkgHash}\n${HARNESS_HASH}`, 16);
       const dir = `${root}/${h}`;
       const id = (s: string) => `connector-${req.manifest.name}-${h}-${s}`;
       const timeoutS = Math.ceil(req.manifest.limits.timeoutMs / 1000);
