@@ -2,7 +2,7 @@
 # See docs/DEPLOY.md for every setting and the checks to run before opening it to people.
 #
 # Render asks for each `sync: false` value when you create the Blueprint. The other accounts
-# (Inngest Cloud, Clerk, an S3-compatible bucket) are set up outside Render first.
+# (Inngest Cloud, Clerk) are set up outside Render first. Uploaded files live on a Render disk.
 
 databases:
   - name: innbot-db
@@ -29,6 +29,12 @@ services:
       pnpm install --frozen-lockfile &&
       pnpm --filter ./apps/web build
     startCommand: pnpm --filter ./apps/server start
+    # Uploaded files. A service with a disk deploys with a short gap (no zero-downtime deploys) and
+    # stays on one instance; Render snapshots the disk daily.
+    disk:
+      name: innbot-files
+      mountPath: /var/data
+      sizeGB: 5
     envVars:
       - key: NODE_VERSION
         value: "22"
@@ -64,19 +70,13 @@ services:
       - key: CLERK_AUTHORIZED_PARTIES
         sync: false
 
-      # --- Files: a private S3-compatible bucket (AWS S3, Cloudflare R2) ---
+      # --- Files: on the service's persistent disk (above) ---
+      # Every upload and download goes through the server. To move to S3 or R2 later, set
+      # FILE_STORE=s3 with the S3_* settings in docs/DEPLOY.md (existing files don't move by themselves).
       - key: FILE_STORE
-        value: s3
-      - key: S3_BUCKET
-        sync: false
-      - key: S3_ACCESS_KEY_ID
-        sync: false
-      - key: S3_SECRET_ACCESS_KEY
-        sync: false
-      - key: S3_REGION
-        sync: false # "auto" for R2
-      - key: S3_ENDPOINT
-        sync: false # leave empty for AWS; https://<account>.r2.cloudflarestorage.com for R2
+        value: local
+      - key: FILE_DIR
+        value: /var/data/files
 
       # --- Models and tools ---
       # Server-wide model key, used by everyone only with SHARED_MODEL_KEYS=1; otherwise each person

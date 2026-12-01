@@ -30,14 +30,21 @@ on your laptop, see the [README](../README.md).
 ## On Render
 
 `render.yaml` at the repo root is a Render Blueprint for this setup: one web service (Node 22, one
-instance, `starter` plan, health check `/api/health`) and a Render Postgres 16, both in Virginia,
-close to Inngest Cloud.
+instance, `starter` plan, health check `/api/health`) with a 5 GB persistent disk for uploaded
+files, and a Render Postgres 16, both in Virginia, close to Inngest Cloud.
 
-1. Set up Inngest Cloud, Clerk and a bucket first (below).
+Render has no S3-style storage, so files go on the disk (`FILE_STORE=local`,
+`FILE_DIR=/var/data/files`) instead of a bucket. That fits one instance. What it costs: deploys
+have a short gap (a service with a disk can't deploy without downtime; runs carry on in Inngest),
+the service can't scale out, and backups are Render's daily disk snapshots. To move to S3 or R2
+later, set `FILE_STORE=s3` and the `S3_*` settings; files already on the disk don't move by
+themselves.
+
+1. Set up Inngest Cloud and Clerk first (below). Skip [File storage](#3-file-storage).
 2. In Render: **New → Blueprint**, pick this repository. Render reads `render.yaml` and asks for
    every value marked `sync: false`: the Inngest keys, the Clerk keys (the publishable key twice,
-   once as `VITE_CLERK_PUBLISHABLE_KEY` for the web build), `CLERK_AUTHORIZED_PARTIES`, the S3
-   settings and the optional model, Composio and search keys. Leave `S3_ENDPOINT` empty for AWS.
+   once as `VITE_CLERK_PUBLISHABLE_KEY` for the web build), `CLERK_AUTHORIZED_PARTIES` and the
+   optional model, Composio and search keys.
 3. `DATABASE_URL` comes from the Blueprint's database and `SECRETS_KEY` is generated. **Copy
    `SECRETS_KEY` somewhere safe** after the first deploy (see [Secrets key](#5-secrets-key)).
 4. `PUBLIC_URL` defaults to the service's `onrender.com` URL. Set it when you add a custom domain,
@@ -85,7 +92,8 @@ it to `0` to make each person bring their own.
    public access and no CORS rules.
 2. Create an access key that can read, write and delete in that bucket only.
 3. Set `FILE_STORE=s3`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_REGION`
-   (`auto` for R2). Set `S3_ENDPOINT` for anything that isn't AWS (R2:
+   (`auto` for R2), and `S3_ENDPOINT`, which is required for every provider (AWS:
+   `https://s3.<region>.amazonaws.com`; R2:
    `https://<account>.r2.cloudflarestorage.com`). `S3_PREFIX` puts everything under a folder if the
    bucket is shared.
 
@@ -186,8 +194,8 @@ Live updates don't go through your proxy: the browser gets a short-lived token f
 | `CLERK_SECRET_KEY` | `sk_live_…` |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Same as `CLERK_PUBLISHABLE_KEY`, at web build time |
 | `PUBLIC_URL` | `https://app.example.com` (on Render, defaults to the service's URL) |
-| `FILE_STORE` | `s3` |
-| `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION` | Your bucket |
+| `FILE_STORE` | `s3`, or `local` with `FILE_DIR` on a persistent disk (one instance) |
+| `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_ENDPOINT` | Your bucket, with `FILE_STORE=s3` |
 
 **Recommended**
 
@@ -202,7 +210,7 @@ Live updates don't go through your proxy: the browser gets a short-lived token f
 
 | Variable | Default | What it does |
 |---|---|---|
-| `S3_ENDPOINT` | AWS | For R2, MinIO and other S3-compatible stores |
+| `S3_ENDPOINT` | none (required with `FILE_STORE=s3`) | The store's endpoint, e.g. `https://s3.us-east-1.amazonaws.com` or your R2 or MinIO URL |
 | `S3_PREFIX` | none | Folder inside the bucket |
 | `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | none | Server-wide model keys. With accounts they're used **only** if `SHARED_MODEL_KEYS=1`; otherwise each person adds their own. |
 | `SHARED_MODEL_KEYS` | off | `1` lets every user run on the server's model keys (you pay for everyone). |
@@ -217,7 +225,7 @@ Live updates don't go through your proxy: the browser gets a short-lived token f
 | `AUTH_MODE` | `clerk` when Clerk keys are set | Leave unset |
 | `HOST` | all interfaces | Pin the listen address |
 
-**Local only (don't set in production):** `INNGEST_DEV`, `DATA_DIR`, `FILE_DIR`, `WEB_PORT`.
+**Local only (don't set in production):** `INNGEST_DEV`, `DATA_DIR`, `WEB_PORT`. (`FILE_DIR` only with a persistent disk, as on Render.)
 
 ## Before you open it to people
 
