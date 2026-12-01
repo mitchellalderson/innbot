@@ -10,6 +10,8 @@ import { Avatar, IconButton, Spinner, Tooltip, cx } from "./ui";
 import { addFiles, chipsFor, clearChips, removeChip, retryChip, useUploads } from "../lib/files";
 import { chipSummary, type Chip } from "../lib/fileChips";
 import { ComposerChip, type FileAttachment } from "./FileChips";
+import { loadPeople, usePeople } from "../store/people";
+import { mentionOptions } from "../lib/mentions";
 
 /** Touch-first device (no hover): Return inserts a newline instead of sending. */
 function touchFirst() {
@@ -35,6 +37,7 @@ export function Composer({
   const agents = useApp((s) => s.agents);
   const order = useApp((s) => s.agentOrder);
   const conn = useApp((s) => s.conn);
+  const people = usePeople((s) => s.people);
   const [text, setText] = useState("");
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [active, setActive] = useState(0);
@@ -45,6 +48,10 @@ export function Composer({
   const files = chipSummary(chips);
   /** Send was pressed while files were still uploading. */
   const [waiting, setWaiting] = useState(false);
+
+  useEffect(() => {
+    void loadPeople();
+  }, []);
 
   // Per-channel draft, kept for the session.
   const drafts = useRef<Record<string, string>>({});
@@ -77,13 +84,9 @@ export function Composer({
 
   const options = useMemo(() => {
     if (!mention) return [];
-    const q = mention.query.toLowerCase();
-    const all = order.map((id) => agents[id]).filter((a): a is NonNullable<typeof a> => !!a && !a.archived);
-    const match = all.filter((a) => a.slug.startsWith(q) || a.name.toLowerCase().startsWith(q));
-    const members = match.filter((a) => channel.memberAgentIds.includes(a.id));
-    const others = match.filter((a) => !channel.memberAgentIds.includes(a.id));
-    return [...members.map((a) => ({ a, member: true })), ...others.map((a) => ({ a, member: false }))].slice(0, 8);
-  }, [mention, agents, order, channel.memberAgentIds]);
+    const all = order.map((id) => agents[id]).filter((a): a is NonNullable<typeof a> => !!a);
+    return mentionOptions(mention.query, all, channel.memberAgentIds, people ?? [], channel.memberUserIds ?? []);
+  }, [mention, agents, order, channel.memberAgentIds, channel.memberUserIds, people]);
 
   const updateMention = (value: string, caret: number) => {
     const before = value.slice(0, caret);
@@ -154,26 +157,31 @@ export function Composer({
       {mention && options.length > 0 && (
         <div
           role="listbox"
-          aria-label="Mention an agent"
+          aria-label="Mention someone"
           className="absolute bottom-full left-0 z-dropdown mb-2 flex max-h-[296px] w-[min(360px,100%)] flex-col gap-0.5 overflow-y-auto rounded-lg border border-subtle bg-surface-2 p-1.5 fade-in"
         >
           {options.map((o, i) => (
             <button
-              key={o.a.id}
+              key={o.id}
               type="button"
               role="option"
               aria-selected={i === active}
               onMouseEnter={() => setActive(i)}
               // Keep focus in the textarea with a mouse; a tap picks on click.
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick(o.a.slug)}
+              onClick={() => pick(o.handle)}
               // One line per row: long names and handles truncate instead of wrapping.
               className={cx("flex h-10 w-full shrink-0 items-center gap-3 whitespace-nowrap rounded-md px-3 text-left touch:h-[44px]", i === active && "bg-surface-3")}
             >
-              <Avatar name={o.a.name} avatar={o.a.avatar} size={18} />
-              <span className="min-w-0 shrink truncate text-base text-text">{o.a.name}</span>
-              <span className="min-w-0 flex-1 truncate font-mono text-xs text-subtle">@{o.a.slug}</span>
-              {!o.member && channel.kind === "topic" && <span className="shrink-0 text-xs text-subtle">will join</span>}
+              {o.kind === "agent" ? (
+                <Avatar name={o.agent.name} avatar={o.agent.avatar} size={18} />
+              ) : (
+                <Avatar name={o.person.name} avatar={{ seed: o.person.handle, color: "var(--text-muted)" }} size={18} />
+              )}
+              <span className="min-w-0 shrink truncate text-base text-text">{o.kind === "agent" ? o.agent.name : o.person.name}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-xs text-subtle">@{o.handle}</span>
+              {o.kind === "person" && <span className="shrink-0 text-xs text-subtle">gets notified</span>}
+              {o.kind === "agent" && !o.member && channel.kind === "topic" && <span className="shrink-0 text-xs text-subtle">will join</span>}
             </button>
           ))}
         </div>
@@ -208,7 +216,7 @@ export function Composer({
             if (mention && options.length) {
               if (e.key === "ArrowDown") { e.preventDefault(); setActive((active + 1) % options.length); return; }
               if (e.key === "ArrowUp") { e.preventDefault(); setActive((active - 1 + options.length) % options.length); return; }
-              if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(options[active]!.a.slug); return; }
+              if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(options[active]!.handle); return; }
               if (e.key === "Escape") { e.preventDefault(); setMention(null); return; }
             }
             // Phones have no Shift+Enter: there Return adds a line and the Send button sends.
@@ -236,7 +244,7 @@ export function Composer({
             </button>
           </Tooltip>
           <IconButton
-            label="Mention an agent"
+            label="Mention someone"
             onClick={() => {
               const el = ta.current;
               const caret = el?.selectionStart ?? text.length;
