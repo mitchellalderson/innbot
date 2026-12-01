@@ -176,8 +176,12 @@ describe("adoption migration", () => {
     // First Clerk sign-in claims usr_local / ws_local; the second user gets a fresh workspace and onboarding.
     clearAccountCache();
     const onboard = vi.fn(async () => {});
-    const resolve = resolveActorFrom({ onboard });
+    const user = async (id: string) => (id === "user_first" ? { email: "mitch@t.test", name: "Mitch", imageUrl: null } : null);
+    const resolve = resolveActorFrom({ onboard, profiles: { user } });
     expect(await resolve({ sub: "user_first", orgId: null, orgRole: null, orgSlug: null })).toEqual(local);
+    // The claim takes the person's own name, not the local placeholder "You".
+    const [me] = await asSystem(() => db().select().from(schema.users).where(eq(schema.users.id, "usr_local")));
+    expect(me).toMatchObject({ name: "Mitch", email: "mitch@t.test" });
     expect(onboard).not.toHaveBeenCalled(); // ws_local was already seeded
     const second = await resolve({ sub: "user_second", orgId: null, orgRole: null, orgSlug: null });
     expect(second.userId).not.toBe("usr_local");

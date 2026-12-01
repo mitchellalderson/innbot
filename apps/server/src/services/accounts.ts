@@ -36,18 +36,38 @@ const u = schema.users;
 const w = schema.workspaces;
 const m = schema.memberships;
 
+/** The name migration 0009 gave the implicit local user. Never shown to others as a person's name. */
+const LOCAL_PLACEHOLDER_NAME = "You";
+
+/** Copies the Clerk profile onto our user (a claim keeps usr_local's row, named "You"). */
+const fillProfile = async (id: string, clerkUserId: string, profiles: ProfileSource) => {
+  const p = await profiles.user?.(clerkUserId).catch(() => null);
+  if (!p) return;
+  await db()
+    .update(u)
+    .set({ ...(p.name ? { name: p.name } : {}), ...(p.email ? { email: p.email } : {}), ...(p.imageUrl ? { imageUrl: p.imageUrl } : {}), updatedAt: new Date() })
+    .where(eq(u.id, id));
+};
+
 /** Our user for a Clerk user: existing, or the claim of usr_local, or a new one. */
 const userFor = async (clerkUserId: string, profiles: ProfileSource): Promise<{ id: string; claimed: boolean }> => {
   const d = db();
   const [found] = await d.select().from(u).where(eq(u.clerkUserId, clerkUserId));
-  if (found) return { id: found.id, claimed: false };
-  // First Clerk sign-in on this database: adopt the pre-accounts data.
+  if (found) {
+    // No name yet, or still the local placeholder ("You") from before a claim copied the profile.
+    if (!found.name || (found.id === LOCAL_USER_ID && found.name === LOCAL_PLACEHOLDER_NAME)) await fillProfile(found.id, clerkUserId, profiles);
+    return { id: found.id, claimed: false };
+  }
+  // First Clerk sign-in on this database: adopt the pre-accounts data, with this person's profile.
   const [claimed] = await d
     .update(u)
     .set({ clerkUserId, updatedAt: new Date() })
     .where(and(eq(u.id, LOCAL_USER_ID), isNull(u.clerkUserId)))
     .returning();
-  if (claimed) return { id: claimed.id, claimed: true };
+  if (claimed) {
+    await fillProfile(claimed.id, clerkUserId, profiles);
+    return { id: claimed.id, claimed: true };
+  }
   const id = newId("usr");
   const profile = await profiles.user?.(clerkUserId).catch(() => null);
   await d
