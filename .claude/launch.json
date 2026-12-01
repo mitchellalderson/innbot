@@ -82,6 +82,39 @@
         "--strictPort"
       ],
       "port": 5184
+    },
+    {
+      "name": "server-local",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "AUTH_MODE=none",
+        "SERVER_PORT=3021",
+        "PUBLIC_URL=http://localhost:3021",
+        "INNGEST_DEV=http://127.0.0.1:8298",
+        "INNGEST_BASE_URL=http://127.0.0.1:8298",
+        "DATA_DIR=/Users/mitch/Development/innbot/.data/innbot-local-test",
+        "pnpm",
+        "--filter",
+        "./apps/server",
+        "dev"
+      ],
+      "port": 3021
+    },
+    {
+      "name": "web-local",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "API_PORT=3021",
+        "VITE_CLERK_PUBLISHABLE_KEY=",
+        "pnpm",
+        "--filter",
+        "./apps/web",
+        "dev",
+        "--port",
+        "5184",
+        "--strictPort"
+      ],
+      "port": 5184
     }
   ]
 }
