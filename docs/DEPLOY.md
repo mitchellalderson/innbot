@@ -27,6 +27,27 @@ on your laptop, see the [README](../README.md).
 - **Nothing calls into the server from Inngest.** With Connect the worker dials out, so the server
   only needs to be reachable by browsers and by incoming webhooks.
 
+## On Render
+
+`render.yaml` at the repo root is a Render Blueprint for this setup: one web service (Node 22, one
+instance, `starter` plan, health check `/api/health`) and a Render Postgres 16, both in Virginia,
+close to Inngest Cloud.
+
+1. Set up Inngest Cloud, Clerk and a bucket first (below).
+2. In Render: **New → Blueprint**, pick this repository. Render reads `render.yaml` and asks for
+   every value marked `sync: false`: the Inngest keys, the Clerk keys (the publishable key twice,
+   once as `VITE_CLERK_PUBLISHABLE_KEY` for the web build), `CLERK_AUTHORIZED_PARTIES`, the S3
+   settings and the optional model, Composio and search keys. Leave `S3_ENDPOINT` empty for AWS.
+3. `DATABASE_URL` comes from the Blueprint's database and `SECRETS_KEY` is generated. **Copy
+   `SECRETS_KEY` somewhere safe** after the first deploy (see [Secrets key](#5-secrets-key)).
+4. `PUBLIC_URL` defaults to the service's `onrender.com` URL. Set it when you add a custom domain,
+   and add that domain to Clerk and to `CLERK_AUTHORIZED_PARTIES`.
+5. Then run the checks in [Before you open it to people](#before-you-open-it-to-people).
+
+The `starter` plan has 512 MB of memory; move to `standard` if the server restarts under load.
+`SHARED_MODEL_KEYS` is on in the Blueprint, so everyone runs on the server's OpenRouter key; set
+it to `0` to make each person bring their own.
+
 ## Accounts to set up
 
 | Service | What for | What you need from it |
@@ -164,7 +185,7 @@ Live updates don't go through your proxy: the browser gets a short-lived token f
 | `CLERK_PUBLISHABLE_KEY` | `pk_live_…` |
 | `CLERK_SECRET_KEY` | `sk_live_…` |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Same as `CLERK_PUBLISHABLE_KEY`, at web build time |
-| `PUBLIC_URL` | `https://app.example.com` |
+| `PUBLIC_URL` | `https://app.example.com` (on Render, defaults to the service's URL) |
 | `FILE_STORE` | `s3` |
 | `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION` | Your bucket |
 

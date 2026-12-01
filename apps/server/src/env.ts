@@ -43,7 +43,8 @@ export const env = {
       : process.env.WEB_DIST || (process.env.INNGEST_DEV === "1" || !process.env.INNGEST_SIGNING_KEY ? "" : new URL("../../web/dist", import.meta.url).pathname),
   /** Where the dev web app runs, for the pointer page at the server's root. */
   webPort: Number(process.env.WEB_PORT ?? 5173),
-  publicUrl: process.env.PUBLIC_URL || `http://localhost:${process.env.SERVER_PORT ?? 3001}`,
+  /** The server's public base URL. On Render it defaults to the service's own URL. */
+  publicUrl: process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${process.env.SERVER_PORT ?? 3001}`,
   /**
    * Accounts. "clerk" when Clerk keys are set (or AUTH_MODE=clerk); "none" otherwise: one implicit
    * local owner, no sign-in, and the server only listens on loopback.

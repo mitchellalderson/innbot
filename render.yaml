@@ -1,0 +1,93 @@
+# Render Blueprint: one Node web service (the web app and /api in one process) and a Postgres.
+# See docs/DEPLOY.md for every setting and the checks to run before opening it to people.
+#
+# Render asks for each `sync: false` value when you create the Blueprint. The other accounts
+# (Inngest Cloud, Clerk, an S3-compatible bucket) are set up outside Render first.
+
+databases:
+  - name: innbot-db
+    databaseName: innbot
+    user: innbot
+    plan: basic-256mb
+    region: virginia # close to Inngest Cloud (AWS us-east-1)
+    postgresMajorVersion: "16"
+    ipAllowList: [] # only Render services in this account can connect
+
+services:
+  - type: web
+    name: innbot
+    runtime: node
+    plan: starter
+    region: virginia
+    # One instance: live fan-out, webhook rate limits and hop counters are kept per process.
+    numInstances: 1
+    healthCheckPath: /api/health
+    # pnpm from package.json's packageManager. Dev dependencies are needed at runtime (the server
+    # runs TypeScript with tsx), so NODE_ENV isn't set to production here.
+    buildCommand: >-
+      corepack enable &&
+      pnpm install --frozen-lockfile &&
+      pnpm --filter ./apps/web build
+    startCommand: pnpm --filter ./apps/server start
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+
+      # --- Inngest Cloud (Production, or a branch environment) ---
+      - key: INNGEST_SIGNING_KEY
+        sync: false
+      - key: INNGEST_EVENT_KEY
+        sync: false
+      # Names the Realtime channel; unique per install sharing an Inngest environment.
+      - key: INNBOT_WORKSPACE_ID
+        value: prod
+
+      # --- Database and secrets ---
+      - key: DATABASE_URL
+        fromDatabase:
+          name: innbot-db
+          property: connectionString
+      # Encrypts every stored secret. Generated once; losing or changing it makes stored secrets
+      # unreadable, so copy it somewhere safe after the first deploy.
+      - key: SECRETS_KEY
+        generateValue: true
+
+      # --- Clerk (Organizations on) ---
+      - key: CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      # Baked into the web app at build time: the same value as CLERK_PUBLISHABLE_KEY.
+      - key: VITE_CLERK_PUBLISHABLE_KEY
+        sync: false
+      # Your web origin, e.g. https://innbot.onrender.com or your custom domain.
+      - key: CLERK_AUTHORIZED_PARTIES
+        sync: false
+
+      # --- Files: a private S3-compatible bucket (AWS S3, Cloudflare R2) ---
+      - key: FILE_STORE
+        value: s3
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_REGION
+        sync: false # "auto" for R2
+      - key: S3_ENDPOINT
+        sync: false # leave empty for AWS; https://<account>.r2.cloudflarestorage.com for R2
+
+      # --- Models and tools ---
+      # Server-wide model key, used by everyone only with SHARED_MODEL_KEYS=1; otherwise each person
+      # adds their own in Settings.
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: SHARED_MODEL_KEYS
+        value: "1"
+      - key: COMPOSIO_API_KEY
+        sync: false
+      - key: BRAVE_SEARCH_API_KEY
+        sync: false
+
+      # PUBLIC_URL defaults to Render's RENDER_EXTERNAL_URL; set it when you add a custom domain.
