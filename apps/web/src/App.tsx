@@ -10,6 +10,7 @@ import { TasksPage } from "./screens/TasksPage";
 import { RoutinesPage } from "./screens/RoutinesPage";
 import { ConnectorsPage } from "./screens/ConnectorsPage";
 import { ActivityPage } from "./screens/ActivityPage";
+import { PeoplePage } from "./screens/PeoplePage";
 import { MemoryPage } from "./screens/MemoryPage";
 import { DocsPage } from "./screens/DocsPage";
 import { McpServersPage } from "./screens/McpServersPage";
@@ -118,6 +119,7 @@ export function App() {
             {route.page === "routines" && <RoutinesPage />}
             {route.page === "connectors" && <ConnectorsPage id={route.id} />}
             {route.page === "activity" && <ActivityPage />}
+            {route.page === "people" && <PeoplePage />}
             {route.page === "memory" && <MemoryPage />}
             {route.page === "docs" && <DocsPage id={route.id} />}
             {route.page === "mcp" && <McpServersPage />}

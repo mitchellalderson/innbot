@@ -10,7 +10,8 @@ export type Route =
   | { page: "memory" }
   | { page: "docs"; id: string | null }
   | { page: "mcp" }
-  | { page: "skills"; id: string | null };
+  | { page: "skills"; id: string | null }
+  | { page: "people" };
 
 export type Panel =
   | { kind: "info" } // side panel for the current conversation (agent or channel)
@@ -42,6 +43,8 @@ export function parseHash(hash: string): Route {
       return { page: "mcp" };
     case "skills":
       return { page: "skills", id: parts[1] ?? null };
+    case "people":
+      return { page: "people" };
     default:
       return { page: "channel", id: null };
   }

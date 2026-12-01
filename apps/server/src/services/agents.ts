@@ -234,6 +234,7 @@ export const agentSummaries = async (): Promise<AgentSummary[]> => {
       unread: unreadSet.has(dms.get(r.id)!),
       access: canEdit(r) ? ("owner" as const) : ("use" as const),
       ownerName: r.ownerUserId === me() || isTeam(r) ? null : owners.get(r.ownerUserId) ?? null,
+      ownerUserId: r.ownerUserId === me() || isTeam(r) ? null : r.ownerUserId,
       shared: r.ownerUserId === me() && sharedIds.has(r.id),
       team: isTeam(r),
     };

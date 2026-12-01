@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { clerkEnabled } from "../lib/auth";
 import {
+  Users,
   Activity,
   Archive,
   BookOpen,
@@ -211,6 +212,7 @@ export function Sidebar({ onNavigate, phone }: { onNavigate?: () => void; /** In
         {features.has("mcp") && <LibRow route={{ page: "mcp" }} icon={<Server size={16} strokeWidth={1.5} />} label="MCP servers" onNavigate={onNavigate} />}
         {features.has("skills") && <LibRow route={{ page: "skills", id: null }} icon={<BookOpen size={16} strokeWidth={1.5} />} label="Skills" onNavigate={onNavigate} />}
         {features.has("bundles") && <LibRow route={{ page: "connectors", id: null }} icon={<Boxes size={16} strokeWidth={1.5} />} label="Bundles" onNavigate={onNavigate} />}
+        {boot?.account && !boot.account.personal && <LibRow route={{ page: "people" }} icon={<Users size={16} strokeWidth={1.5} />} label="People" onNavigate={onNavigate} />}
         <LibRow route={{ page: "activity" }} icon={<Activity size={16} strokeWidth={1.5} />} label="Activity ledger" onNavigate={onNavigate} />
       </div>
 

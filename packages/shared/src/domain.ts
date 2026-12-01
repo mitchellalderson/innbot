@@ -139,6 +139,8 @@ export const AgentSummary = Agent.pick({
   /** Accounts phase 2 (additive): see Agent.access / Agent.ownerName. */
   access: z.enum(["owner", "use"]).optional(),
   ownerName: z.string().nullable().optional(),
+  /** Additive: the owner's user id when it isn't you or the team (the People page lists it under them). */
+  ownerUserId: Id.nullable().optional(),
   /** Yours, and shared with someone. */
   shared: z.boolean().optional(),
   /** Additive: the workspace's team owns it. */
