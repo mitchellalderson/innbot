@@ -215,6 +215,21 @@ describe("people in channels", () => {
     expect((await call("b", "GET", "/channels")).json.find((c: any) => c.id === ch).unread).toBe(false);
     expect((await call("a", "GET", "/channels")).json.find((c: any) => c.id === ch).unread).toBe(true);
   });
+
+  it("@person outside the channel is told, and agents never take a person's handle", async () => {
+    const solo = (await call("a", "POST", "/channels", { slug: "solo", title: "Solo" })).json.id as string;
+    published.length = 0;
+    const ping = await say("a", solo, "@bob have a look");
+    expect(ping.json.post.mentionUserIds).toEqual([]);
+    await bus.flush();
+    expect(sentTo("usr_tb", (d) => d.type === "notify")).toBe(false);
+    const tl = (await call("a", "GET", `/channels/${solo}/timeline`)).json;
+    expect(tl.posts.at(-1)).toMatchObject({ kind: "system", text: expect.stringMatching(/^Bob isn't in this channel, so they weren't notified/) });
+
+    const bobBot = await withActor(A, () => createAgent({ name: "Bob" }));
+    expect(bobBot.slug).toBe("bob-2");
+    expect((await call("a", "GET", "/people")).json.map((p: any) => p.handle)).toEqual(["alice", "bob"]);
+  });
 });
 
 describe("leaving", () => {

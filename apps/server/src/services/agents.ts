@@ -4,7 +4,7 @@ import { db, schema } from "../db/client";
 import { readMarkers } from "./channelReads";
 import { editable, inWs, mine, owned, TEAM_OWNER, tenant, usable } from "../db/scope";
 import { actor, me } from "../lib/tenant";
-import { namesOf } from "./people";
+import { listPeople, namesOf } from "./people";
 import { bus } from "../lib/bus";
 import { newId, slugify } from "../lib/ids";
 import { appendLedger } from "../lib/ledger";
@@ -264,13 +264,16 @@ export const unreadChannels = async (channelIds: string[]) => {
   return out;
 };
 
-/** A handle nobody on the team and none of my agents has: a personal agent can't shadow a team agent. */
+/**
+ * A handle nobody on the team and none of my agents has: a personal agent can't shadow a team agent,
+ * and no agent takes a person's @handle.
+ */
 const uniqueSlug = async (base: string) => {
   const rows = await db()
     .select({ slug: schema.agents.slug })
     .from(schema.agents)
     .where(inWs(schema.agents, sql`${schema.agents.ownerUserId} in (${me()}, ${TEAM_OWNER})`));
-  const taken = new Set(rows.map((r) => r.slug));
+  const taken = new Set([...rows.map((r) => r.slug), ...(await listPeople()).map((p) => p.handle)]);
   let slug = base;
   for (let i = 2; taken.has(slug); i++) slug = `${base}-${i}`;
   return slug;

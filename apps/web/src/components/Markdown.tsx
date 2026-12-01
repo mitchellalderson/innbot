@@ -1,6 +1,14 @@
 // Tiny, safe markdown: paragraphs, lists, fenced code, headings, **bold**, *italic*, `code`,
 // [links](url) and @mentions. Builds React nodes; never injects HTML.
 import { Fragment, memo, type ReactNode } from "react";
+import { usePeople } from "../store/people";
+
+/** Agent mentions in the accent colour; people in plain bold, and you highlighted. */
+function mentionClass(mention: string) {
+  const p = usePeople.getState().people?.find((x) => x.handle === mention.slice(1).toLowerCase());
+  if (!p) return "text-accent-text";
+  return p.isYou ? "rounded-sm bg-accent-soft px-0.5 font-medium text-accent-text" : "font-medium text-text";
+}
 
 type Block =
   | { t: "p"; text: string }
@@ -70,7 +78,7 @@ export function inline(text: string, key = ""): ReactNode[] {
           {label}
         </a>,
       );
-    } else if (m[6]) out.push(<span key={k} className="text-accent-text">{s}</span>);
+    } else if (m[6]) out.push(<span key={k} className={mentionClass(s)}>{s}</span>);
     last = m.index + s.length;
   }
   if (last < text.length) out.push(text.slice(last));
@@ -89,6 +97,7 @@ function withBreaks(s: string): ReactNode {
 
 export const Markdown = memo(function Markdown({ text, className, caret }: { text: string; className?: string; caret?: boolean }) {
   const blocks = parseBlocks(text);
+  usePeople((s) => s.people); // restyle @people once they've loaded
   return (
     <div className={`prose-msg ${className ?? ""}`}>
       {blocks.map((b, i) => {

@@ -8,6 +8,7 @@ import { db, schema } from "../../db/client";
 import { inWs, mine as mineOf, ours, tenant, visible } from "../../db/scope";
 import { workMemoryOwner } from "../../services/teamMemory";
 import { mentionableAgents } from "../../services/agents";
+import { notifyMentioned, peopleMentioned } from "../../services/mentions";
 import { eventActor, me } from "../../lib/tenant";
 import { bus } from "../../lib/bus";
 import { newId, truncate } from "../../lib/ids";
@@ -74,6 +75,7 @@ export const postToChannel: ToolSpec<{ channel?: string; text: string; needsYou?
     const run = await getRunRow(c.runId);
     if ((run?.postsCount ?? 0) >= MAX_POSTS_PER_RUN) return toolError(`Posting limit reached (${MAX_POSTS_PER_RUN} per run).`);
     const mentions = parseMentions(input.text, await mentionableAgents());
+    const mentionUserIds = (await peopleMentioned(ch, input.text)).here;
     const isChild = !!ctx.data.parent;
     const post = await createPost({
       channelId: ch.id,
@@ -82,12 +84,14 @@ export const postToChannel: ToolSpec<{ channel?: string; text: string; needsYou?
       authorAgentId: ctx.agent.id,
       authorLabel: isChild ? `${ctx.agent.slug}/${ctx.conv.label ?? "task"}` : null,
       mentions,
+      mentionUserIds,
       runId: c.runId,
       tainted: !!run?.tainted,
       needsYou: !!input.needsYou,
       hops: ctx.data.hops,
     });
     await updateRun(c.runId, { postsCount: (run?.postsCount ?? 0) + 1 });
+    notifyMentioned(ch, post, ctx.agent.name);
     if (ch.id !== ctx.channel.id && ch.kind === "topic") await joinChannel(ch.id, ctx.agent.id);
     if (mentions.length) await deliverPost(post, { hops: ctx.data.hops });
     return { ok: true, postId: post.id, channel: ch.slug ? `#${ch.slug}` : ch.title };

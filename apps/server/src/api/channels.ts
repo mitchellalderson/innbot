@@ -26,10 +26,10 @@ import {
   systemNote,
   timelinePosts,
 } from "../services/channels";
-import { isMember, listPeople, namesOf, parsePeopleMentions } from "../services/people";
+import { isMember, listPeople, namesOf } from "../services/people";
+import { noteOutside, notifyMentioned, peopleMentioned } from "../services/mentions";
 import { bus } from "../lib/bus";
 import { actor, me } from "../lib/tenant";
-import { truncate } from "../lib/ids";
 import { deliverPost } from "../services/dispatch";
 import { toApproval, toBatch, toOutbox, toPost, toSecretRequest, toWait, toWorkCard } from "../services/map";
 import { bad, body, conflict, HttpError, notFound } from "./http";
@@ -198,9 +198,8 @@ export const channelsApi = new Hono()
     });
     // @agent wakes it only if you can use it; @person notifies someone in this channel (nothing wakes).
     const agents = await mentionableAgents();
-    const inChannel = new Set((await peopleIn([ch])).get(ch.id) ?? []);
-    const people = (await listPeople()).filter((p) => inChannel.has(p.id) && !p.isYou);
-    const mentionUserIds = parsePeopleMentions(b.text, people);
+    const named = await peopleMentioned(ch, b.text);
+    const mentionUserIds = named.here;
     const post = await createPost({
       channelId: id,
       kind: "user",
@@ -212,13 +211,8 @@ export const channelsApi = new Hono()
       attachments: files.map((f) => ({ type: "file" as const, fileId: f.id, name: f.name, mime: f.mime, size: f.size, kind: f.kind })),
     });
     if (files.length) await recordUses(files.map((f) => f.id), id, post.id);
-    if (mentionUserIds.length) {
-      const from = (await namesOf([me()])).get(me());
-      const where = ch.kind === "topic" ? `#${ch.slug}` : ch.title;
-      for (const userId of mentionUserIds) {
-        bus.publishTo({ orgId: actor().orgId, userId }, { type: "notify", kind: "mention", title: `${from} mentioned you in ${where}`, body: truncate(b.text, 140), channelId: id, refId: post.id });
-      }
-    }
+    if (mentionUserIds.length) notifyMentioned(ch, post, (await namesOf([me()])).get(me())!);
+    await noteOutside(ch, named.outside);
     const routed = await deliverPost(post);
     // Home and DMs: check in the background whether this starts a new subject (a hint, never a switch).
     if ((ch.kind === "home" || ch.kind === "dm") && b.text.trim() && (await topicToCheck(post.id).catch(() => null))) {

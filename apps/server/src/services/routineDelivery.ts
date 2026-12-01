@@ -11,7 +11,8 @@ import { parseMentions } from "../lib/routing";
 import { asSystem, me, withActor } from "../lib/tenant";
 import { inQuietHours, localDay, nextDigestAt, quietEndsAt } from "../lib/schedule";
 import { decide, yes } from "../inngest/decisions";
-import { createPost, systemNote } from "./channels";
+import { createPost, getChannelRow, systemNote } from "./channels";
+import { notifyMentioned, peopleMentioned } from "./mentions";
 import { deliverPost } from "./dispatch";
 import { publishRoutine } from "./routines";
 import { getSettings } from "./settings";
@@ -85,6 +86,8 @@ export const deliverRoutineResult = async (r: { routineId: string; runId: string
   }
 
   const mentions = r.failed ? [] : parseMentions(body, await mentionableAgents()).filter((id) => id !== routine.agentId);
+  const ch = await getChannelRow(routine.postToChannelId);
+  const mentionUserIds = r.failed || !ch ? [] : (await peopleMentioned(ch, body)).here;
   const quietOutbox = await d.select({ n: sql<number>`count(*)::int` }).from(schema.outbox).where(inWs(schema.outbox, eq(schema.outbox.runId, r.runId), eq(schema.outbox.status, "queued")));
   const waiting = quietOutbox[0]?.n ?? 0;
   const post = await createPost({
@@ -95,6 +98,7 @@ export const deliverRoutineResult = async (r: { routineId: string; runId: string
     authorLabel: routine.name,
     text: waiting ? `${body}\n\n${waiting} write${waiting === 1 ? " is" : "s are"} waiting in the outbox.` : body,
     mentions,
+    mentionUserIds,
     runId: r.runId,
     tainted: r.tainted,
     urgent: routine.urgent,
@@ -111,6 +115,7 @@ export const deliverRoutineResult = async (r: { routineId: string; runId: string
     .returning();
   if (row) publishRoutine(row);
 
+  if (ch) notifyMentioned(ch, post, routine.name);
   // Routine posts follow the channel's wake rules (§2.3, §4.3).
   if (mentions.length) await deliverPost(post, { hops: 0 });
 

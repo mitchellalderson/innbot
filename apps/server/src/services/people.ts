@@ -15,16 +15,23 @@ const handleBase = (name: string | null, email: string | null, id: string) =>
 /** A display name that never shows an id. */
 export const displayName = (u: { name: string | null; email: string | null } | undefined) => u?.name ?? u?.email?.split("@")[0] ?? "A member";
 
-/** Active members of the current workspace, oldest first, with handles unique in the workspace. */
+/**
+ * Active members of the current workspace, oldest first, with handles unique in the workspace. A
+ * handle never matches an agent's, so @scout always means the agent and a person named Scout is @scout2.
+ */
 export const listPeople = async (opts: { includeLeft?: boolean } = {}): Promise<Person[]> => {
   const m = schema.memberships;
+  const agentSlugs = await db()
+    .select({ slug: schema.agents.slug })
+    .from(schema.agents)
+    .where(and(eq(schema.agents.orgId, ws()), eq(schema.agents.deleted, false)));
   const rows = await db()
     .select({ id: schema.users.id, name: schema.users.name, email: schema.users.email, imageUrl: schema.users.imageUrl, role: m.role, createdAt: m.createdAt })
     .from(m)
     .innerJoin(schema.users, eq(schema.users.id, m.userId))
     .where(and(eq(m.workspaceId, ws()), opts.includeLeft ? undefined : isNull(m.leftAt)))
     .orderBy(m.createdAt);
-  const taken = new Set<string>();
+  const taken = new Set<string>(["chief", ...agentSlugs.map((a) => a.slug)]);
   return rows.map((r) => {
     const base = handleBase(r.name, r.email, r.id);
     let handle = base;

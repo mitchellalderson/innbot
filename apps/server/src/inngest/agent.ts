@@ -22,6 +22,7 @@ import { answerFrom } from "../lib/answer";
 import { extractOpenLoops, mayHaveLoops } from "../services/openLoops";
 import { memoryThenSummary } from "./compaction";
 import { mentionableAgents, updateAgentConfig } from "../services/agents";
+import { notifyMentioned, peopleMentioned } from "../services/mentions";
 import { namesOf } from "../services/people";
 import { agents, messageSent } from "./client";
 import { buildSystem, loadRunCtx, msgData, type RunCtx } from "./context";
@@ -333,6 +334,7 @@ const deliverAnswer = async (ctx: RunCtx, runId: string, text: string, thought: 
   const body = text.trim();
   if (!body) return null;
   const mentions = parseMentions(body, await mentionableAgents()).filter((id) => id !== ctx.agent.id);
+  const mentionUserIds = (await peopleMentioned(ctx.channel, body)).here;
   const post = await createPost({
     channelId: ctx.channel.id,
     conversationId: ctx.conv.id,
@@ -341,12 +343,14 @@ const deliverAnswer = async (ctx: RunCtx, runId: string, text: string, thought: 
     authorAgentId: ctx.agent.id,
     text: body,
     mentions,
+    mentionUserIds,
     runId,
     tainted: !!run?.tainted,
     hops: ctx.data.hops,
     ...(thought ? { reasoning: thought.text, reasoningMs: Math.max(1000, thought.ms) } : {}),
   });
   bus.publish({ type: "notify", kind: "run_finished", title: ctx.agent.name, body: truncate(body, 140), channelId: ctx.channel.id, refId: post.id });
+  notifyMentioned(ctx.channel, post, ctx.agent.name);
   if (ctx.data.replyTo) await replyWhereAsked(ctx, post, body);
   if (mentions.length) await deliverPost(post, { hops: ctx.data.hops });
   if (ctx.data.from === "user") await maybeInferRole(ctx);
