@@ -137,6 +137,27 @@ describe("the team", () => {
     expect(notes.filter((n) => / and .* joined$/.test(n.text))).toHaveLength(1);
   });
 
+  it("a message that tags only a person wakes no agent, even in a team channel", async () => {
+    await db().insert(schema.users).values([{ id: "usr_alice", name: "Alice" }, { id: "usr_bob", name: "Bob" }]).onConflictDoNothing();
+    const { send } = await import("../src/inngest/client");
+    const m = await marketingOf(A);
+    const say = async (text: string) => {
+      const res = await app.request(`/api/channels/${m.id}/messages`, {
+        method: "POST",
+        headers: { authorization: "Bearer a", "content-type": "application/json" },
+        body: JSON.stringify({ text, clientId: `t-${text}` }),
+      });
+      return (await res.json()) as any;
+    };
+    vi.mocked(send).mockClear();
+    const ping = await say("@bob no one on HN is talking about us");
+    expect(ping.post.mentionUserIds).toEqual(["usr_bob"]);
+    expect(ping).toMatchObject({ queuedFor: [], startedRuns: [] });
+    expect(send).not.toHaveBeenCalled();
+    const notes = await withActor(A, () => db().select().from(schema.posts).where(inWs(schema.posts, eq(schema.posts.channelId, m.id), eq(schema.posts.kind, "system"))));
+    expect(notes.filter((n) => n.id > ping.post.id)).toEqual([]); // no "Sent to …" or "No reply" note
+  });
+
   it("has one Positioning brief", async () => {
     const [da, db_] = [await withActor(A, () => getDocRow("positioning-brief")), await withActor(B, () => getDocRow("positioning-brief"))];
     expect(da!.id).toBe(db_!.id);

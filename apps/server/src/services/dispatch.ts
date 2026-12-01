@@ -124,6 +124,10 @@ export const deliverPost = async (post: Post, opts: { hops?: number } = {}) => {
   if (!ch || !home) return { queuedFor: [], startedRuns: [] };
   const members = await memberIds(ch.id);
   const from = fromOf(post);
+  // Tagging only people (no @agent, no quote) is a message to them: no agent answers.
+  if (from === "user" && (post.mentionUserIds ?? []).length > 0 && post.mentions.length === 0 && !post.quotePostId) {
+    return { queuedFor: [], startedRuns: [] };
+  }
   // A team channel holds everyone, but its agents are the team's: they still reply when relevant.
   const people = ch.kind === "topic" && !isTeamChannel(ch) ? ((await peopleIn([ch])).get(ch.id) ?? []).length : 1;
 
