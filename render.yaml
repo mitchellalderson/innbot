@@ -91,3 +91,8 @@ services:
         sync: false
 
       # PUBLIC_URL defaults to Render's RENDER_EXTERNAL_URL; set it when you add a custom domain.
+
+      # With the Inngest functions on Inngest compute (docs/DEPLOY.md), this service runs only the
+      # web app and the API. Not yet: compute isn't live for innbot.
+      # - key: INNBOT_ROLE
+      #   value: web

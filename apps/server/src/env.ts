@@ -15,6 +15,13 @@ export const env = {
   openrouterKey: process.env.OPENROUTER_API_KEY || "",
   inngestDev: process.env.INNGEST_DEV === "1" || !process.env.INNGEST_SIGNING_KEY,
   signingKey: process.env.INNGEST_SIGNING_KEY || "",
+  /**
+   * What this process runs. "all" (default): the web app, the API and the Inngest functions.
+   * "web": the web app and the API only; the functions run elsewhere. "worker": only the Inngest
+   * functions, served at /api/inngest (Inngest compute runs serve apps only), with no migrations,
+   * seeding or web app.
+   */
+  role: (["web", "worker"].includes(process.env.INNBOT_ROLE ?? "") ? process.env.INNBOT_ROLE : "all") as "all" | "web" | "worker",
   /** "connect" (default): the worker dials out to Inngest. "serve": Inngest calls /api/inngest. */
   inngestTransport: (process.env.INNGEST_TRANSPORT === "serve" ? "serve" : "connect") as "connect" | "serve",
   /** Names the Realtime channel, so two servers on one Inngest environment don't share live events. */

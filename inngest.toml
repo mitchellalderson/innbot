@@ -1,0 +1,8 @@
+# `npx inngest-cli@latest deploy` builds and runs innbot's Inngest functions on Inngest compute.
+# The web app and the API stay on Render (INNBOT_ROLE=web). See docs/DEPLOY.md.
+[apps.innbot]
+description = "innbot's agents, routines and connectors (INNBOT_ROLE=worker)"
+dockerfile = "./Dockerfile.worker"
+serve = { port = 8080, path = "/api/inngest" }
+# Connectors run in Inngest Sandboxes, so the worker itself stays small.
+# spec = { memory = 2048, cpu = 1 }

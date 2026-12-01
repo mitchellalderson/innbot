@@ -55,6 +55,42 @@ The `starter` plan has 512 MB of memory; move to `standard` if the server restar
 `SHARED_MODEL_KEYS` is on in the Blueprint, so everyone runs on the server's OpenRouter key; set
 it to `0` to make each person bring their own.
 
+## Worker on Inngest compute (prepared, not live)
+
+Inngest compute can run the Inngest functions instead of the Render service: Render keeps the web
+app and the API (`INNBOT_ROLE=web`), and compute runs only the functions in a container Inngest
+starts and stops (`INNBOT_ROLE=worker`, served at `/api/inngest`, since compute runs serve apps
+only). The files for it are in the repo: `inngest.toml`, `Dockerfile.worker` and `.dockerignore`.
+Compute is in internal testing; the internal guide is "Getting started with Inngest compute".
+
+**Blocked on, before switching:**
+
+- **Secrets.** `inngest.toml` has no way to set environment variables yet, and secrets must never be
+  baked into the image (`.dockerignore` keeps `.env` out). The worker needs `DATABASE_URL`,
+  `SECRETS_KEY` (the same value as Render's), `INNGEST_SIGNING_KEY`, `INNGEST_EVENT_KEY`,
+  `INNBOT_WORKSPACE_ID`, the model keys (`OPENROUTER_API_KEY`, `SHARED_MODEL_KEYS`),
+  `COMPOSIO_API_KEY`, `BRAVE_SEARCH_API_KEY`, `FILE_STORE` and the `S3_*` settings.
+- **The account and environment.** Compute runs only in a compute-enabled account's Production
+  environment (rs-ashburn shard, image builds on). innbot uses the "Innbot" environment today.
+- **Files.** The worker can't see Render's disk, so uploaded files have to move to S3 or R2
+  (`FILE_STORE=s3`, on both sides) first.
+- **The database.** The worker connects from outside Render, so Render Postgres needs external
+  access (an `ipAllowList` entry in `render.yaml`, or `0.0.0.0/0` with its password and TLS).
+  Each cold start opens a new pool (up to 10 connections).
+
+**Switching, once those are settled:**
+
+1. Install Docker, then `npx inngest-cli@latest login` (Production environment) and
+   `npx inngest-cli@latest deploy` from the repo root. It builds `Dockerfile.worker` for
+   linux/amd64, and Inngest syncs the `innbot` app. Don't use Resync on a hosted app: deploy again.
+2. On Render, set `INNBOT_ROLE=web` and redeploy, so the Render service stops running functions.
+   Until then both would serve the same app.
+3. Redeploy the worker after every change to `apps/server` or `packages/*`. Migrations run only on
+   the web process, so deploy Render first when a change adds one.
+
+Compute has no logs yet, so `console` output from the worker isn't visible anywhere; a run's
+trace in the dashboard is the only record.
+
 ## Accounts to set up
 
 | Service | What for | What you need from it |
@@ -216,6 +252,7 @@ Live updates don't go through your proxy: the browser gets a short-lived token f
 | `SHARED_MODEL_KEYS` | off | `1` lets every user run on the server's model keys (you pay for everyone). |
 | `CONNECTOR_DRIVER` | `auto` | Ignored on Inngest Cloud: there every connector runs in an Inngest Sandbox, with no in-process fallback. Only matters on the Dev Server. |
 | `INNGEST_ENV` | none | Inngest branch environment name |
+| `INNBOT_ROLE` | `all` | `web`: the web app and the API only, with the functions in a separate worker. `worker`: only the functions at `/api/inngest` (needs Postgres; no migrations, seeding or web app). See [Worker on Inngest compute](#worker-on-inngest-compute-prepared-not-live). |
 | `INNGEST_TRANSPORT` | `connect` | `serve` mounts `/api/inngest` for Inngest to call instead; you then register that URL in the dashboard. |
 | `WEB_DIST` | `apps/web/dist` on Cloud, unset with the Dev Server | Where the built web app is. Setting it also serves it locally; `off` stops the server serving it. |
 | `INNGEST_REALTIME_PUBLIC_URL` | Inngest's | Only if browsers must reach Realtime through a different URL |

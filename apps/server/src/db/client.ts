@@ -34,11 +34,12 @@ export const setDbForTests = (d: DB) => {
  * Opens the database and runs migrations. `url` empty = PGlite file at `dataDir`;
  * "memory://" = in-memory PGlite (tests); otherwise a Postgres URL.
  */
-export const initDb = async (opts: { url: string; dataDir?: string }): Promise<DB> => {
+export const initDb = async (opts: { url: string; dataDir?: string; migrate?: boolean }): Promise<DB> => {
   if (opts.url && !opts.url.startsWith("memory://")) {
     const client = postgres(opts.url, { max: 10 });
     const d = drizzlePg(client, { schema, logger });
-    await asSystem(() => migratePg(d, { migrationsFolder }));
+    // A worker beside a web process leaves migrations to the web process (INNBOT_ROLE=worker).
+    if (opts.migrate !== false) await asSystem(() => migratePg(d, { migrationsFolder }));
     current = d as unknown as DB;
     return current;
   }

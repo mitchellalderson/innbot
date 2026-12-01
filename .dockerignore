@@ -1,0 +1,14 @@
+# Never in an image: secrets, local data, dependencies built for this machine.
+.env
+.env.*
+!.env.example
+.data
+**/node_modules
+.git
+.claude
+apps/web
+docs
+scripts
+design-system
+**/test
+**/*.test.ts

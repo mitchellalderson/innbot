@@ -15,6 +15,7 @@ import { LOCAL_ACTOR, withActor, type Actor, asSystem } from "./lib/tenant";
 import { db, schema } from "./db/client";
 import { and, eq } from "drizzle-orm";
 import { startConnectWorker } from "./inngest/worker";
+import { runWorker } from "./workerOnly";
 
 const SHUTDOWN_GRACE_MS = 10_000;
 
@@ -40,6 +41,7 @@ const listenHost = () => {
 
 const main = async () => {
   setSecretsKey(env.secretsKey);
+  if (env.role === "worker") return runWorker();
   const hostname = listenHost();
   await initDb({ url: env.databaseUrl, dataDir: env.dataDir });
   const upgraded = await reencryptLegacySecrets();
@@ -56,10 +58,12 @@ const main = async () => {
       .set({ seededAt: new Date() })
       .where(and(eq(schema.memberships.workspaceId, LOCAL_ACTOR.orgId), eq(schema.memberships.userId, LOCAL_ACTOR.userId)));
   }
-  const useConnect = env.inngestTransport === "connect";
-  const app = createApp({ serveInngest: !useConnect });
+  // INNBOT_ROLE=web: the functions run in a separate worker (e.g. on Inngest compute).
+  const runsFunctions = env.role === "all";
+  const useConnect = runsFunctions && env.inngestTransport === "connect";
+  const app = createApp({ serveInngest: runsFunctions && !useConnect });
   const server = serve({ fetch: app.fetch, port: env.port, ...(hostname ? { hostname } : {}) }, (info) => {
-    const where = useConnect ? "Connect worker" : "/api/inngest";
+    const where = !runsFunctions ? "a separate worker" : useConnect ? "Connect worker" : "/api/inngest";
     console.log(`innbot server on http://${hostname ?? "localhost"}:${info.port} (auth: ${env.authMode}, Inngest via ${where}, ${env.inngestDev ? "dev server" : "cloud"})`);
   });
   // Browsers stay connected to Inngest across a server restart, so say we're back: a new version
