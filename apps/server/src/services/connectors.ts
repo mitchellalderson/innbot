@@ -23,6 +23,7 @@ type Runtime = {
   createHttpBridge?: (opts: BridgeOptions) => HttpBridge;
   wasmDriver?: ConnectorDriver;
   inngestSandboxDriver?: ConnectorDriver;
+  pauseIdleSandboxes?: (step: unknown, opts?: { idleMinutes?: number }) => Promise<{ paused: string[]; busy: string[] }>;
   selectDriver?: (env: Record<string, string | undefined>) => ConnectorDriver;
   seedPackages?: () => { manifest: unknown; files: Record<string, string> }[];
 };
@@ -49,6 +50,10 @@ const stubDriver = (kind: "inngest-sandbox" | "wasm"): ConnectorDriver => ({
     durationMs: 0,
   }),
 });
+
+/** Pause connector sandboxes nobody has used for a while (they keep their hour of runtime). */
+export const pauseIdleConnectorSandboxes = async (step: unknown) =>
+  rt.pauseIdleSandboxes ? rt.pauseIdleSandboxes(step, { idleMinutes: 5 }) : { paused: [], busy: [] };
 
 export const getDriver = (): ConnectorDriver => {
   if (env.sandboxOnly) return rt.inngestSandboxDriver ?? stubDriver("inngest-sandbox");

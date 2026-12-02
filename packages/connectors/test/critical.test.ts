@@ -7,6 +7,7 @@ import {
   createOAuthTokenCache,
   createTokenBucketLimiter,
   inngestSandboxDriver,
+  pauseIdleSandboxes,
   memoryRecorder,
   seedPackages,
   HTTP_TOOL,
@@ -192,7 +193,7 @@ describe("critical path", () => {
         async run(id: string, cmd: string[], o: any = {}) {
           steps.push({ op: "run", id, opts: o });
           const script = cmd[2]!;
-          if (script.startsWith("test -f")) return { exitCode: 1, stdout: "", stderr: "" };
+          if (script.includes("test -f")) return { exitCode: 1, stdout: "", stderr: "" };
           if (!script.includes("lua5.4 run.lua")) return { exitCode: 0, stdout: "", stderr: "" };
           const [, tool, inPath, stPath] = /lua5\.4 run\.lua (\S+) (\S+) (\S+)/.exec(script)!;
           const dir = /cd (\S+)/.exec(script)![1]!;
@@ -251,5 +252,56 @@ describe("critical path", () => {
     const call = steps.find((s) => s.id.includes("-call-"))!;
     expect(Object.keys(call.opts.tools)).toEqual([HTTP_TOOL]);
     expect(call.opts.shims).toBeUndefined();
+  });
+
+  it("sandbox driver resumes a sandbox whose name stays taken, or moves to the next name if it's ending", async () => {
+    const run = async (heldStatus: string) => {
+      const ops: string[] = [];
+      const running = { status: "RUNNING", files: { write: async () => {} }, commands: { run: async (id: string) => (ops.push(id), { exitCode: 0, stdout: "", stderr: "" }) } };
+      const paused = (name: string) => ({ name, status: "PAUSED", resume: async (id: string) => (ops.push(id), running) });
+      const names: string[] = [];
+      const step = {
+        sleep: async () => {},
+        sandbox: {
+          create: async (_id: string, o: any) => {
+            names.push(o.name);
+            expect(o.runningTimeout).toBe(false);
+            if (!o.name.endsWith("-2")) throw new Error("Sandbox name is already in use"); // held for good
+            return paused(o.name);
+          },
+          list: async () => ({ items: [{ ...paused(names[0]!), status: heldStatus }, paused("someone-else")], page: { hasMore: false } }),
+        },
+      };
+      const ex = hn.examples[0]!;
+      await inngestSandboxDriver.run({ manifest: hn.manifest, files: hn.files, tool: ex.tool, input: ex.input, storage: {} }, hnReplay(), { step });
+      expect(ops.some((id) => id.includes("-call-"))).toBe(true);
+      return { names, resumed: ops[0]! };
+    };
+    const kept = await run("PAUSED"); // create refused a paused sandbox: found and resumed, same name
+    expect(kept.names).toEqual([kept.names[0], kept.names[0]]);
+    expect(kept.resumed).toMatch(/find-g1-resume$/);
+    const moved = await run("TERMINATING");
+    expect(moved.names).toEqual([moved.names[0], moved.names[0], `${moved.names[0]}-2`]);
+    expect(moved.resumed).toMatch(/create-g2-0-resume$/);
+  });
+
+  it("idle sweep pauses only innbot sandboxes with no call in flight and no recent use", async () => {
+    const paused: string[] = [];
+    const sb = (name: string, status: string, stdout: string) => ({
+      id: name, name, status,
+      commands: { run: async () => ({ exitCode: 0, stdout: `${stdout}\n`, stderr: "" }) },
+      pause: async () => void paused.push(name),
+    });
+    const step = {
+      sandbox: {
+        list: async () => ({
+          items: [sb("innbot-a-1", "RUNNING", "idle"), sb("innbot-b-1", "RUNNING", "busy"), sb("innbot-c-1", "PAUSED", "idle"), sb("other-app", "RUNNING", "idle")],
+          page: { hasMore: false },
+        }),
+      },
+    };
+    const res = await pauseIdleSandboxes(step);
+    expect(paused).toEqual(["innbot-a-1"]);
+    expect(res.busy).toEqual(["innbot-b-1"]);
   });
 });

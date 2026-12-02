@@ -26,9 +26,80 @@ export interface InngestSandboxDriverOptions {
  */
 export const HTTP_TOOL = "innbot_http";
 
-/** A parallel call's create of the same sandbox name lost the race. */
-const NAME_IN_USE = /already in use/i;
-const CREATE_RETRIES = 4;
+/** Create was refused because the name is held: a parallel call's create, or an older sandbox of
+ * that name that create can't hand back (paused after its hour of runtime, ending, or failed). */
+const NAME_IN_USE = /already in use|name_taken/i;
+/** Names tried in turn: `innbot-<c>-<h>`, then `-2`, `-3`, `-4`. */
+const GENERATIONS = 4;
+/** Creates per name. Between them a short durable sleep lets a parallel create finish. */
+const TRIES_PER_NAME = 2;
+const START_STATES = new Set(["PENDING", "STARTING"]);
+const PAUSE_STATES = new Set(["PAUSING", "PAUSED", "RESUMING"]);
+const NAME_PREFIX = "innbot-";
+const LIST_PAGES = 4;
+/** Touched by every check and call; the idle sweep reads its age. */
+const lastUsed = (root: string) => `${root}/.last-used`;
+
+/** The workspace's innbot sandboxes, as durable facades (up to LIST_PAGES × 250). */
+async function listInnbotSandboxes(step: any, stepId: (page: number) => string): Promise<any[]> {
+  const out: any[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < LIST_PAGES; page++) {
+    const res = await step.sandbox.list(stepId(page), { limit: 250, ...(cursor ? { cursor } : {}) });
+    out.push(...(res?.items ?? []));
+    cursor = res?.page?.cursor;
+    if (!res?.page?.hasMore || !cursor) break;
+  }
+  return out.filter((s) => String(s?.name ?? "").startsWith(NAME_PREFIX));
+}
+
+/** A sandbox ready for commands: running as is, waited for, or resumed. Null when it is ending. */
+async function readySandbox(sb: any, stepId: string, id: (s: string) => string): Promise<any | null> {
+  const status = String(sb?.status ?? "RUNNING");
+  if (status === "RUNNING") return sb;
+  if (START_STATES.has(status)) return (await sb.waitUntilRunning(id(`${stepId}-ready`))) ?? sb;
+  if (PAUSE_STATES.has(status)) return (await sb.resume(id(`${stepId}-resume`))) ?? sb;
+  return null; // TERMINATING, TERMINATED or FAILED
+}
+
+export interface PauseIdleOptions {
+  /** Pause after this many minutes without a call. Default 5. */
+  idleMinutes?: number;
+  /** Must match the driver's root. Default /tmp/innbot. */
+  root?: string;
+}
+
+/**
+ * Pauses innbot sandboxes that are running but idle, so they stop spending their hour of active
+ * runtime (paused time doesn't count; the next call's create resumes them). Sandboxes are shared by
+ * parallel calls, so a sandbox is checked from inside first: no call in flight (`calls/*.in.json`)
+ * and nothing used it for `idleMinutes`. Run it from a cron function with step.sandbox.
+ */
+export async function pauseIdleSandboxes(step: any, opts: PauseIdleOptions = {}): Promise<{ paused: string[]; busy: string[] }> {
+  const root = opts.root ?? "/tmp/innbot";
+  const minutes = Math.max(1, Math.floor(opts.idleMinutes ?? 5));
+  const script = [
+    `if ls ${root}/*/calls/*.in.json >/dev/null 2>&1; then echo busy; exit 0; fi`,
+    `if [ -n "$(find ${lastUsed(root)} -mmin -${minutes} 2>/dev/null)" ]; then echo busy; else echo idle; fi`,
+  ].join("\n");
+  const running = (await listInnbotSandboxes(step, (p) => `list-${p}`)).filter((s) => s.status === "RUNNING");
+  const paused: string[] = [];
+  const busy: string[] = [];
+  for (const sb of running) {
+    try {
+      const res = await sb.commands.run(`idle-${sb.id}`, ["sh", "-c", script], { timeout: "30s" });
+      if (String(res?.stdout ?? "").trim() !== "idle") {
+        busy.push(sb.name);
+        continue;
+      }
+      await sb.pause(`pause-${sb.id}`);
+      paused.push(sb.name);
+    } catch {
+      busy.push(sb.name); // it changed state under us; the next sweep looks again
+    }
+  }
+  return { paused, busy };
+}
 
 // Parallel calls can share a fresh sandbox, so setup takes a lock: two apt-gets at once fail on
 // apt's own lock.
@@ -83,28 +154,43 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
       // step.sandbox errors propagate: Inngest retries the safe ones and records the rest (docs:
       // "Let unexpected step.sandbox errors escape the function").
       {
-        // ---- Sandbox, named per package hash so calls reuse it. Parallel calls to one connector
-        // race to create the same name: the loser gets "Sandbox name is already in use" (not retried
-        // by the SDK), and once the winner's create lands, the same create returns that sandbox.
-        const spec = { name: `innbot-${req.manifest.name}-${h}`, vcpu: opts.vcpu ?? 1, memoryMb: opts.memoryMb ?? 1024, from: sdk.image.inngest("base") };
+        // ---- Sandbox, named per package hash so calls reuse it; the idle sweep pauses it between
+        // uses. runningTimeout: false, so create hands back a paused or starting sandbox instead of
+        // throwing "entered PAUSED before reaching RUNNING"; we resume it or wait for it here.
+        // A parallel create still starting holds the name ("already in use", not retried by the
+        // SDK): wait and create again. If the name stays taken, find that sandbox and resume it
+        // (create may refuse a paused one); if it is ending, move on to the next name.
+        const base = `${NAME_PREFIX}${req.manifest.name}-${h}`;
+        const sleep = async (stepId: string, s: number) => {
+          if (typeof step.sleep === "function") await step.sleep(id(stepId), `${s}s`);
+          else await new Promise((r) => setTimeout(r, s * 1000));
+        };
         let sb: any;
-        for (let attempt = 0; ; attempt++) {
-          try {
-            sb = await step.sandbox.create(id(attempt ? `create-${attempt}` : "create"), spec);
-            break;
-          } catch (e) {
-            if (attempt >= CREATE_RETRIES || !NAME_IN_USE.test(String((e as Error)?.message ?? e))) throw e;
-            const wait = `${attempt + 1}s`;
-            if (typeof step.sleep === "function") await step.sleep(id(`create-wait-${attempt}`), wait);
-            else await new Promise((r) => setTimeout(r, (attempt + 1) * 1000));
+        create: for (let gen = 1; gen <= GENERATIONS; gen++) {
+          const name = gen === 1 ? base : `${base}-${gen}`;
+          const spec = { name, vcpu: opts.vcpu ?? 1, memoryMb: opts.memoryMb ?? 1024, from: sdk.image.inngest("base"), runningTimeout: false };
+          for (let t = 0; t < TRIES_PER_NAME; t++) {
+            const sid = gen === 1 && t === 0 ? "create" : `create-g${gen}-${t}`;
+            try {
+              const got = await step.sandbox.create(id(sid), spec);
+              sb = await readySandbox(got, sid, id);
+              if (sb) break create;
+              continue create; // this name is spent
+            } catch (e) {
+              if (!NAME_IN_USE.test(String((e as Error)?.message ?? e))) throw e;
+              if (t < TRIES_PER_NAME - 1) await sleep(`${sid}-wait`, t + 1);
+            }
+          }
+          const held = (await listInnbotSandboxes(step, (p) => id(`find-g${gen}-${p}`))).find((s) => s.name === name);
+          if (held) {
+            sb = await readySandbox(held, `find-g${gen}`, id);
+            if (sb) break create;
           }
         }
-        if (sb?.status === "PAUSED" || sb?.status === "PAUSING") {
-          sb = (await sb.resume(id("resume"))) ?? sb;
-        }
+        if (!sb) return failure(req, "inngest-sandbox", started, `Could not get a sandbox for ${req.manifest.name}: every name was in use or ending.`);
 
         // ---- One-time setup: lua5.4 and the files, guarded by a ready marker
-        const check = await sb.commands.run(id("check"), ["sh", "-c", `test -f ${dir}/.ready && command -v lua5.4 >/dev/null`], { timeout: "30s" });
+        const check = await sb.commands.run(id("check"), ["sh", "-c", `mkdir -p ${root} && touch ${lastUsed(root)}; test -f ${dir}/.ready && command -v lua5.4 >/dev/null`], { timeout: "30s" });
         if (check.exitCode !== 0) {
           const install = await sb.commands.run(id("install-lua"), ["sh", "-c", `${INSTALL_LUA}\nmkdir -p ${dir}/tools ${dir}/lib ${dir}/watches ${dir}/calls`], { timeout: "5m" });
           if (install.exitCode !== 0) {
@@ -130,7 +216,7 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
           `printf '%s' "$INNBOT_INPUT" > ${inPath}`,
           `printf '%s' "$INNBOT_STORAGE" > ${stPath}`,
           `lua5.4 run.lua ${watch ? "--watch " : ""}${req.tool} ${inPath} ${stPath}`,
-          `code=$?; rm -f ${inPath} ${stPath}; exit $code`,
+          `code=$?; rm -f ${inPath} ${stPath}; touch ${lastUsed(root)}; exit $code`,
         ].join("\n");
 
         // Answers with the bridge's envelope as an object (errors included), so it never throws.

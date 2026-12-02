@@ -26,7 +26,7 @@ import { finishRun, getConversation, getRunRow } from "../services/runs";
 const STALE_RUN_MS = 3 * 3600_000;
 const STALE_WAITING_MS = 12 * 3600_000;
 import { awayBrief, connectorTestEvent, DOC_REVIEW, docReview, fileUploaded, heartbeatEvent, inngest, MEMORY_TIDY, MEMORY_TIDY_TEAM, memoryTidy, memoryTidyTeam, messageSent, outboxApproved, routineFire, runStop, topicCheck, topicSummarize, waitCancelled, waitCreated, watchPoll } from "./client";
-import { driverKind, runConnectorTool, runConnectorWatch } from "../services/connectors";
+import { driverKind, pauseIdleConnectorSandboxes, runConnectorTool, runConnectorWatch } from "../services/connectors";
 import { dueWatchPolls, planWatchPoll, recordWatchPoll } from "../services/watches";
 import { extractAndStore, markFailed } from "../services/files";
 import { summarizeTopic } from "../services/sessions";
@@ -487,6 +487,15 @@ export const connectorTestRun = inngest.createFunction(
   },
 );
 
+/**
+ * Every 5 minutes: pause connector sandboxes with no call for 5 minutes. A sandbox has one hour of
+ * active runtime and idle running time counts; paused time doesn't, and the next call resumes it.
+ */
+export const connectorSandboxIdleSweep = inngest.createFunction(
+  { id: "connector-sandbox-idle-sweep", name: "Pause idle connector sandboxes", triggers: [{ cron: "*/5 * * * *" }], concurrency: { limit: 1 }, retries: 0 },
+  async ({ step }) => (driverKind() === "inngest-sandbox" ? pauseIdleConnectorSandboxes(step) : { paused: [], busy: [] }),
+);
+
 // ---------- Weekly housekeeping ----------
 
 /**
@@ -604,6 +613,6 @@ export const docReviewRun = inngest.createFunction(
   },
 );
 
-export const functions = [memoryTidyScheduler, memoryTidyRun, memoryTidyTeamRun, docReviewScheduler, docReviewRun, connectorTestRun, routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog, topicShiftCheck, awayBriefRun, heartbeatScheduler, heartbeatRun];
+export const functions = [connectorSandboxIdleSweep, memoryTidyScheduler, memoryTidyRun, memoryTidyTeamRun, docReviewScheduler, docReviewRun, connectorTestRun, routineScheduler, routineRun, watchScheduler, watchPollRun, waitRunner, outboxExecute, runStopper, topicSummarizer, fileExtract, queuedWatchdog, topicShiftCheck, awayBriefRun, heartbeatScheduler, heartbeatRun];
 
 
