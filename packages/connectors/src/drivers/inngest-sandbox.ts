@@ -26,8 +26,15 @@ export interface InngestSandboxDriverOptions {
  */
 export const HTTP_TOOL = "innbot_http";
 
+/** A parallel call's create of the same sandbox name lost the race. */
+const NAME_IN_USE = /already in use/i;
+const CREATE_RETRIES = 4;
+
+// Parallel calls can share a fresh sandbox, so setup takes a lock: two apt-gets at once fail on
+// apt's own lock.
 const INSTALL_LUA = [
   "set -e",
+  "if command -v flock >/dev/null 2>&1; then exec 9>/tmp/innbot-setup.lock; flock 9; fi",
   "if command -v lua5.4 >/dev/null 2>&1; then exit 0; fi",
   'SUDO=""; if [ "$(id -u)" != "0" ]; then SUDO="sudo -n"; fi',
   "export DEBIAN_FRONTEND=noninteractive",
@@ -76,13 +83,22 @@ export function createInngestSandboxDriver(opts: InngestSandboxDriverOptions = {
       // step.sandbox errors propagate: Inngest retries the safe ones and records the rest (docs:
       // "Let unexpected step.sandbox errors escape the function").
       {
-        // ---- Sandbox, named per package hash so calls reuse it
-        let sb = await step.sandbox.create(id("create"), {
-          name: `innbot-${req.manifest.name}-${h}`,
-          vcpu: opts.vcpu ?? 1,
-          memoryMb: opts.memoryMb ?? 1024,
-          from: sdk.image.inngest("base"),
-        });
+        // ---- Sandbox, named per package hash so calls reuse it. Parallel calls to one connector
+        // race to create the same name: the loser gets "Sandbox name is already in use" (not retried
+        // by the SDK), and once the winner's create lands, the same create returns that sandbox.
+        const spec = { name: `innbot-${req.manifest.name}-${h}`, vcpu: opts.vcpu ?? 1, memoryMb: opts.memoryMb ?? 1024, from: sdk.image.inngest("base") };
+        let sb: any;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            sb = await step.sandbox.create(id(attempt ? `create-${attempt}` : "create"), spec);
+            break;
+          } catch (e) {
+            if (attempt >= CREATE_RETRIES || !NAME_IN_USE.test(String((e as Error)?.message ?? e))) throw e;
+            const wait = `${attempt + 1}s`;
+            if (typeof step.sleep === "function") await step.sleep(id(`create-wait-${attempt}`), wait);
+            else await new Promise((r) => setTimeout(r, (attempt + 1) * 1000));
+          }
+        }
         if (sb?.status === "PAUSED" || sb?.status === "PAUSING") {
           sb = (await sb.resume(id("resume"))) ?? sb;
         }

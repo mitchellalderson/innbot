@@ -222,7 +222,21 @@ describe("critical path", () => {
         },
       },
     };
-    const step = { sandbox: { create: async (id: string, o: any) => (steps.push({ op: "create", id, opts: o }), sandbox) } };
+    // The first create loses a race with a parallel call to the same connector.
+    let raced = false;
+    const step = {
+      sleep: async (id: string) => void steps.push({ op: "sleep", id }),
+      sandbox: {
+        create: async (id: string, o: any) => {
+          steps.push({ op: "create", id, opts: o });
+          if (!raced) {
+            raced = true;
+            throw new Error("Sandbox name is already in use");
+          }
+          return sandbox;
+        },
+      },
+    };
 
     const ex = hn.examples[0]!;
     const res = await inngestSandboxDriver.run({ manifest: hn.manifest, files: hn.files, tool: ex.tool, input: ex.input, storage: {} }, hnReplay(), { step });
@@ -230,6 +244,8 @@ describe("critical path", () => {
     expect(res.driver).toBe("inngest-sandbox");
     expect((res.output as any).stories.length).toBeGreaterThan(0);
     expect(steps[0]!.opts.name).toMatch(/^innbot-hackernews-[0-9a-f]{16}$/);
+    expect(steps.slice(0, 3).map((s) => s.op)).toEqual(["create", "sleep", "create"]); // waited, then got the winner's sandbox
+    expect(steps[2]!.opts.name).toBe(steps[0]!.opts.name);
     expect(steps.some((s) => s.id.includes("install-lua"))).toBe(true);
     expect(steps.filter((s) => s.op === "write").length).toBe(6); // 3 harness + 2 tools + 1 watch
     const call = steps.find((s) => s.id.includes("-call-"))!;
