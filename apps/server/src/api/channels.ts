@@ -263,6 +263,36 @@ export const channelsApi = new Hono()
     await publishChannel(id);
     return c.json({ channel: await getChannel(id) });
   })
+  /** One conversation on its own: a delegate's or sub-agent's work, opened from a fan-out line (§9). */
+  .get("/conversations/:id", async (c) => {
+    const d = db();
+    const id = c.req.param("id");
+    const [conv] = await d.select().from(schema.conversations).where(inWs(schema.conversations, eq(schema.conversations.id, id)));
+    if (!conv || !(await getChannelRow(conv.channelId))) throw notFound("Conversation");
+    const [agent] = await d.select().from(schema.agents).where(inWs(schema.agents, eq(schema.agents.id, conv.agentId)));
+    const posts = await d.select().from(schema.posts).where(inWs(schema.posts, eq(schema.posts.conversationId, id))).orderBy(schema.posts.id);
+    const runs = await d.select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.conversationId, id))).orderBy(desc(schema.runs.startedAt));
+    const runIds = runs.map((r) => r.id);
+    const cards = runIds.length ? await d.select().from(schema.workCards).where(inWs(schema.workCards, inArray(schema.workCards.runId, runIds))) : [];
+    const calls = cards.length ? await d.select().from(schema.toolCalls).where(inWs(schema.toolCalls, inArray(schema.toolCalls.workCardId, cards.map((x) => x.id)))) : [];
+    const batches = runIds.length ? await d.select().from(schema.subagentBatches).where(inWs(schema.subagentBatches, inArray(schema.subagentBatches.parentRunId, runIds))) : [];
+    const approvals = await d.select().from(schema.approvals).where(inWs(schema.approvals, eq(schema.approvals.conversationId, id)));
+    const secretRequests = runIds.length
+      ? await d.select().from(schema.secretRequests).where(inWs(schema.secretRequests, inArray(schema.secretRequests.runId, runIds), eq(schema.secretRequests.initiatorUserId, me())))
+      : [];
+    const slug = agent?.slug ?? "agent";
+    return c.json({
+      conversationId: id,
+      title: `${slug}/${conv.label ?? slug}`,
+      agentId: conv.agentId,
+      posts: posts.map(toPost),
+      workCards: cards.map((w) => toWorkCard(w, calls)).filter((w) => w.calls.length > 0),
+      batches: batches.map(toBatch),
+      approvals: approvals.map(toApproval),
+      secretRequests: secretRequests.map(toSecretRequest),
+      activeRunId: runs.find((r) => ACTIVE_RUN.includes(r.status))?.id ?? null,
+    });
+  })
   .post("/conversations/:id/move", async (c) => {
     const b = await body(c, z.object({ toChannelId: z.string() }));
     await moveConversation(c.req.param("id"), b.toChannelId);

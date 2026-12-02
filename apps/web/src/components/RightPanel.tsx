@@ -524,6 +524,7 @@ function ChildConversation({ conversationId, onClose }: { conversationId: string
         <>
           <div className="flex min-h-0 flex-1 flex-col">
             <StreamScroller channelKey={conversationId} itemCount={v.posts.length + sent.length}>
+              {v.posts.length === 0 && sent.length === 0 && <QuietNote>{v.activeRunId ? "Working. Nothing posted yet." : "Nothing posted."}</QuietNote>}
               {v.posts.map((p) => (
                 <div key={p.id}>
                   {p.kind === "user" ? (

@@ -11,6 +11,8 @@ import { bus } from "../src/lib/bus";
 import { decideRecipients } from "../src/lib/routing";
 import { asSystem, withActor, type Actor } from "../src/lib/tenant";
 import { createAgent } from "../src/services/agents";
+import { createPost } from "../src/services/channels";
+import { createConversation, createRun } from "../src/services/runs";
 import { activate, runConnectorTool, saveDraft } from "../src/services/connectors";
 import { readSecret, setSecret } from "../src/services/secrets";
 
@@ -267,5 +269,22 @@ describe("tenant isolation", () => {
     const launch = (await call("a", "GET", "/channels")).json.find((c: any) => c.slug === "launch");
     expect((await call("x", "GET", `/channels/${launch.id}/timeline`)).status).toBe(404);
     expect((await call("x", "POST", `/channels/${launch.id}/people`, { userIds: ["usr_tx"] })).status).toBe(404);
+  });
+});
+
+describe("a delegated conversation", () => {
+  it("opens from the fan-out line for its owner, and for no one else", async () => {
+    const scout = await withActor(A, () => createAgent({ name: "Scout" }));
+    const convId = await withActor(A, async () => {
+      const conv = await createConversation({ channelId: scout.dmChannelId!, agentId: scout.id, kind: "delegate", label: scout.slug });
+      await createRun({ conversationId: conv.id, channelId: scout.dmChannelId!, agentId: scout.id, origin: "delegate" });
+      await createPost({ channelId: scout.dmChannelId!, conversationId: conv.id, kind: "agent", authorAgentId: scout.id, text: "Found three threads." });
+      return conv.id;
+    });
+    const seen = await call("a", "GET", `/conversations/${convId}`);
+    expect(seen.status).toBe(200);
+    expect(seen.json).toMatchObject({ title: "scout/scout", agentId: scout.id, posts: [{ text: "Found three threads." }] });
+    expect(seen.json.activeRunId).toBeTruthy();
+    expect((await call("b", "GET", `/conversations/${convId}`)).status).toBe(404);
   });
 });
