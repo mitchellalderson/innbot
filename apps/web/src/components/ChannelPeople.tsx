@@ -15,7 +15,8 @@ const personAvatar = (handle: string) => ({ seed: handle, color: "var(--text-mut
 export function ChannelPeople({ channel }: { channel: Channel }) {
   const people = usePeople((s) => s.people);
   const byId = usePeople((s) => s.byId);
-  const me = useApp((s) => s.boot?.account?.userId);
+  const account = useApp((s) => s.boot?.account);
+  const me = account?.userId;
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -37,8 +38,10 @@ export function ChannelPeople({ channel }: { channel: Channel }) {
 
   const here = channel.memberUserIds ?? [];
   const candidates = (people ?? []).filter((p) => !here.includes(p.id));
-  // A workspace of one (and local mode): nothing to show.
-  if (!people || (people.length <= 1 && here.length <= 1)) return null;
+  // Local mode and personal workspaces hold only you. A shared workspace keeps the button even before
+  // teammates have signed in, so inviting people is findable.
+  const shared = account?.authMode === "clerk" && !account.personal;
+  if (!people || (!shared && here.length <= 1)) return null;
 
   const invite = async () => {
     setBusy(true);
@@ -96,7 +99,9 @@ export function ChannelPeople({ channel }: { channel: Channel }) {
             style={{ left: Math.max(16, Math.min(pos.x, window.innerWidth - 296)), top: pos.y }}
           >
             {candidates.length === 0 ? (
-              <p className="p-2 text-sm text-muted">Everyone in the workspace is already here.</p>
+              <p className="p-2 text-sm text-muted">
+                {people.length <= 1 ? "Nobody else is in this workspace yet. Teammates show up once they sign in." : "Everyone in the workspace is already here."}
+              </p>
             ) : (
               <>
                 <p className="px-1 pb-1 text-sm text-muted">Invite teammates. With more than one person here, agents answer only when @mentioned.</p>
