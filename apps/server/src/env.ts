@@ -66,6 +66,9 @@ export const env = {
   /** Origins allowed to present session tokens (azp), comma-separated. */
   clerkAuthorizedParties: (process.env.CLERK_AUTHORIZED_PARTIES || "").split(",").map((s) => s.trim()).filter(Boolean),
   clerkWebhookSecret: process.env.CLERK_WEBHOOK_SIGNING_SECRET || "",
+  /** Clerk org that new users with a verified email at one of `clerkAutoJoinDomains` join (needs the webhook). */
+  clerkAutoJoinOrgId: process.env.CLERK_AUTO_JOIN_ORG_ID || "",
+  clerkAutoJoinDomains: (process.env.CLERK_AUTO_JOIN_DOMAINS || "").split(",").map((s) => s.trim().toLowerCase().replace(/^@/, "")).filter(Boolean),
   /** With accounts, server env model keys are shared by every user only when this is on (§13: keys are per user). */
   sharedModelKeys: process.env.SHARED_MODEL_KEYS === "1",
 };

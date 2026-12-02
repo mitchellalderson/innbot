@@ -148,6 +148,10 @@ trace in the dashboard is the only record.
    `CLERK_WEBHOOK_SIGNING_SECRET`. It keeps names current and archives the things of people who leave
    an organisation. Without it, sign-in still works, but leaving is only handled from innbot's own
    members screen.
+   To put everyone from your company in one organisation, set `CLERK_AUTO_JOIN_ORG_ID` (the org's
+   `org_…` id) and `CLERK_AUTO_JOIN_DOMAINS` (e.g. `inngest.com`). On `user.created`, anyone with a
+   verified email at one of those domains becomes a member, with no invitation to accept. Pair it with
+   Clerk's sign-up allowlist if only those domains should sign up at all.
 6. Add your production domain to Clerk's allowed origins and redirect URLs.
 
 With `CLERK_SECRET_KEY` set, `AUTH_MODE` becomes `clerk` by itself. **Never deploy with
@@ -240,6 +244,7 @@ Live updates don't go through your proxy: the browser gets a short-lived token f
 | `CLERK_AUTHORIZED_PARTIES` | Your web origin(s), comma-separated |
 | `CLERK_JWT_KEY` | Clerk's JWT public key (PEM) |
 | `CLERK_WEBHOOK_SIGNING_SECRET` | From the Clerk webhook |
+| `CLERK_AUTO_JOIN_ORG_ID`, `CLERK_AUTO_JOIN_DOMAINS` | Org id and comma-separated email domains whose new users join that org (needs the webhook) |
 | `INNBOT_WORKSPACE_ID` | A name unique to this install, e.g. `prod`. Names the Realtime channel, so two installs sharing one Inngest environment don't see each other's live events. |
 
 **Optional**
