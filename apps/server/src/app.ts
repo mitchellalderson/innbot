@@ -1,3 +1,4 @@
+import { trainingApi } from "./api/training";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -77,6 +78,7 @@ export const createApp = ({ serveInngest = false, authMode = env.authMode, webDi
   app.route("/api", proactiveApi);
   app.route("/api", mcpCallbackApi);
   app.route("/api", miscApi);
+  app.route("/api", trainingApi);
   app.route("/api", liveApi());
   app.route("/api", membersApi({ authMode }));
   app.route("/api/hooks", hooksApi);

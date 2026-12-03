@@ -1070,3 +1070,52 @@ export const memberships = pgTable(
   },
   (t) => [primaryKey({ name: "memberships_pk", columns: [t.workspaceId, t.userId] })],
 );
+
+// ---------- Training data ----------
+
+/** One message in OpenAI chat format, the shape LoRA trainers read. */
+export interface TrainingMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | null;
+  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
+  tool_call_id?: string;
+  /** The model's visible reasoning, when the teacher showed it. */
+  reasoning?: string;
+}
+export interface TrainingTool {
+  type: "function";
+  function: { name: string; description?: string; parameters: unknown };
+}
+
+/**
+ * Every successful model call, as the prompt the model saw and the reply it gave (TRAINING_CAPTURE=1).
+ * The raw material for fine-tuning a smaller model on innbot's own work; see services/training.ts.
+ */
+export const trainingExamples = pgTable(
+  "training_examples",
+  {
+    orgId: orgCol(),
+    id: text("id").primaryKey(),
+    /** The person the call acted for. */
+    userId: text("user_id").notNull(),
+    /** agent_turn: one step of an agent's loop. compaction: a history summary. one_shot: a typed task. */
+    kind: text("kind").$type<"agent_turn" | "compaction" | "one_shot">().notNull(),
+    /** For one-shots: which task (router, memory sweep, ...). */
+    task: text("task"),
+    agentId: text("agent_id"),
+    conversationId: text("conversation_id"),
+    runId: text("run_id"),
+    turn: integer("turn"),
+    /** The model that answered ("provider:model"). */
+    teacher: text("teacher").notNull(),
+    /** sha256 of prompt and reply: a retried step records once. */
+    hash: text("hash").notNull(),
+    messages: jsonb("messages").$type<TrainingMessage[]>().notNull(),
+    tools: jsonb("tools").$type<TrainingTool[]>().notNull().default([]),
+    toolChoice: jsonb("tool_choice").$type<unknown>(),
+    reply: jsonb("reply").$type<TrainingMessage>().notNull(),
+    usage: jsonb("usage").$type<{ input: number; output: number } | null>(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("training_examples_hash").on(t.orgId, t.hash), index("training_examples_run").on(t.orgId, t.runId), index("training_examples_created").on(t.orgId, t.createdAt)],
+);

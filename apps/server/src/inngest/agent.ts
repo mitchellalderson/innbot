@@ -27,6 +27,7 @@ import { namesOf } from "../services/people";
 import { agents, messageSent } from "./client";
 import { buildSystem, loadRunCtx, msgData, type RunCtx } from "./context";
 import { contextWindowFor, modelForConfig, oneShot } from "./models";
+import { withCapture } from "../services/training";
 import { throttledSink, type SinkFactory } from "./chatStream";
 import { buildTools } from "./tools";
 import { maybeOfferSkill, skillSource, skillsForScope } from "../services/skills";
@@ -421,7 +422,9 @@ export const worker = agents.agent(
     discovery: false,
     model: async ({ event }) => {
       const ctx = await loadRunCtx(event);
-      return modelForConfig(ctx.data.parent ? ctx.config.subAgentModel ?? ctx.config.model : ctx.config.model, ctx.config.fallbacks, streamTo(ctx), { onUntrusted: () => taintActiveRun(ctx) });
+      const spec = ctx.data.parent ? ctx.config.subAgentModel ?? ctx.config.model : ctx.config.model;
+      const model = await modelForConfig(spec, ctx.config.fallbacks, streamTo(ctx), { onUntrusted: () => taintActiveRun(ctx) });
+      return withCapture(model, { kind: "agent_turn", spec, agentId: ctx.agent.id, conversationId: ctx.conv.id });
     },
     system: async ({ event }) => buildSystem(await loadRunCtx(event)),
     tools: async ({ event }) => buildTools(await loadRunCtx(event)),
@@ -479,7 +482,7 @@ export const worker = agents.agent(
     const compaction = {
       maxTokens: Math.floor(window * 0.7),
       summarise: memoryThenSummary({
-        model: () => modelForConfig(spec, ctx.config.fallbacks),
+        model: async () => withCapture(await modelForConfig(spec, ctx.config.fallbacks), { kind: "compaction", spec, agentId: ctx.agent.id, conversationId: ctx.conv.id }),
         system: () => buildSystem(ctx),
         save: ctx.isChild
           ? null

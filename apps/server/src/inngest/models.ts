@@ -19,6 +19,7 @@ import { getSettings } from "../services/settings";
 import type { Settings } from "@innbot/shared";
 import { parseArgs, readChatStream, toUsage, type OaUsage, type SinkFactory, type StreamSink } from "./chatStream";
 import { anthropicRequest, toOaPart, withFiles, type FileHooks } from "./fileParts";
+import { recordOneShot } from "../services/training";
 
 
 // ---------- OpenRouter ----------
@@ -386,12 +387,24 @@ export const oneShot = async <T>(opts: OneShotOpts<T>): Promise<T> => {
   const specs = opts.fast === false ? [settings.defaultModel, settings.fastModel] : [settings.fastModel, settings.defaultModel];
   for (const spec of specs) {
     const target = await oneShotTarget(spec);
-    if (target) return target.call(opts);
+    if (!target) continue;
+    const answer = await target.call(opts);
+    await recordOneShot({
+      task: opts.task,
+      rawSystem: opts.system,
+      system: oneShotSystem(opts.system, zodToJsonSchema(opts.output)),
+      prompt: opts.prompt,
+      answer,
+      teacher: spec,
+    });
+    return answer;
   }
   throw new Error("No model is set up");
 };
 
 type OneShotOpts<T> = {
+  /** Names the task in training data (services/training.ts). Default: from the system prompt. */
+  task?: string;
   system: string;
   prompt: string;
   output: z.ZodType<T>;
@@ -439,7 +452,7 @@ export const jsonOneShot = async <T>(
 ): Promise<T> => {
   const schema = zodToJsonSchema(opts.output);
   const messages: { role: string; content: string }[] = [
-    { role: "system", content: `${opts.system}\nAnswer with one JSON object that matches this JSON Schema, and nothing else:\n${JSON.stringify(schema)}` },
+    { role: "system", content: oneShotSystem(opts.system, schema) },
     { role: "user", content: opts.prompt },
   ];
   let structured = true;
@@ -479,6 +492,10 @@ export const jsonOneShot = async <T>(
   }
   throw new Error(`The model's answer didn't match the expected shape: ${lastError}`);
 };
+
+/** A one-shot's instructions with the answer's JSON Schema, as chat.completions endpoints are asked. */
+export const oneShotSystem = (system: string, schema: Record<string, unknown>) =>
+  `${system}\nAnswer with one JSON object that matches this JSON Schema, and nothing else:\n${JSON.stringify(schema)}`;
 
 const zodToJsonSchema = (schema: z.ZodType): Record<string, unknown> => {
   try {

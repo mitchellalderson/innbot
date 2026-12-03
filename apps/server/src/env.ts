@@ -71,6 +71,8 @@ export const env = {
   clerkAutoJoinDomains: (process.env.CLERK_AUTO_JOIN_DOMAINS || "").split(",").map((s) => s.trim().toLowerCase().replace(/^@/, "")).filter(Boolean),
   /** With accounts, server env model keys are shared by every user only when this is on (§13: keys are per user). */
   sharedModelKeys: process.env.SHARED_MODEL_KEYS === "1",
+  /** Record every model call's prompt and reply as training data (services/training.ts). Off by default. */
+  trainingCapture: process.env.TRAINING_CAPTURE === "1",
 };
 
 export const SERVER_VERSION = "0.1.0";
