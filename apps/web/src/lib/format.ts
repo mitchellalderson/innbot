@@ -41,7 +41,28 @@ export function dayLabel(iso: string): string {
   y.setDate(today.getDate() - 1);
   if (d.toDateString() === today.toDateString()) return "Today";
   if (d.toDateString() === y.toDateString()) return "Yesterday";
-  return d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  return d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric", ...(d.getFullYear() !== today.getFullYear() && { year: "numeric" }) });
+}
+
+/** The local calendar day of a timestamp, for grouping ("2026-12-07"). */
+export function dayKey(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+/**
+ * For each item, the day label to show above it: set on the first item of each local day, null
+ * otherwise. Items without a time (null) belong to the day before them.
+ */
+export function dayBreaks(times: (string | null)[]): (string | null)[] {
+  let last: string | null = null;
+  return times.map((at) => {
+    if (!at) return null;
+    const k = dayKey(at);
+    if (k === last) return null;
+    last = k;
+    return dayLabel(at);
+  });
 }
 
 export function usd(n: number): string {

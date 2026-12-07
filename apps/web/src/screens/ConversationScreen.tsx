@@ -5,7 +5,7 @@ import type { Approval, Channel, Post, WorkCard as WorkCardT } from "@innbot/sha
 import { dropPending, loadOlder, loadTasks, loadTimeline, sendMessage, useApp, type LivePhase, type PendingSend, type Streaming, type Timeline } from "../store/app";
 import { api } from "../lib/api";
 import { addFiles } from "../lib/files";
-import { dur, since } from "../lib/format";
+import { dayBreaks, dur, since } from "../lib/format";
 import { useNow } from "../lib/useNow";
 import { openChannel, useUI } from "../store/ui";
 import { ChannelHeader } from "../components/ChannelHeader";
@@ -330,6 +330,7 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
     }
     return base;
   }, [t, topic, pending, streams, allPhases, channel?.agentId]);
+  const breaks = useMemo(() => dayBreaks(items.map(itemAt)), [items]);
 
   // ⌘⏎ approves the waiting request when focus isn't in a text field (Esc is card-local).
   useEffect(() => {
@@ -433,11 +434,13 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
               <ModelSetup />
             </div>
           )}
-          {items.map((it) => {
+          {items.map((it, i) => {
+            const day = breaks[i] ? <DayDivider label={breaks[i]!} /> : null;
             switch (it.k) {
               case "post":
                 return (
                   <div key={it.post.id}>
+                    {day}
                     {it.post.id === firstUnreadId && <NewSinceDivider />}
                     <PostView post={it.post} t={t} topic={topic} channel={channel} />
                   </div>
@@ -445,6 +448,7 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
               case "card":
                 return (
                   <div key={it.card.id}>
+                    {day}
                     <WorkCard
                       card={it.card}
                       running={t.activeRuns.some((r) => r.id === it.card.runId)}
@@ -455,18 +459,21 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
               case "repeat":
                 return (
                   <div key={it.key}>
+                    {day}
                     <RepeatedApprovals approvals={it.approvals} />
                   </div>
                 );
               case "bulk":
                 return (
                   <div key={it.key}>
+                    {day}
                     <BulkApprovals approvals={it.approvals} />
                   </div>
                 );
               case "pending":
                 return (
                   <div key={it.p.clientId}>
+                    {day}
                     <UserMessage
                       post={{ text: it.p.text, createdAt: it.p.at }}
                       files={it.p.files}
@@ -483,6 +490,7 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
               case "stream":
                 return (
                   <div key={`s-${it.s.runId}`}>
+                    {day}
                     <StreamingMessage agentId={it.agentId} text={it.s.text} reasoning={it.s.reasoning} topic={topic} />
                   </div>
                 );
@@ -509,6 +517,33 @@ export function ConversationScreen({ channelId }: { channelId: string }) {
 }
 
 /** Where you left off: a quiet line above the first post since your last visit. */
+/** When an item's time, for the day dividers: null for grouped approvals (they follow the day before). */
+function itemAt(it: Item): string | null {
+  switch (it.k) {
+    case "post":
+      return it.post.createdAt;
+    case "card":
+      return it.card.startedAt;
+    case "pending":
+      return it.p.at;
+    case "stream":
+      return new Date().toISOString();
+    default:
+      return null;
+  }
+}
+
+/** "Today", "Yesterday" or "Monday, Dec 7", above the first message of each day. */
+function DayDivider({ label }: { label: string }) {
+  return (
+    <div className="mb-4 flex items-center gap-3" role="separator" aria-label={label}>
+      <div className="flex-1 border-t border-subtle" />
+      <span className="text-xs font-medium text-subtle">{label}</span>
+      <div className="flex-1 border-t border-subtle" />
+    </div>
+  );
+}
+
 function NewSinceDivider() {
   return (
     <div id="new-since-you-left" className="mb-4 flex items-center gap-3" role="separator" aria-label="New since you left">
