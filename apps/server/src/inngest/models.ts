@@ -385,10 +385,19 @@ export const oneShot = async <T>(opts: OneShotOpts<T>): Promise<T> => {
   // Quick calls (routing, web reading, summaries, memory) use the fast model from Settings; the
   // few that need care use the default model. Each falls back to the other if its provider is gone.
   const specs = opts.fast === false ? [settings.defaultModel, settings.fastModel] : [settings.fastModel, settings.defaultModel];
+  let lastErr: unknown = null;
   for (const spec of specs) {
     const target = await oneShotTarget(spec);
     if (!target) continue;
-    const answer = await target.call(opts);
+    // A stalled provider used to hang the tool (and its run) until the worker gave up.
+    let answer: T;
+    try {
+      answer = await withTimeout(target.call(opts), ONE_SHOT_TIMEOUT_MS, `${spec} didn't answer within ${ONE_SHOT_TIMEOUT_MS / 1000}s`);
+    } catch (e) {
+      if (!shouldFallBack(e)) throw e;
+      lastErr = e; // the other model may answer
+      continue;
+    }
     await recordOneShot({
       task: opts.task,
       rawSystem: opts.system,
@@ -399,7 +408,19 @@ export const oneShot = async <T>(opts: OneShotOpts<T>): Promise<T> => {
     });
     return answer;
   }
+  if (lastErr) throw lastErr;
   throw new Error("No model is set up");
+};
+
+/** How long one quick model call (web reading, routing, summaries) may take. */
+export const ONE_SHOT_TIMEOUT_MS = 90_000;
+
+const withTimeout = <T>(p: Promise<T>, ms: number, message: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timed out: ${message}`)), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 };
 
 type OneShotOpts<T> = {
@@ -466,6 +487,7 @@ export const jsonOneShot = async <T>(
   for (let attempt = 0; attempt < 3; attempt++) {
     const res = await fetch(`${ep.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
+      signal: AbortSignal.timeout(ONE_SHOT_TIMEOUT_MS),
       headers: { "content-type": "application/json", ...(ep.headers ?? {}), ...(ep.apiKey ? { authorization: `Bearer ${ep.apiKey}` } : {}) },
       body: JSON.stringify({
         model: ep.model,

@@ -23,7 +23,7 @@ export { harnessFiles, parseEnvelope, RESULT_MARKER } from "./harness";
 export type { ResultEnvelope } from "./harness";
 export { wasmDriver, createWasmDriver } from "./drivers/wasm";
 export type { WasmDriverOptions } from "./drivers/wasm";
-export { inngestSandboxDriver, createInngestSandboxDriver, pauseIdleSandboxes, HTTP_TOOL } from "./drivers/inngest-sandbox";
+export { inngestSandboxDriver, createInngestSandboxDriver, pauseIdleSandboxes, HTTP_TOOL, SHIM_NAME } from "./drivers/inngest-sandbox";
 export type { InngestSandboxDriverOptions, PauseIdleOptions, SandboxSdk } from "./drivers/inngest-sandbox";
 export { selectDriver, driverChoice } from "./drivers/select";
 export type { DriverChoice } from "./drivers/select";

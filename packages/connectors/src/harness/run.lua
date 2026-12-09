@@ -3,9 +3,9 @@
 --   lua5.4 run.lua --watch <watch> <input-json-file> [<storage-json-file>]   (input: { state, params })
 -- Run from the package directory (tools/ and lib/ beside it). Prints one marker line, then one line
 -- of JSON: the result envelope { ok, output, error, logs, storage, httpCalls }.
--- HTTP goes through the host's `innbot_http` sandbox tool (`inngest-tool --stdin innbot_http`): the
--- request JSON on stdin, the response JSON on stdout. The host bridge checks hosts and attaches
--- credentials outside the sandbox.
+-- HTTP goes through the host: the `innbot-http` shim, or as a fallback `inngest-tool --stdin
+-- innbot_http` (the driver sets INNBOT_HTTP_CMD). Request JSON on stdin, response JSON on stdout.
+-- The host bridge checks hosts and attaches credentials outside the sandbox.
 
 local MARKER = "@@INNBOT_RESULT@@"
 local script_dir = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "."
@@ -37,10 +37,12 @@ local function tool_transport(request_json)
   f:write(request_json)
   f:close()
   local errpath = path .. ".err"
-  local p = io.popen("inngest-tool --stdin innbot_http < " .. shell_quote(path) .. " 2> " .. shell_quote(errpath), "r")
+  -- The driver names the command: the `innbot-http` shim, or `inngest-tool --stdin innbot_http`.
+  local cmd = os.getenv("INNBOT_HTTP_CMD") or "innbot-http"
+  local p = io.popen(cmd .. " < " .. shell_quote(path) .. " 2> " .. shell_quote(errpath), "r")
   if not p then
     os.remove(path)
-    return json.encode({ error = "innbot.http: inngest-tool is not available" })
+    return json.encode({ error = "innbot.http: " .. cmd .. " is not available" })
   end
   local out = p:read("a")
   local _, _, code = p:close()
@@ -52,7 +54,7 @@ local function tool_transport(request_json)
   if out == nil or out == "" then
     -- The call failed before the host answered: say how, instead of an empty reply.
     err = err:gsub("%s+$", ""):sub(-400)
-    local why = err ~= "" and err or ("inngest-tool exited " .. tostring(code or "?") .. " with no output")
+    local why = err ~= "" and err or (cmd .. " exited " .. tostring(code or "?") .. " with no output")
     return json.encode({ error = "innbot.http: the host didn't answer (" .. why .. ")", code = "sandbox_tool" })
   end
   return out

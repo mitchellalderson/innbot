@@ -40,4 +40,15 @@ describe("one-shot options", () => {
     expect(bodies[1]).not.toHaveProperty("reasoning");
     expect(bodies[1]).not.toHaveProperty("max_tokens");
   });
+
+  it("gives every request a deadline, so a stalled provider can't hang a tool", async () => {
+    let signal: AbortSignal | null | undefined;
+    vi.stubGlobal("fetch", async (_u: unknown, init?: RequestInit) => {
+      signal = init?.signal;
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }));
+    });
+    await jsonOneShot({ baseUrl: "https://openrouter.ai/api/v1", apiKey: "k", model: "m" }, { system: "s", prompt: "p", output: z.object({ ok: z.boolean() }) });
+    vi.unstubAllGlobals();
+    expect(signal).toBeInstanceOf(AbortSignal);
+  });
 });

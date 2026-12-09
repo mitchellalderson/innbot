@@ -10,7 +10,7 @@ import {
   pauseIdleSandboxes,
   memoryRecorder,
   seedPackages,
-  HTTP_TOOL,
+  SHIM_NAME,
   validatePackage,
   wasmDriver,
 } from "../src/index";
@@ -193,26 +193,26 @@ describe("critical path", () => {
         async run(id: string, cmd: string[], o: any = {}) {
           steps.push({ op: "run", id, opts: o });
           const script = cmd[2]!;
-          if (script.includes("test -f")) return { exitCode: 1, stdout: "", stderr: "" };
+          if (script.includes("test -f") || script.startsWith("test -x")) return { exitCode: 1, stdout: "", stderr: "" }; // a fresh sandbox
           if (!script.includes("lua5.4 run.lua")) return { exitCode: 0, stdout: "", stderr: "" };
           const [, tool, inPath, stPath] = /lua5\.4 run\.lua (\S+) (\S+) (\S+)/.exec(script)!;
           const dir = /cd (\S+)/.exec(script)![1]!;
           for (const [p, d] of fs) if (p.startsWith(dir + "/")) await factory.mountFile("/" + p.slice(dir.length + 1), d);
           await factory.mountFile(inPath!, o.environment.INNBOT_INPUT);
           await factory.mountFile(stPath!, o.environment.INNBOT_STORAGE);
-          const httpTool = o.tools[HTTP_TOOL];
+          const shim = o.shims.find((x: any) => x.name === SHIM_NAME);
           const lua = await factory.createEngine();
           let stdout = "";
           lua.global.set("__out", (s: string) => { stdout += s; });
-          // What `inngest-tool --stdin innbot_http` prints: the tool's result as JSON.
-          lua.global.set("__tool", async (stdin: string) => JSON.stringify(await httpTool(stdin)));
+          // What the `innbot-http` shim prints: its handler's reply.
+          lua.global.set("__tool", async (stdin: string) => (await shim.handle({ stdin, reply: (exit: number, out: any) => ({ exit, ...out }) })).stdout);
           lua.global.set("__arg", ["/run.lua", tool, inPath, stPath]);
           await lua.doString(`
             arg = { [0] = __arg[1], __arg[2], __arg[3], __arg[4] }
             io.stdout = { write = function(_, ...) for _, s in ipairs({...}) do __out(tostring(s)) end end, flush = function() end }
             io.popen = function(c)
               local f = assert(io.open(c:match("< '(.-)'"), "rb")); local stdin = f:read("a"); f:close()
-              assert(c:find("inngest-tool --stdin innbot_http", 1, true))
+              assert(c:find("innbot-http <", 1, true))
               local out = __tool(stdin):await()
               return { read = function() return out end, close = function() return true, "exit", 0 end }
             end
@@ -248,10 +248,14 @@ describe("critical path", () => {
     expect(steps.slice(0, 3).map((s) => s.op)).toEqual(["create", "sleep", "create"]); // waited, then got the winner's sandbox
     expect(steps[2]!.opts.name).toBe(steps[0]!.opts.name);
     expect(steps.some((s) => s.id.includes("install-lua"))).toBe(true);
-    expect(steps.filter((s) => s.op === "write").length).toBe(6); // 3 harness + 2 tools + 1 watch
+    expect(steps.filter((s) => s.op === "write").length).toBe(7); // the shim binary + 3 harness + 2 tools + 1 watch
+    // The SDK never uploads the binary its shims link to, so the driver does, once per sandbox.
+    expect(steps.some((s) => s.id.endsWith("write-inngest-tool"))).toBe(true);
+    expect(steps.find((s) => s.id.endsWith("install-inngest-tool"))).toBeTruthy();
     const call = steps.find((s) => s.id.includes("-call-"))!;
-    expect(Object.keys(call.opts.tools)).toEqual([HTTP_TOOL]);
-    expect(call.opts.shims).toBeUndefined();
+    expect(call.opts.shims.map((x: any) => x.name)).toEqual([SHIM_NAME]); // answered inline: no step or saved state per request
+    expect(call.opts.tools).toBeUndefined();
+    expect(call.opts.environment.INNBOT_HTTP_CMD).toBe(SHIM_NAME);
   });
 
   it("sandbox driver resumes a sandbox whose name stays taken, or moves to the next name if it's ending", async () => {
