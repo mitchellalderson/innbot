@@ -265,12 +265,17 @@ const openRouterModel = async (model: string, apiKey: string, stream?: SinkFacto
     anthropicCache: true,
   });
 
+type AnthropicKey = { apiKey: string; baseUrl: string | null };
+
+/** The steps that call a model already retry, so the client doesn't retry on top of them. */
+const anthropicClient = ({ apiKey, baseUrl }: AnthropicKey) => new Anthropic({ apiKey, baseURL: baseUrl ?? undefined, timeout: 300_000, maxRetries: 0 });
+
 /**
  * anthropic() with our own SDK client, so its streamed reply (`stream: true`) can be watched through
  * the SDK's MessageStream events. The SDK still builds the request and reads the final message.
  */
-const streamingAnthropic = (model: string, apiKey: string, baseURL: string | null, stream: SinkFactory): AgentModel => {
-  const real = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}), timeout: 300_000, maxRetries: 0 });
+const streamingAnthropic = (model: string, provider: AnthropicKey, stream: SinkFactory): AgentModel => {
+  const real = anthropicClient(provider);
   let sink: StreamSink | null = null;
   const client = {
     messages: {
@@ -312,8 +317,8 @@ export const buildModel = async (spec: string, stream?: SinkFactory): Promise<Ag
   }
   if (p.kind === "openrouter") return openRouterModel(model, p.apiKey, stream, thinking);
   if (p.kind === "anthropic") {
-    if (stream) return streamingAnthropic(model, p.apiKey, p.baseUrl, stream);
-    const inner = anthropic({ model, apiKey: p.apiKey, ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) });
+    if (stream) return streamingAnthropic(model, p, stream);
+    const inner = anthropic({ model, client: anthropicClient(p) });
     const m = agentModel(async (request: AgentModelRequest) => inner(anthropicRequest(request)));
     return Object.assign(m, { contextWindow: inner.contextWindow, placesBriefing: inner.placesBriefing });
   }
@@ -446,7 +451,7 @@ const oneShotTarget = async (spec: string): Promise<{ call: <T>(opts: OneShotOpt
   if (p?.kind === "anthropic") {
     return {
       call: async (opts) => {
-        const claude = anthropic({ model, apiKey: p.apiKey, maxTokens: opts.maxTokens ?? 4000, ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) });
+        const claude = anthropic({ model, client: anthropicClient(p), maxTokens: opts.maxTokens ?? 4000 });
         const res = await claude({ system: opts.system, prompt: opts.prompt, output: opts.output });
         return res.output as never;
       },

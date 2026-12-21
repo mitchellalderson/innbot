@@ -5,8 +5,8 @@
 // - Every innbot/* event sent without an actor gets the current one, so child runs, delegates, wakes and
 //   waits inherit the initiator without each call site remembering to.
 //
-// Agent runs are woken by thread forwards (our message is in `data.events[0]`, or `data.content` in
-// older builds), and failure handlers see the original under `data.event`; all are searched. Cron runs have no actor:
+// A hand-off's message is in `data.content` and failure handlers see the original under `data.event`;
+// both are searched. Agent runs start from a thread's poke, which names no one: see `asSenderOf`. Cron runs have no actor:
 // their code reads across workspaces inside asSystem() and acts per row with withActor().
 import { Middleware } from "inngest";
 import { EventActor } from "@innbot/shared";
@@ -22,23 +22,31 @@ const parseMaybe = (v: unknown): unknown => {
 };
 
 /**
- * The event that woke a run, as it was sent. Since inngest agents.25 an agent run starts from its
- * thread's forward (`agent/thread.forward`), which carries the original events in `data.events`.
- * Mirrors the SDK's internal `wakingEvent`. Any other event is itself.
+ * Who each agent run in this request acts for, by Inngest run id. An agent run starts from a poke that
+ * names only its thread, so middleware can't read the sender from the event. The handler records it
+ * (see `asSenderOf`), and every step the run executes in the same request looks it up here.
  */
-export const wakingEvent = <E extends { name?: string; data?: unknown }>(event: E): E => {
-  if (event?.name !== "agent/thread.forward") return event;
-  const first = (event.data as { events?: E[] } | undefined)?.events?.[0];
-  return first ?? event;
+const senders = new Map<string, Actor>();
+
+/**
+ * Runs `fn` as the sender of an agent run's message. The SDK hands our functions (model, system,
+ * tools, the handler) the message itself. Pass the run id from the handler so its steps act for the
+ * same person.
+ */
+export const asSenderOf = <T>(event: unknown, fn: () => T, runId?: string): T => {
+  const a = actorFromEvent(event as { name?: string; data?: unknown });
+  if (!a) return fn();
+  if (runId) senders.set(runId, a);
+  return withActor(a, fn);
 };
 
-/** The actor an event's data names, looking through forwards and failure wrappers. */
+/** The actor an event's data names, looking through hand-offs and failure wrappers. */
 export const actorFromEvent = (raw: { name?: string; data?: unknown } | undefined): Actor | null => {
   if (!raw) return null;
-  const event = wakingEvent(raw);
+  const event = raw;
   const data = event.data as Record<string, unknown> | undefined;
   const failed = data?.event as { name?: string; data?: unknown } | undefined;
-  for (const candidate of [data, parseMaybe(data?.content), failed && wakingEvent(failed).data]) {
+  for (const candidate of [data, parseMaybe(data?.content), failed?.data]) {
     const a = EventActor.safeParse((candidate as { actor?: unknown } | null)?.actor);
     if (a.success) return fromEventActor(a.data);
   }
@@ -47,20 +55,28 @@ export const actorFromEvent = (raw: { name?: string; data?: unknown } | undefine
   return null;
 };
 
-const run = <T>(ctx: { event?: unknown }, next: () => Promise<T>): Promise<T> => {
-  const a = actorFromEvent(ctx.event as { name?: string; data?: unknown });
+const run = <T>(ctx: { event?: unknown; runId?: string }, next: () => Promise<T>): Promise<T> => {
+  const a = actorFromEvent(ctx.event as { name?: string; data?: unknown }) ?? (ctx.runId ? senders.get(ctx.runId) : undefined);
   return a ? withActor(a, next) : next();
 };
 
 export class TenantMiddleware extends Middleware.BaseMiddleware {
   readonly id = "innbot:tenant";
 
+  override async wrapRequest(args: Middleware.WrapRequestArgs) {
+    try {
+      return await args.next();
+    } finally {
+      senders.delete(args.runId);
+    }
+  }
+
   override wrapFunctionHandler(args: Middleware.WrapFunctionHandlerArgs) {
-    return run(args.ctx as { event?: unknown }, () => args.next());
+    return run(args.ctx as { event?: unknown; runId?: string }, () => args.next());
   }
 
   override wrapStepHandler(args: Middleware.WrapStepHandlerArgs) {
-    return run(args.ctx as { event?: unknown }, () => args.next());
+    return run(args.ctx as { event?: unknown; runId?: string }, () => args.next());
   }
 
   override transformSendEvent(arg: Middleware.TransformSendEventArgs) {

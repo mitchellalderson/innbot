@@ -87,12 +87,28 @@ export const toolSpecsFor = (ctx: RunCtx): ToolSpec<never>[] => {
   return names.map((n) => all[n]!);
 };
 
+/**
+ * Tools the SDK gives every agent's model unless the agent has its own of that name. These three end a
+ * run or start a later one outside our approvals, waits and run rows, so they stay off: agents use
+ * `wait_until`, `ask_parent` and their reply instead.
+ */
+export const SDK_TOOLS_OFF = ["wake", "cancel_wake", "request_input"];
+
+/**
+ * The SDK has no switch for its tools. It checks whether we have the name, then copies our tools with a
+ * spread: a non-enumerable key passes the check and is never copied, so nobody gets the tool.
+ */
+export const withoutSdkTools = <T extends object>(tools: T): T => {
+  for (const name of SDK_TOOLS_OFF) Object.defineProperty(tools, name, { value: undefined, enumerable: false });
+  return tools;
+};
+
 export const buildTools = async (ctx: RunCtx) => {
   const out: Record<string, ReturnType<typeof makeTool>> = {};
   for (const spec of toolSpecsFor(ctx)) out[spec.name] = makeTool(spec, ctx);
   // MCP servers granted in the agent's scope (and enabled): `<server>_<tool>`, never shadowing ours.
   for (const spec of await mcpSpecsFor(ctx)) if (!out[spec.name]) out[spec.name] = makeTool(spec, ctx);
-  return out;
+  return withoutSdkTools(out);
 };
 
 /** The write executor for an approved outbox item, using the agent's current tool scope. */

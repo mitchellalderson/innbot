@@ -14,6 +14,7 @@ export const env = {
   openaiKey: process.env.OPENAI_API_KEY || "",
   openrouterKey: process.env.OPENROUTER_API_KEY || "",
   inngestDev: process.env.INNGEST_DEV === "1" || !process.env.INNGEST_SIGNING_KEY,
+  inngestDevUrl: process.env.INNGEST_BASE_URL || (process.env.INNGEST_DEV?.startsWith("http") ? process.env.INNGEST_DEV : "http://localhost:8288"),
   signingKey: process.env.INNGEST_SIGNING_KEY || "",
   /**
    * What this process runs. "all" (default): the web app, the API and the Inngest functions.

@@ -1,6 +1,6 @@
 # innbot: build plan
 
-Rebuild of tern (see `inngest-rebuild-feature-spec.md`) on Inngest Agents (`inngest@agents`,
+Rebuild of tern (see `inngest-rebuild-feature-spec.md`) on Inngest Agents (`inngest@4.28.1`,
 `inngest/experimental/agents`) and Inngest Sandboxes. Showcase: a **marketing agent team** that
 scans social media and websites and runs routines that build positioning and audience insight.
 
@@ -39,7 +39,7 @@ them as runs progress (from `onTurn` and tool wrappers) and pushes them over Inn
 | Product | Inngest |
 |---|---|
 | User-made agents (dynamic) | One `agents.agent({ id: "worker" })` definition. `model`, `system`, `tools`, `sandboxes` are **per-run functions** that load the agent's frozen config version from the DB (spec rule 3). |
-| Conversation | A thread. `thread: "event.data.conversationId"`. History, compaction and resume come from the thread. |
+| Conversation | A thread. `thread: (event) => event.data.conversationId`. History, compaction and resume come from the thread. |
 | Send while working | Inbox: messages land in the next model call. |
 | Run | One agent run; the handler records turns via `onTurn` and posts the final answer. |
 | Sub-agents and hand-offs | Our `delegate` / `spawn_subagent` tools (`tool.group`) call `worker.start({...}, { thread }).result()`; parallel tool calls fan out. Limits, depth and ceilings are checked in the tool. Reach only narrows. |

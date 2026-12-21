@@ -129,10 +129,11 @@ export const carryOverFor = async (conv: { id: string; channelId: string; curren
 };
 
 /**
- * An Inngest thread ends after 12 hours with nothing arriving (inngest agents.25): the next message
+ * How long Inngest keeps an idle thread and its history (the agent's `limits.idle`). The next message
  * starts it empty. We treat a conversation as lapsed an hour earlier, so a recap is at worst redundant.
  */
-export const THREAD_LAPSE_MS = 11 * 3600_000;
+export const THREAD_IDLE_DAYS = 7;
+export const THREAD_LAPSE_MS = THREAD_IDLE_DAYS * 24 * 3600_000 - 3600_000;
 
 /** Whether the model's thread for this conversation has likely ended since its last run. */
 export const threadLapsed = async (conversationId: string, currentRunId: string, now = new Date()): Promise<boolean> => {

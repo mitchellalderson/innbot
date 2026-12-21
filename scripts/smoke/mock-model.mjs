@@ -4,12 +4,17 @@
 // Agent turns (requests with tools):
 //   last message is a tool result        → "Smoke: the tool ran."
 //   user said "smoke: use a tool"        → one call to memory_search (or the first tool)
+//   user said "smoke: hand off"          → one call to delegate, to Scout
+//   user said "smoke: child task"        → "Smoke child report." (what the teammate answers)
+//   user said "smoke: slow"              → answers after SLOW_MS (so a message can arrive mid-run)
+//   user said "smoke: fail"              → HTTP 400 (the run fails and says so)
 //   user said "smoke: hold"              → answers after HOLD_MS (so Stop can be tested)
 //   anything else                        → "Smoke answer."
 // One-shot calls with a JSON schema (routing, memory sweep, summaries) get the smallest valid object.
 import { createServer } from "node:http";
 
 export const HOLD_MS = 20_000;
+const SLOW_MS = 2_500;
 
 /** The smallest value that satisfies a JSON Schema (enough for the server's one-shot calls). */
 export const exampleOf = (schema) => {
@@ -57,6 +62,12 @@ const reply = (body) => {
     const args = tool.function.name === "memory_search" ? { query: "smoke" } : exampleOf(tool.function.parameters);
     return { toolCalls: [{ id: `call_${Date.now()}`, name: tool.function.name, args: JSON.stringify(args) }] };
   }
+  if (text.includes("smoke: hand off")) {
+    return { toolCalls: [{ id: `call_${Date.now()}`, name: "delegate", args: JSON.stringify({ agent: "@scout", brief: "smoke: child task" }) }] };
+  }
+  if (text.includes("smoke: child task")) return { content: "Smoke child report." };
+  if (text.includes("smoke: fail")) return { fail: true };
+  if (text.includes("smoke: slow")) return { content: "Smoke: slow answer.", holdMs: SLOW_MS };
   if (text.includes("smoke: hold")) return { content: "Smoke: held answer.", holdMs: HOLD_MS };
   return { content: "Smoke answer." };
 };
@@ -79,8 +90,13 @@ export const startMockModel = (port = 0) =>
       for await (const chunk of req) raw += chunk;
       const body = JSON.parse(raw);
       const r = reply(body);
-      calls.push({ tools: (body.tools ?? []).length, reply: r });
+      const said = textOf([...(body.messages ?? [])].reverse().find((m) => m.role === "user")?.content);
+      calls.push({ tools: (body.tools ?? []).map((t) => t.function.name), said, reply: r });
       if (process.env.SMOKE_VERBOSE) console.log(`[mock] stream=${!!body.stream} tools=${(body.tools ?? []).length} → ${JSON.stringify(r).slice(0, 160)}`);
+      if (r.fail) {
+        res.writeHead(400, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ error: { message: "Smoke: the model refused." } }));
+      }
       if (r.holdMs) await new Promise((ok) => setTimeout(ok, r.holdMs));
       const toolCalls = (r.toolCalls ?? []).map((c, index) => ({ index, id: c.id, type: "function", function: { name: c.name, arguments: c.args } }));
       const finish = toolCalls.length ? "tool_calls" : "stop";

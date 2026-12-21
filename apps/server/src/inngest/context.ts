@@ -13,7 +13,6 @@ import { isTeamChannel, peopleIn, memberIds } from "../services/channels";
 import { listPeople, namesOf } from "../services/people";
 import { me } from "../lib/tenant";
 import { starterById } from "../seed/starters";
-import { wakingEvent } from "./tenantMiddleware";
 
 export interface RunCtx {
   data: MessageEventData;
@@ -59,7 +58,7 @@ const loadConnectorCatalog = async (packageIds: string[]): Promise<ConnectorCata
 
 /** Our message data from the run's event: the message event itself or an invoke() start. */
 export const msgData = (event: unknown): MessageEventData => {
-  const e = wakingEvent(event as { name?: string; data?: unknown });
+  const e = event as { name?: string; data?: unknown } | undefined;
   const parsed = MessageEventSchema.safeParse(e?.data);
   if (parsed.success) return parsed.data;
   const inner = (e?.data as { content?: unknown })?.content;

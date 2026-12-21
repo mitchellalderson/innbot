@@ -56,6 +56,9 @@ we made the choices we did. The product spec it rebuilds is `inngest-rebuild-fea
 - **Long conversations stay usable.** Near a model's real context window (per model, not a fixed
   number) older turns are summarised. New topic starts a fresh thread with a short carry-over:
   what was discussed, what's still open, the last two exchanges.
+- **Threads end after a week of quiet.** Inngest ends an idle thread after a week; the next message
+  starts a new one with a recap of the latest posts. A thread that grows past 2 MiB drops its oldest
+  messages (the SDK does this; it keeps pending messages, the latest context and summaries).
 - **Sessions follow your day.** Home and DMs start a fresh session after a long break or on a new
   day, carrying over a short summary.
 - **Nothing is dropped.** A message that arrives in a thread's last moment is redelivered to a new
@@ -343,7 +346,7 @@ connect. Moving credentials to the host closes that for good.
 - Each connector call runs `lua5.4` inside an **Inngest Sandbox**: a microVM per package, created
   once and reused. The sandbox's way out to the network is the `innbot_http` sandbox tool
   (`inngest-tool --stdin innbot_http`), whose handler runs on our server: that's the bridge above.
-  It isn't a `tool.shim` program because the published SDK (through 4.26.3-agents.25) never uploads
+  It isn't a `tool.shim` program because the published SDK (through 4.28.1) never uploads
   the binary its shims link to, so a shim is "not found" inside the sandbox.
 - Sandbox operations are durable steps, so a retry doesn't recreate the machine or repeat a call.
 - **On Inngest Cloud, sandboxes only.** Every connector call, test and watch runs in a sandbox, and

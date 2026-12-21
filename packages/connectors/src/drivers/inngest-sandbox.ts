@@ -33,7 +33,7 @@ export interface InngestSandboxDriverOptions {
  * per request with the response saved in run state, which grows with every request and slows every
  * later step: a long digest stalled and its worker stopped responding.
  *
- * The published SDK (through 4.26.3-agents.25) links shims to an `inngest-tool` binary it never
+ * The published SDK (through 4.28.1) links shims to an `inngest-tool` binary it never
  * uploads (toolRunner's `if (binary) {}` is empty), so we upload it ourselves, once per sandbox, to
  * the path the SDK links to. If the binary can't be found, HTTP falls back to HTTP_TOOL.
  */

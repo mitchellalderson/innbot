@@ -14,7 +14,7 @@ import { dropFailedRecordings } from "./services/connectors";
 import { LOCAL_ACTOR, withActor, type Actor, asSystem } from "./lib/tenant";
 import { db, schema } from "./db/client";
 import { and, eq } from "drizzle-orm";
-import { startConnectWorker } from "./inngest/worker";
+import { startConnectWorker, warnIfDevServerIsOld } from "./inngest/worker";
 import { runWorker } from "./workerOnly";
 
 const SHUTDOWN_GRACE_MS = 10_000;
@@ -80,13 +80,17 @@ const main = async () => {
       .then((w) => {
         worker = w;
         console.log(`Inngest Connect worker connected (${w.connectionId})`);
+        void warnIfDevServerIsOld().catch(() => undefined);
         // First run with a model already configured: the Chief of Staff welcomes the user.
         void welcome();
       })
       .catch((err) => console.error("Inngest Connect failed:", err));
   } else {
     // Wait a moment so the Dev Server has synced the app before the event goes out.
-    setTimeout(() => void welcome(), 3000);
+    setTimeout(() => {
+      void warnIfDevServerIsOld().catch(() => undefined);
+      void welcome();
+    }, 3000);
   }
 
   let stopping = false;

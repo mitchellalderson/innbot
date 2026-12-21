@@ -23,7 +23,8 @@ pnpm install
 cp .env.example .env
 ```
 
-Set `OPENROUTER_API_KEY` (or `ANTHROPIC_API_KEY`) in `.env`, then start three processes:
+Set `OPENROUTER_API_KEY` (or `ANTHROPIC_API_KEY`) in `.env`, then start three processes
+(the Inngest Dev Server must be 1.58.0 or later):
 
 ```bash
 pnpm dev:inngest
@@ -71,7 +72,7 @@ pnpm test
 ```
 
 Tests are short and critical-path only; the whole suite runs in a few seconds. One end-to-end
-check runs the real stack with a mock model (about 40 seconds, no key or network needed):
+check runs the real stack with a mock model (about 20 seconds, no key or network needed):
 
 ```bash
 pnpm smoke

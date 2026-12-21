@@ -6,7 +6,7 @@ import { and, desc, eq, gt, inArray, ne, sql, or, notInArray, isNull } from "dri
 import { EV, MessageEventData, type AgentConfig } from "@innbot/shared";
 import { db, schema } from "../db/client";
 import { inWs, mine, tenant } from "../db/scope";
-import { me } from "../lib/tenant";
+import { asSystem, fromEventActor, me, withActor } from "../lib/tenant";
 import { bus } from "../lib/bus";
 import { newId, truncate } from "../lib/ids";
 import { localDay } from "../lib/schedule";
@@ -16,7 +16,7 @@ import { deliverPost, startAgentWork } from "../services/dispatch";
 import { createRun, finishRun, getConversation, getRunRow, setPhase, taintRun, updateRun } from "../services/runs";
 import { deliverRoutineResult } from "../services/routineDelivery";
 import { getSettings } from "../services/settings";
-import { carryOverFor, threadLapsed } from "../services/sessions";
+import { carryOverFor, THREAD_IDLE_DAYS, threadLapsed } from "../services/sessions";
 import { saveFacts, sweepMemories } from "../services/memorySweep";
 import { answerFrom } from "../lib/answer";
 import { extractOpenLoops, mayHaveLoops } from "../services/openLoops";
@@ -25,7 +25,8 @@ import { mentionableAgents, updateAgentConfig } from "../services/agents";
 import { notifyMentioned, peopleMentioned } from "../services/mentions";
 import { namesOf } from "../services/people";
 import { agents, messageSent } from "./client";
-import { buildSystem, loadRunCtx, msgData, type RunCtx } from "./context";
+import { asSenderOf } from "./tenantMiddleware";
+import { buildSystem, loadRunCtx, type RunCtx } from "./context";
 import { contextWindowFor, modelForConfig, oneShot } from "./models";
 import { withCapture } from "../services/training";
 import { throttledSink, type SinkFactory } from "./chatStream";
@@ -137,10 +138,10 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
   // First run of a new session (New topic, new day, after a break): what was carried over from the last topic (§5.1).
   const carry = batchNo === 1 ? await carryOverFor(ctx.conv).catch(() => null) : null;
   if (carry) lines.push(`A new session started here (New topic, a new day, or after a break). Carried over from the last one (for context; the old thread is closed):\n${carry}`);
-  // The model's thread ends after 12 quiet hours and starts again empty: recap the recent posts here,
+  // The model's thread ends after a week of quiet or when it's full, and starts again empty: recap the recent posts here,
   // this agent's own included, so it picks up where it left off.
-  const lapsed = batchNo === 1 && !carry && ctx.conv.kind === "channel" && (await threadLapsed(ctx.conv.id, runId));
-  const LAPSED = "Your earlier conversation here ended after a quiet spell, so you start without its history.";
+  const lapsed = batchNo === 1 && !carry && ctx.conv.kind === "channel" && (ctx.conv.needsRecap || (await threadLapsed(ctx.conv.id, runId)));
+  const LAPSED = "Your earlier conversation here was closed (it had been quiet for a week, or innbot was upgraded), so you start without its history.";
 
   // Catch-up digest: the newest posts by others since this agent last looked (§2.2).
   if (ctx.conv.kind === "channel" && ctx.channel.kind === "topic") {
@@ -247,6 +248,7 @@ const prepareBatch = async (ctx: RunCtx, batch: { data: unknown }[], batchNo: nu
       if (r.lastReportTainted) await taintRun(runId);
     }
   }
+  if (ctx.conv.needsRecap) await d.update(schema.conversations).set({ needsRecap: false }).where(inWs(schema.conversations, eq(schema.conversations.id, ctx.conv.id)));
   return { runId, catchUp: lines.join("\n\n") };
 };
 
@@ -415,60 +417,59 @@ export const worker = agents.agent(
     id: "worker",
     name: "Agent",
     triggers: [messageSent, invoke(MessageEventData)],
-    thread: "event.data.conversationId",
+    thread: (event) => event.data.conversationId,
     retries: 2,
-    card: { description: "innbot workspace agent", capabilities: ["workspace agent"], explicit: true },
+    card: { description: "innbot workspace agent", explicit: true },
     // Hand-offs go through our own delegate tool and roster (policy lives in the DB, not discovery).
     discovery: false,
-    model: async ({ event }) => {
+    limits: { idle: `${THREAD_IDLE_DAYS}d` },
+    model: async ({ event }) =>
+      asSenderOf(event, async () => {
       const ctx = await loadRunCtx(event);
       const spec = ctx.data.parent ? ctx.config.subAgentModel ?? ctx.config.model : ctx.config.model;
       const model = await modelForConfig(spec, ctx.config.fallbacks, streamTo(ctx), { onUntrusted: () => taintActiveRun(ctx) });
       return withCapture(model, { kind: "agent_turn", spec, agentId: ctx.agent.id, conversationId: ctx.conv.id });
-    },
-    system: async ({ event }) => buildSystem(await loadRunCtx(event)),
-    tools: async ({ event }) => buildTools(await loadRunCtx(event)),
+      }),
+    system: async ({ event }) => asSenderOf(event, async () => buildSystem(await loadRunCtx(event))),
+    tools: async ({ event }) => asSenderOf(event, async () => buildTools(await loadRunCtx(event))),
     // Published skills in the agent's scope (null = all), read with open_skill. Drafts never load.
-    skills: async ({ event }) => {
-      const ctx = await loadRunCtx(event);
-      return [skillSource(await skillsForScope(ctx.config.toolScope.skills))];
-    },
+    skills: async ({ event }) =>
+      asSenderOf(event, async () => {
+        const ctx = await loadRunCtx(event);
+        return [skillSource(await skillsForScope(ctx.config.toolScope.skills))];
+      }),
     loop: { maxTurns: 40, format: formatMessage as never },
     onFailure: async ({ event, error, step }) => {
-      // Agent runs are usually woken by thread forwards, whose payload is not our message data, so
-      // find our run rows by the failed Inngest run's id first (saved when a batch starts).
+      // The failed run started from a poke, which names its thread (our conversation id) and no one,
+      // so find our run rows across workspaces, then record each as the person it ran for.
       const failedRunId = (event.data as { run_id?: string }).run_id ?? null;
-      const original = (event.data as { event?: unknown }).event;
+      const poke = (event.data as { event?: { data?: { thread?: unknown } } }).event;
+      const conversationId = typeof poke?.data?.thread === "string" ? poke.data.thread : null;
       await step.run("record-failure", async () => {
-        let rows = failedRunId
-          ? await db().select().from(schema.runs).where(inWs(schema.runs, eq(schema.runs.inngestRunId, failedRunId), inArray(schema.runs.status, ACTIVE_RUN)))
-          : [];
-        if (rows.length === 0) {
-          // Failed before its first batch was recorded: fall back to the trigger's message data.
-          let data: MessageEventData;
-          try {
-            data = msgData(original);
-          } catch {
-            return { recorded: 0 };
-          }
-          const conv = await getConversation(data.conversationId);
-          const row = await getRunRow(conv?.activeRunId ?? data.runId);
-          rows = row && ACTIVE_RUN.includes(row.status) ? [row] : [];
-        }
+        const rows = await asSystem(async () => {
+          const R = schema.runs;
+          const byRun = failedRunId ? await db().select().from(R).where(and(eq(R.inngestRunId, failedRunId), inArray(R.status, ACTIVE_RUN))) : [];
+          if (byRun.length || !conversationId) return byRun;
+          // Failed before its first batch was recorded: the conversation's active run.
+          const [conv] = await db().select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+          return conv?.activeRunId ? db().select().from(R).where(and(eq(R.id, conv.activeRunId), inArray(R.status, ACTIVE_RUN))) : [];
+        });
         for (const row of rows) {
-          await finishRun(row.id, "failed", error.message);
-          const conv = await getConversation(row.conversationId);
-          if (row.routineId && conv?.kind === "routine") {
-            await deliverRoutineResult({ routineId: row.routineId, runId: row.id, text: "", tainted: false, failed: error.message });
-          } else if (conv && conv.kind === "channel") {
-            await createPost({ channelId: row.channelId, kind: "system", text: `Failed: ${truncate(error.message, 300)}`, runId: row.id, authorAgentId: row.agentId });
-          }
+          await withActor(fromEventActor({ orgId: row.orgId, initiatorUserId: row.initiatorUserId }), async () => {
+            await finishRun(row.id, "failed", error.message);
+            const conv = await getConversation(row.conversationId);
+            if (row.routineId && conv?.kind === "routine") {
+              await deliverRoutineResult({ routineId: row.routineId, runId: row.id, text: "", tainted: false, failed: error.message });
+            } else if (conv && conv.kind === "channel") {
+              await createPost({ channelId: row.channelId, kind: "system", text: `Failed: ${truncate(error.message, 300)}`, runId: row.id, authorAgentId: row.agentId });
+            }
+          });
         }
         return { recorded: rows.length };
       });
     },
   },
-  async ({ event, inbox, loop, step, runId: inngestRunId }) => {
+  async ({ event, inbox, loop, step, runId: inngestRunId }) => asSenderOf(event, async () => {
     const ctx = await loadRunCtx(event);
     let last = "";
     let batchNo = 0;
@@ -630,7 +631,7 @@ export const worker = agents.agent(
       if (!ctx.isRoutine && !ctx.isChild && userSaid.length) await step.run(`routine-offer-${batchNo}`, () => maybeOfferRoutine(runId).catch(() => false));
     }
     return last;
-  },
+  }, inngestRunId),
 );
 
 bindWorker((data, opts) => worker.start(data, opts));

@@ -189,6 +189,8 @@ export const conversations = pgTable(
     activeRunId: text("active_run_id"),
     /** Catch-up digest cursor: the newest post this agent has seen in the channel. */
     lastSeenPostId: text("last_seen_post_id"),
+    /** The thread was closed (it was full, or an SDK upgrade dropped it): the next run gets a recap, then this clears. */
+    needsRecap: boolean("needs_recap").notNull().default(false),
     /** Context used at the latest model call (input + output tokens) and that model's window. */
     contextTokens: integer("context_tokens"),
     contextLimit: integer("context_limit"),

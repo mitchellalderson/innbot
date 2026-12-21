@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // End-to-end smoke test (pnpm smoke). Starts the Inngest Dev Server and the innbot server on free
 // ports with a scratch DATA_DIR and a mock OpenAI-compatible model, then checks: a message gets a
-// stored answer, a tool call runs, a routine "run now" completes, and Stop stops a run.
+// stored answer, a tool call runs, a hand-off reports back, a message sent mid-run is answered, a
+// routine "run now" completes, a failed run says so, and Stop stops a run.
 // Needs the inngest-cli (cached by `npx inngest-cli`, or INNGEST_CLI=/path/to/inngest). No model keys.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,9 @@ import { fileURLToPath } from "node:url";
 import { startMockModel } from "./mock-model.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const BUDGET = process.env.SMOKE_NO_SETTLE ? 400_000 : 115_000;
+const BUDGET = 115_000;
+/** Agent threads need a Dev Server with Inngest objects. Keep in step with MIN_DEV_SERVER in worker.ts. */
+const MIN_CLI = "1.58.0";
 const DEADLINE = Date.now() + BUDGET;
 const children = [];
 let mock;
@@ -46,14 +49,17 @@ const until = async (what, fn, ms = 30_000) => {
   throw new Error(`Timed out waiting for ${what}${last ? `: ${last.message}` : ""}`);
 };
 
-/** The inngest-cli binary: INNGEST_CLI, else one npx already cached, else npx (may download). */
+/** The inngest-cli binary: INNGEST_CLI, else a new enough one npx already cached, else npx (may download). */
 const inngestCli = () => {
   if (process.env.INNGEST_CLI) return { cmd: process.env.INNGEST_CLI, pre: [] };
   const npx = join(homedir(), ".npm", "_npx");
   if (existsSync(npx)) {
     for (const d of readdirSync(npx)) {
-      const bin = join(npx, d, "node_modules", "inngest-cli", "bin", "inngest");
-      if (existsSync(bin)) return { cmd: bin, pre: [] };
+      const pkg = join(npx, d, "node_modules", "inngest-cli");
+      const bin = join(pkg, "bin", "inngest");
+      if (!existsSync(bin)) continue;
+      const { version } = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+      if (version.localeCompare(MIN_CLI, undefined, { numeric: true }) >= 0) return { cmd: bin, pre: [] };
     }
   }
   return { cmd: "npx", pre: ["--yes", "inngest-cli@latest"] };
@@ -154,9 +160,6 @@ const main = async () => {
     if (!home) throw new Error("no Home channel");
 
     let lastLine = "";
-    // The Inngest run behind a finished run row takes a moment to end; a message sent in that gap is
-    // forwarded into it and only picked up by the queued-run watchdog (45s). Give it that moment.
-    const settle = () => sleep(process.env.SMOKE_NO_SETTLE ? 0 : 2500); // SMOKE_NO_SETTLE=1 exercises the watchdog
     const runDone = (runId, status = "completed") =>
       until(`run ${runId} to be ${status}`, async () => {
         const d = await api("GET", `/runs/${runId}`);
@@ -164,7 +167,7 @@ const main = async () => {
         const line = `run ${runId}: ${d.run.status} ${d.run.phase} ${d.run.phaseDetail ?? ""}`;
         if (process.env.SMOKE_VERBOSE && line !== lastLine) log((lastLine = line));
         return d.run.status === status ? d : null;
-      }, process.env.SMOKE_NO_SETTLE ? 150_000 : 45_000);
+      }, 45_000);
     const send = async (text) => {
       const r = await api("POST", `/channels/${home.id}/messages`, { text, clientId: `smoke-${Date.now()}-${Math.random()}` });
       const runId = r.startedRuns[0] ?? null;
@@ -178,16 +181,14 @@ const main = async () => {
 
     // Let any welcome run finish first, so the checks below each get their own run.
     await until("Home to be quiet", async () => !(await api("GET", `/channels/${home.id}/timeline`)).activeRuns.length, 30_000);
-    await settle();
 
-    log("1/4 message → stored answer");
+    log("1/7 message → stored answer");
     const r1 = await send("smoke: hello");
     await runDone(r1);
     const p1 = await postFor(r1);
     if (!p1.text.includes("Smoke answer")) throw new Error(`unexpected answer: ${p1.text}`);
 
-    log("2/4 tool call");
-    await settle();
+    log("2/7 tool call");
     const r2 = await send("smoke: use a tool");
     const d2 = await runDone(r2);
     const call = d2.toolCalls.find((t) => t.tool === "memory_search" || t.name === "memory_search");
@@ -195,7 +196,23 @@ const main = async () => {
     const p2 = await postFor(r2);
     if (!p2.text.includes("the tool ran")) throw new Error(`unexpected answer: ${p2.text}`);
 
-    log("3/4 routine run now");
+    log("3/7 hand-off");
+    const r5 = await send("smoke: hand off");
+    const d5 = await runDone(r5);
+    const handOff = d5.toolCalls.find((t) => t.name === "delegate");
+    if (!handOff?.output?.includes("Smoke child report")) throw new Error(`the hand-off didn't report back: ${JSON.stringify(d5.toolCalls)}`);
+
+    log("4/7 message sent mid-run");
+    const r6 = await send("smoke: slow");
+    await until("the slow model call", async () => mock.calls.some((c) => c.reply.content === "Smoke: slow answer."));
+    const { startedRuns } = await api("POST", `/channels/${home.id}/messages`, { text: "smoke: one more thing", clientId: `smoke-mid-${Date.now()}` });
+    for (const id of [r6, ...startedRuns]) await runDone(id);
+    if (!mock.calls.some((c) => c.said.includes("smoke: one more thing"))) throw new Error("the model never saw the message sent mid-run");
+
+    const offered = mock.calls.flatMap((c) => c.tools).filter((t) => ["wake", "cancel_wake", "request_input"].includes(t));
+    if (offered.length) throw new Error(`the model was offered SDK tools we turn off: ${[...new Set(offered)].join(", ")}`);
+
+    log("5/7 routine run now");
     const { routine } = await api("POST", "/routines", {
       agentId: home.agentId,
       name: "Smoke routine",
@@ -204,16 +221,20 @@ const main = async () => {
       postToChannelId: home.id,
       urgent: true,
     });
-    await settle();
     const { runId: r3 } = await api("POST", `/routines/${routine.id}/run`);
     await runDone(r3);
     await until("the routine's last run", async () => (await api("GET", "/routines")).find((r) => r.id === routine.id)?.lastRun);
 
-    log("4/4 Stop");
-    await settle();
+    log("6/7 a failed run");
+    const r7 = await send("smoke: fail");
+    await until(`run ${r7} to fail`, async () => (await api("GET", `/runs/${r7}`)).run.status === "failed", 90_000);
+    const failedPost = await until("the failure note", async () => (await api("GET", `/channels/${home.id}/timeline`)).posts.find((p) => p.runId === r7 && p.text.startsWith("Failed:")));
+    if (!failedPost) throw new Error("the failed run left no note");
+
+    log("7/7 Stop");
     const r4 = await send("smoke: hold");
     // Stop while the model call is in flight.
-    await until("the held model call", async () => mock.calls.some((c) => c.reply.holdMs));
+    await until("the held model call", async () => mock.calls.some((c) => c.reply.content === "Smoke: held answer."));
     await api("POST", `/runs/${r4}/stop`);
     await runDone(r4, "stopped");
     await sleep(2000);
