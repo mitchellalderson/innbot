@@ -1,4 +1,4 @@
-// Tiny, safe markdown: paragraphs, lists, fenced code, headings, **bold**, *italic*, `code`,
+// Tiny, safe markdown: paragraphs, lists, fenced code, headings, GFM tables, **bold**, *italic*, `code`,
 // [links](url) and @mentions. Builds React nodes; never injects HTML.
 import { Fragment, memo, type ReactNode } from "react";
 import { usePeople } from "../store/people";
@@ -15,7 +15,33 @@ type Block =
   | { t: "h"; text: string }
   | { t: "code"; lang: string; text: string }
   | { t: "ul"; items: string[] }
-  | { t: "ol"; items: string[]; start: number };
+  | { t: "ol"; items: string[]; start: number }
+  | { t: "table"; head: string[]; align: Align[]; rows: string[][] };
+
+type Align = "left" | "center" | "right" | undefined;
+
+/** Splits a `| a | b |` row into cells; a pipe inside `code` or escaped as \| stays in its cell. */
+export function splitRow(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  const cells: string[] = [];
+  let cur = "";
+  let inCode = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (c === "\\" && s[i + 1] === "|") { cur += "|"; i++; continue; }
+    if (c === "`") inCode = !inCode;
+    if (c === "|" && !inCode) { cells.push(cur.trim()); cur = ""; continue; }
+    cur += c;
+  }
+  if (cur.trim() !== "" || !s.trimEnd().endsWith("|")) cells.push(cur.trim());
+  return cells;
+}
+
+const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const isTableStart = (lines: string[], i: number) =>
+  lines[i]!.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]!) && lines[i + 1]!.includes("-") &&
+  (lines[i]!.trim().startsWith("|") || lines[i + 1]!.includes("|"));
 
 export function parseBlocks(src: string): Block[] {
   const lines = src.replace(/\r\n/g, "\n").split("\n");
@@ -33,6 +59,17 @@ export function parseBlocks(src: string): Block[] {
       continue;
     }
     if (/^\s*$/.test(line)) { i++; continue; }
+    if (isTableStart(lines, i)) {
+      const head = splitRow(line);
+      const align: Align[] = splitRow(lines[i + 1]!).map((c) =>
+        c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : undefined,
+      );
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i]!.includes("|") && !/^\s*$/.test(lines[i]!)) rows.push(splitRow(lines[i++]!));
+      out.push({ t: "table", head, align, rows });
+      continue;
+    }
     if (/^#{1,6}\s/.test(line)) { out.push({ t: "h", text: line.replace(/^#+\s*/, "") }); i++; continue; }
     if (/^\s*[-*]\s+/.test(line)) {
       const items: string[] = [];
@@ -49,7 +86,7 @@ export function parseBlocks(src: string): Block[] {
       continue;
     }
     const para: string[] = [lines[i++]!];
-    while (i < lines.length && !/^\s*$/.test(lines[i]!) && !/^```/.test(lines[i]!) && !/^\s*([-*]|\d+[.)])\s+/.test(lines[i]!) && !/^#{1,6}\s/.test(lines[i]!)) para.push(lines[i++]!);
+    while (i < lines.length && !/^\s*$/.test(lines[i]!) && !isTableStart(lines, i) && !/^```/.test(lines[i]!) && !/^\s*([-*]|\d+[.)])\s+/.test(lines[i]!) && !/^#{1,6}\s/.test(lines[i]!)) para.push(lines[i++]!);
     out.push({ t: "p", text: para.join("\n") });
   }
   return out;
@@ -110,6 +147,29 @@ export const Markdown = memo(function Markdown({ text, className, caret }: { tex
             return <p key={i} className={cls}><strong>{inline(b.text, `b${i}`)}</strong></p>;
           case "code":
             return <pre key={i} className={cls}><code>{b.text}</code></pre>;
+          case "table":
+            return (
+              <div key={i} className={`table-wrap ${cls ?? ""}`}>
+                <table>
+                  <thead>
+                    <tr>
+                      {b.head.map((c, j) => (
+                        <th key={j} style={b.align[j] ? { textAlign: b.align[j] } : undefined}>{inline(c, `b${i}-h${j}`)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {b.rows.map((r, ri) => (
+                      <tr key={ri}>
+                        {b.head.map((_, j) => (
+                          <td key={j} style={b.align[j] ? { textAlign: b.align[j] } : undefined}>{inline(r[j] ?? "", `b${i}-${ri}-${j}`)}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
           case "ul":
           case "ol": {
             const L = b.t;
