@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { approvalKey, scrollDecision } from "../lib/rules";
-import { inline, parseBlocks } from "../components/Markdown";
+import { inline, parseBlocks, splitRow } from "../components/Markdown";
 
 describe("approval keys (§10.1)", () => {
   it("approves only with ⌘⏎ or Ctrl+⏎, denies with Esc", () => {
@@ -33,5 +33,13 @@ describe("markdown", () => {
   it("terminates on nested bold and unclosed fences", () => {
     expect(inline("**a** then **b** and `c`").length).toBeGreaterThan(0);
     expect(parseBlocks("```json {\nx\n").length).toBeGreaterThan(0);
+  });
+
+  it("parses GFM tables, even straight after a paragraph", () => {
+    const b = parseBlocks("Intro:\n| | A | B |\n|---|:-:|---|\n| **x** | `a|b` | c \\| d |\nafter");
+    expect(b[0]).toEqual({ t: "p", text: "Intro:" });
+    expect(b[1]).toEqual({ t: "table", head: ["", "A", "B"], align: [undefined, "center", undefined], rows: [["**x**", "`a|b`", "c | d"]] });
+    expect(b[2]).toEqual({ t: "p", text: "after" });
+    expect(splitRow("a | b")).toEqual(["a", "b"]);
   });
 });
