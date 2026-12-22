@@ -410,15 +410,58 @@ export const webReadText: ToolSpec<{ url: string; question?: string }> = {
   },
 };
 
+/** Exa: highlights are the passages most relevant to the query, so research gets substance, not just links. */
+const EXA_HIGHLIGHT_CHARS = 1500;
+export const exaSearchBody = (query: string, numResults: number) => ({
+  query,
+  type: "auto",
+  numResults,
+  contents: { highlights: { query, maxCharacters: EXA_HIGHLIGHT_CHARS } },
+});
+
+type ExaResult = { title?: string | null; url: string; publishedDate?: string | null; author?: string | null; highlights?: string[] };
+export const fromExa = (body: { results?: ExaResult[] }) =>
+  (body.results ?? []).map((r) => ({
+    title: r.title ?? r.url,
+    url: r.url,
+    ...(r.publishedDate ? { published: r.publishedDate.slice(0, 10) } : {}),
+    ...(r.author ? { author: r.author } : {}),
+    // Exa can overshoot maxCharacters, so cap each result here too: six pages of text would crowd the context.
+    highlights: capPassages((r.highlights ?? []).map((h) => h.trim()).filter(Boolean), EXA_HIGHLIGHT_CHARS),
+  }));
+
+const capPassages = (passages: string[], max: number) => {
+  const out: string[] = [];
+  let left = max;
+  for (const p of passages) {
+    if (left <= 0) break;
+    out.push(p.length > left ? `${p.slice(0, left).trimEnd()}…` : p);
+    left -= p.length;
+  }
+  return out;
+};
+
 export const webSearch: ToolSpec<{ query: string; count?: number }> = {
   name: "web_search",
-  description: "Search the web. Results are titles, links and snippets from third parties (untrusted).",
+  description:
+    "Search the web. Each result has a title, link and either key passages (highlights) or a snippet, from third parties (untrusted). Use web_read for a full page.",
   input: z.object({ query: z.string().min(1), count: z.number().int().min(1).max(10).optional() }),
   effect: "read",
   summary: (i) => `Search the web for "${truncate(i.query, 50)}"`,
   untrusted: (i) => `web search "${i.query}"`,
   run: async (input, c) => {
     const n = input.count ?? 6;
+    // Exa first when both are set: its highlights make better research material than Brave's snippets.
+    if (env.exaKey) {
+      const res = await fetch("https://api.exa.ai/search", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-api-key": env.exaKey },
+        body: JSON.stringify(exaSearchBody(input.query, n)),
+      });
+      if (!res.ok) return toolError(`Search failed (${res.status}).`);
+      await taint(c);
+      return fromExa((await res.json()) as { results?: ExaResult[] });
+    }
     if (env.braveKey) {
       const res = await fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(input.query)}&count=${n}`, {
         headers: { accept: "application/json", "x-subscription-token": env.braveKey },
@@ -428,18 +471,7 @@ export const webSearch: ToolSpec<{ query: string; count?: number }> = {
       const body = (await res.json()) as { web?: { results?: { title: string; url: string; description: string }[] } };
       return (body.web?.results ?? []).map((r) => ({ title: r.title, url: r.url, snippet: htmlToText(r.description) }));
     }
-    if (env.exaKey) {
-      const res = await fetch("https://api.exa.ai/search", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-api-key": env.exaKey },
-        body: JSON.stringify({ query: input.query, numResults: n, contents: { text: { maxCharacters: 400 } } }),
-      });
-      if (!res.ok) return toolError(`Search failed (${res.status}).`);
-      await taint(c);
-      const body = (await res.json()) as { results?: { title: string; url: string; text?: string }[] };
-      return (body.results ?? []).map((r) => ({ title: r.title, url: r.url, snippet: r.text ?? "" }));
-    }
-    return toolError("Web search isn't set up. Ask the user to add BRAVE_SEARCH_API_KEY or EXA_API_KEY to the server. Meanwhile, use web_read on pages you know.");
+    return toolError("Web search isn't set up. Ask the user to add EXA_API_KEY or BRAVE_SEARCH_API_KEY to the server. Meanwhile, use web_read on pages you know.");
   },
 };
 
